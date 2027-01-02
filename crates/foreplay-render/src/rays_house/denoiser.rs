@@ -3756,12 +3756,54 @@ impl PixSomaV2SurfaceCompact {
     }
 }
 
+/// High-bit flag packed into `PixSomaV2Uniforms::dims[3]` (`u.dims.w`) selecting
+/// [`PixSomaGbufLayout::Ct22cClean`] without altering the 32-byte uniform ABI.
+pub const PIXSOMA_V2_FLAG_CT22C_CLEAN_GBUF: u32 = 1 << 16;
+
+/// Stem G-buffer feature contract for [`PixSomaV2GpuRunner`].
+///
+/// Different trained `5,472 B` checkpoints consume different stem encodings:
+/// - [`Self::Legacy`] (default): matches [`PixSomaV2Weights::open_hdr_t4_trained`] and
+///   [`WGSL_PIXSOMA_V2_FUSED_TINY`]'s original G-buffer contract — unpacked octahedral unit
+///   normals (`|n| == 1`), `clamp(depth_m * 0.01, 0, 1)`, surface roughness, RGB9E5 albedo,
+///   motion vectors, `is_sky`, and `mat_flag`.
+/// - [`Self::Ct22cClean`]: matches `ct22_pixsoma.py::build_clean_wgsl_v2_gbuf` used to train
+///   `CT22c_FT_5472B_KD2` (`cbca6aca...`) — unnormalized camera-fallback normal
+///   `(0.5, 0.5, 1.0)`, `depth = clamp(luma / 16.0, 0.0, 1.0)`, `rough = 1.0`,
+///   `albedo = (0.5, 0.5, 0.5)`, zero motion vectors, `is_sky = 0.0`, `mat_flag = 0.0`.
+///   Using [`Self::Legacy`] with `CT22c_FT_5472B_KD2` shifts neutral-gray gain to
+///   `[0.97204, 0.99007, 0.99382]` under unit-octahedral `(0.5, 0.5, 1.0)` and up to `1.89x`
+///   under `open_hdr_t4_trained()`'s `(0, 0, 1)` surface.
+#[repr(u32)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum PixSomaGbufLayout {
+    /// Original octahedral unit-normal + live surface G-buffer contract (`open_hdr_t4_trained()`).
+    #[default]
+    Legacy = 0,
+    /// `CT22c_FT_5472B_KD2` trainer contract (`ct22_pixsoma.py::build_clean_wgsl_v2_gbuf`).
+    Ct22cClean = 1,
+}
+
+impl PixSomaGbufLayout {
+    /// Default stem contract matching [`PixSomaV2Weights::open_hdr_t4_trained`].
+    #[must_use]
+    pub const fn open_hdr_t4_defaults() -> Self {
+        Self::Legacy
+    }
+
+    /// Typed stem contract matching `CT22c_FT_5472B_KD2` (`5,472 B`, `SHA-256 cbca6aca...`).
+    #[must_use]
+    pub const fn ct22c_ft_5472b_defaults() -> Self {
+        Self::Ct22cClean
+    }
+}
+
 /// 32-byte uniform block for [`WGSL_PIXSOMA_V2_FUSED_TINY`] and [`WGSL_PIXSOMA_V2_UPSAMPLE`].
 #[repr(C)]
 #[derive(Clone, Copy, Debug, PartialEq, Pod, Zeroable)]
 pub struct PixSomaV2Uniforms {
     /// `x = width`, `y = height`, `z = frame_index (or packed full_w | full_h<<16 in lowres)`,
-    /// `w = scale (1 | 2 | 4)`.
+    /// `w = (scale: 1 | 2 | 4) | (gbuf_layout_flag << 16)`.
     pub dims: [u32; 4],
     /// `x = adherence lambda [0,1]`, `y = surprise_lo`, `z = surprise_inv_span`, `w = sparse_floor`.
     pub lam_params: [f32; 4],
@@ -4170,7 +4212,7 @@ impl PixSomaV2Weights {
 /// requirements, bit-exact `SURFACE_FLAG_LOCKED_TEXT_OR_UI` lock and `lambda == 0.0` identity).
 pub const WGSL_PIXSOMA_V2_FUSED_TINY: &str = r#"
 struct PixSomaV2Uniforms {
-    dims: vec4<u32>,       // x = w, y = h, z = frame_idx (or full_wh in lowres), w = scale
+    dims: vec4<u32>,       // x = w, y = h, z = frame_idx (or full_wh in lowres), w = scale | (gbuf_layout << 16)
     lam_params: vec4<f32>, // x = lambda, y = surprise_lo, z = surprise_inv_span, w = sparse_floor
 };
 
@@ -4361,12 +4403,26 @@ fn stem_eval_pixel(sc: vec2<i32>, w: u32, tidx: u32, luma_l: f32) -> Hidden16 {
     let t0 = unpack4x8snorm(t_raw.x);
     let t1 = unpack4x8snorm(t_raw.y);
 
-    let f0 = vec4<f32>(log(1.0 + raw_rgb.x), log(1.0 + raw_rgb.y), log(1.0 + raw_rgb.z), n.x);
-    let f1 = vec4<f32>(n.y, n.z, clamp(d_f16 * 0.01, 0.0, 1.0), rough);
-    let f2 = vec4<f32>(alb.x, alb.y, alb.z, clamp(mot_x * 0.0625, -1.0, 1.0));
+    let use_ct22c = (u.dims.w & 0x10000u) != 0u;
+    let lin_luma = max(0.0, 0.2126 * raw_rgb.x + 0.7152 * raw_rgb.y + 0.0722 * raw_rgb.z);
+    let f0 = vec4<f32>(log(1.0 + raw_rgb.x), log(1.0 + raw_rgb.y), log(1.0 + raw_rgb.z), select(n.x, 0.5, use_ct22c));
+    let f1 = select(
+        vec4<f32>(n.y, n.z, clamp(d_f16 * 0.01, 0.0, 1.0), rough),
+        vec4<f32>(0.5, 1.0, clamp(lin_luma * 0.0625, 0.0, 1.0), 1.0),
+        use_ct22c,
+    );
+    let f2 = select(
+        vec4<f32>(alb.x, alb.y, alb.z, clamp(mot_x * 0.0625, -1.0, 1.0)),
+        vec4<f32>(0.5, 0.5, 0.5, 0.0),
+        use_ct22c,
+    );
     let is_sky = select(0.0, 1.0, d_f16 < 0.0);
     let mat_flag = select(0.0, 1.0, (flags & (SURFACE_FLAG_SSS_SKIN | SURFACE_FLAG_SSS_SNOW | SURFACE_FLAG_CLEARCOAT_SHEEN)) != 0u);
-    let f3 = vec4<f32>(clamp(mot_y * 0.0625, -1.0, 1.0), luma_l, is_sky, mat_flag);
+    let f3 = select(
+        vec4<f32>(clamp(mot_y * 0.0625, -1.0, 1.0), luma_l, is_sky, mat_flag),
+        vec4<f32>(0.0, luma_l, 0.0, 0.0),
+        use_ct22c,
+    );
 
     let h0 = fast_tanh4(wb.w[V_STEM_B + 0u] + vec4<f32>(
         dot6(V_STEM + 0u * 6u, f0, f1, f2, f3, t0, t1),
@@ -4721,7 +4777,7 @@ pub fn pixsoma_v2_lowres_wgsl() -> String {
         ),
         (
             "fn sample_coord(gx: i32, gy: i32, wi: i32, hi: i32) -> vec2<i32> {\n    return vec2<i32>(clamp(gx, 0, wi - 1), clamp(gy, 0, hi - 1));\n}",
-            "fn sample_coord(gx: i32, gy: i32, wi: i32, hi: i32) -> vec2<i32> {\n    let sc_i = i32(u.dims.w);\n    let half_s = sc_i >> 1;\n    let fw = i32(u.dims.z & 0xFFFFu);\n    let fh = i32(u.dims.z >> 16u);\n    let cx = clamp(gx, 0, wi - 1);\n    let cy = clamp(gy, 0, hi - 1);\n    return vec2<i32>(min(cx * sc_i + half_s, fw - 1), min(cy * sc_i + half_s, fh - 1));\n}",
+            "fn sample_coord(gx: i32, gy: i32, wi: i32, hi: i32) -> vec2<i32> {\n    let sc_i = i32(u.dims.w & 0xFFFFu);\n    let half_s = sc_i >> 1;\n    let fw = i32(u.dims.z & 0xFFFFu);\n    let fh = i32(u.dims.z >> 16u);\n    let cx = clamp(gx, 0, wi - 1);\n    let cy = clamp(gy, 0, hi - 1);\n    return vec2<i32>(min(cx * sc_i + half_s, fw - 1), min(cy * sc_i + half_s, fh - 1));\n}",
         ),
         (
             "fn surf_index(sc: vec2<i32>, wi: u32) -> u32 {\n    return u32(sc.y) * wi + u32(sc.x);\n}",
@@ -4777,8 +4833,8 @@ fn pixsoma_v2_apply_f16_kernel(base: &str) -> String {
             "fn dot6(row: u32, f0: vec4<f16>, f1: vec4<f16>, f2: vec4<f16>, f3: vec4<f16>, t0: vec4<f16>, t1: vec4<f16>) -> f32 {\n    return dot(wb.w[row + 0u], vec4<f32>(f0))\n        + dot(wb.w[row + 1u], vec4<f32>(f1))\n        + dot(wb.w[row + 2u], vec4<f32>(f2))\n        + dot(wb.w[row + 3u], vec4<f32>(f3))\n        + dot(wb.w[row + 4u], vec4<f32>(t0))\n        + dot(wb.w[row + 5u], vec4<f32>(t1));\n}\n\nfn dot4(row: u32, a: vec4<f16>, b: vec4<f16>, c: vec4<f16>, d: vec4<f16>) -> f32 {\n    return dot(wb.w[row + 0u], vec4<f32>(a))\n        + dot(wb.w[row + 1u], vec4<f32>(b))\n        + dot(wb.w[row + 2u], vec4<f32>(c))\n        + dot(wb.w[row + 3u], vec4<f32>(d));\n}",
         ),
         (
-            "    let t0 = unpack4x8snorm(t_raw.x);\n    let t1 = unpack4x8snorm(t_raw.y);\n\n    let f0 = vec4<f32>(log(1.0 + raw_rgb.x), log(1.0 + raw_rgb.y), log(1.0 + raw_rgb.z), n.x);\n    let f1 = vec4<f32>(n.y, n.z, clamp(d_f16 * 0.01, 0.0, 1.0), rough);\n    let f2 = vec4<f32>(alb.x, alb.y, alb.z, clamp(mot_x * 0.0625, -1.0, 1.0));\n    let is_sky = select(0.0, 1.0, d_f16 < 0.0);\n    let mat_flag = select(0.0, 1.0, (flags & (SURFACE_FLAG_SSS_SKIN | SURFACE_FLAG_SSS_SNOW | SURFACE_FLAG_CLEARCOAT_SHEEN)) != 0u);\n    let f3 = vec4<f32>(clamp(mot_y * 0.0625, -1.0, 1.0), luma_l, is_sky, mat_flag);\n\n    let h0 = fast_tanh4(wb.w[V_STEM_B + 0u] + vec4<f32>(\n        dot6(V_STEM + 0u * 6u, f0, f1, f2, f3, t0, t1),\n        dot6(V_STEM + 1u * 6u, f0, f1, f2, f3, t0, t1),\n        dot6(V_STEM + 2u * 6u, f0, f1, f2, f3, t0, t1),\n        dot6(V_STEM + 3u * 6u, f0, f1, f2, f3, t0, t1),\n    ));\n    let h1 = fast_tanh4(wb.w[V_STEM_B + 1u] + vec4<f32>(\n        dot6(V_STEM + 4u * 6u, f0, f1, f2, f3, t0, t1),\n        dot6(V_STEM + 5u * 6u, f0, f1, f2, f3, t0, t1),\n        dot6(V_STEM + 6u * 6u, f0, f1, f2, f3, t0, t1),\n        dot6(V_STEM + 7u * 6u, f0, f1, f2, f3, t0, t1),\n    ));\n    let h2 = fast_tanh4(wb.w[V_STEM_B + 2u] + vec4<f32>(\n        dot6(V_STEM + 8u * 6u, f0, f1, f2, f3, t0, t1),\n        dot6(V_STEM + 9u * 6u, f0, f1, f2, f3, t0, t1),\n        dot6(V_STEM + 10u * 6u, f0, f1, f2, f3, t0, t1),\n        dot6(V_STEM + 11u * 6u, f0, f1, f2, f3, t0, t1),\n    ));\n    let h3 = fast_tanh4(wb.w[V_STEM_B + 3u] + vec4<f32>(\n        dot6(V_STEM + 12u * 6u, f0, f1, f2, f3, t0, t1),\n        dot6(V_STEM + 13u * 6u, f0, f1, f2, f3, t0, t1),\n        dot6(V_STEM + 14u * 6u, f0, f1, f2, f3, t0, t1),\n        dot6(V_STEM + 15u * 6u, f0, f1, f2, f3, t0, t1),\n    ));",
-            "    let t0 = sanitize_h4(unpack4x8snorm(t_raw.x));\n    let t1 = sanitize_h4(unpack4x8snorm(t_raw.y));\n\n    let f0 = sanitize_h4(vec4<f32>(log(1.0 + raw_rgb.x), log(1.0 + raw_rgb.y), log(1.0 + raw_rgb.z), n.x));\n    let f1 = sanitize_h4(vec4<f32>(n.y, n.z, clamp(d_f16 * 0.01, 0.0, 1.0), rough));\n    let f2 = sanitize_h4(vec4<f32>(alb.x, alb.y, alb.z, clamp(mot_x * 0.0625, -1.0, 1.0)));\n    let is_sky = select(0.0, 1.0, d_f16 < 0.0);\n    let mat_flag = select(0.0, 1.0, (flags & (SURFACE_FLAG_SSS_SKIN | SURFACE_FLAG_SSS_SNOW | SURFACE_FLAG_CLEARCOAT_SHEEN)) != 0u);\n    let f3 = sanitize_h4(vec4<f32>(clamp(mot_y * 0.0625, -1.0, 1.0), luma_l, is_sky, mat_flag));\n\n    let h0 = sanitize_h4(fast_tanh4(wb.w[V_STEM_B + 0u] + vec4<f32>(\n        dot6(V_STEM + 0u * 6u, f0, f1, f2, f3, t0, t1),\n        dot6(V_STEM + 1u * 6u, f0, f1, f2, f3, t0, t1),\n        dot6(V_STEM + 2u * 6u, f0, f1, f2, f3, t0, t1),\n        dot6(V_STEM + 3u * 6u, f0, f1, f2, f3, t0, t1),\n    )));\n    let h1 = sanitize_h4(fast_tanh4(wb.w[V_STEM_B + 1u] + vec4<f32>(\n        dot6(V_STEM + 4u * 6u, f0, f1, f2, f3, t0, t1),\n        dot6(V_STEM + 5u * 6u, f0, f1, f2, f3, t0, t1),\n        dot6(V_STEM + 6u * 6u, f0, f1, f2, f3, t0, t1),\n        dot6(V_STEM + 7u * 6u, f0, f1, f2, f3, t0, t1),\n    )));\n    let h2 = sanitize_h4(fast_tanh4(wb.w[V_STEM_B + 2u] + vec4<f32>(\n        dot6(V_STEM + 8u * 6u, f0, f1, f2, f3, t0, t1),\n        dot6(V_STEM + 9u * 6u, f0, f1, f2, f3, t0, t1),\n        dot6(V_STEM + 10u * 6u, f0, f1, f2, f3, t0, t1),\n        dot6(V_STEM + 11u * 6u, f0, f1, f2, f3, t0, t1),\n    )));\n    let h3 = sanitize_h4(fast_tanh4(wb.w[V_STEM_B + 3u] + vec4<f32>(\n        dot6(V_STEM + 12u * 6u, f0, f1, f2, f3, t0, t1),\n        dot6(V_STEM + 13u * 6u, f0, f1, f2, f3, t0, t1),\n        dot6(V_STEM + 14u * 6u, f0, f1, f2, f3, t0, t1),\n        dot6(V_STEM + 15u * 6u, f0, f1, f2, f3, t0, t1),\n    )));",
+            "    let t0 = unpack4x8snorm(t_raw.x);\n    let t1 = unpack4x8snorm(t_raw.y);\n\n    let use_ct22c = (u.dims.w & 0x10000u) != 0u;\n    let lin_luma = max(0.0, 0.2126 * raw_rgb.x + 0.7152 * raw_rgb.y + 0.0722 * raw_rgb.z);\n    let f0 = vec4<f32>(log(1.0 + raw_rgb.x), log(1.0 + raw_rgb.y), log(1.0 + raw_rgb.z), select(n.x, 0.5, use_ct22c));\n    let f1 = select(\n        vec4<f32>(n.y, n.z, clamp(d_f16 * 0.01, 0.0, 1.0), rough),\n        vec4<f32>(0.5, 1.0, clamp(lin_luma * 0.0625, 0.0, 1.0), 1.0),\n        use_ct22c,\n    );\n    let f2 = select(\n        vec4<f32>(alb.x, alb.y, alb.z, clamp(mot_x * 0.0625, -1.0, 1.0)),\n        vec4<f32>(0.5, 0.5, 0.5, 0.0),\n        use_ct22c,\n    );\n    let is_sky = select(0.0, 1.0, d_f16 < 0.0);\n    let mat_flag = select(0.0, 1.0, (flags & (SURFACE_FLAG_SSS_SKIN | SURFACE_FLAG_SSS_SNOW | SURFACE_FLAG_CLEARCOAT_SHEEN)) != 0u);\n    let f3 = select(\n        vec4<f32>(clamp(mot_y * 0.0625, -1.0, 1.0), luma_l, is_sky, mat_flag),\n        vec4<f32>(0.0, luma_l, 0.0, 0.0),\n        use_ct22c,\n    );\n\n    let h0 = fast_tanh4(wb.w[V_STEM_B + 0u] + vec4<f32>(\n        dot6(V_STEM + 0u * 6u, f0, f1, f2, f3, t0, t1),\n        dot6(V_STEM + 1u * 6u, f0, f1, f2, f3, t0, t1),\n        dot6(V_STEM + 2u * 6u, f0, f1, f2, f3, t0, t1),\n        dot6(V_STEM + 3u * 6u, f0, f1, f2, f3, t0, t1),\n    ));\n    let h1 = fast_tanh4(wb.w[V_STEM_B + 1u] + vec4<f32>(\n        dot6(V_STEM + 4u * 6u, f0, f1, f2, f3, t0, t1),\n        dot6(V_STEM + 5u * 6u, f0, f1, f2, f3, t0, t1),\n        dot6(V_STEM + 6u * 6u, f0, f1, f2, f3, t0, t1),\n        dot6(V_STEM + 7u * 6u, f0, f1, f2, f3, t0, t1),\n    ));\n    let h2 = fast_tanh4(wb.w[V_STEM_B + 2u] + vec4<f32>(\n        dot6(V_STEM + 8u * 6u, f0, f1, f2, f3, t0, t1),\n        dot6(V_STEM + 9u * 6u, f0, f1, f2, f3, t0, t1),\n        dot6(V_STEM + 10u * 6u, f0, f1, f2, f3, t0, t1),\n        dot6(V_STEM + 11u * 6u, f0, f1, f2, f3, t0, t1),\n    ));\n    let h3 = fast_tanh4(wb.w[V_STEM_B + 3u] + vec4<f32>(\n        dot6(V_STEM + 12u * 6u, f0, f1, f2, f3, t0, t1),\n        dot6(V_STEM + 13u * 6u, f0, f1, f2, f3, t0, t1),\n        dot6(V_STEM + 14u * 6u, f0, f1, f2, f3, t0, t1),\n        dot6(V_STEM + 15u * 6u, f0, f1, f2, f3, t0, t1),\n    ));",
+            "    let t0 = sanitize_h4(unpack4x8snorm(t_raw.x));\n    let t1 = sanitize_h4(unpack4x8snorm(t_raw.y));\n\n    let use_ct22c = (u.dims.w & 0x10000u) != 0u;\n    let lin_luma = max(0.0, 0.2126 * raw_rgb.x + 0.7152 * raw_rgb.y + 0.0722 * raw_rgb.z);\n    let f0 = sanitize_h4(vec4<f32>(log(1.0 + raw_rgb.x), log(1.0 + raw_rgb.y), log(1.0 + raw_rgb.z), select(n.x, 0.5, use_ct22c)));\n    let f1 = sanitize_h4(select(\n        vec4<f32>(n.y, n.z, clamp(d_f16 * 0.01, 0.0, 1.0), rough),\n        vec4<f32>(0.5, 1.0, clamp(lin_luma * 0.0625, 0.0, 1.0), 1.0),\n        use_ct22c,\n    ));\n    let f2 = sanitize_h4(select(\n        vec4<f32>(alb.x, alb.y, alb.z, clamp(mot_x * 0.0625, -1.0, 1.0)),\n        vec4<f32>(0.5, 0.5, 0.5, 0.0),\n        use_ct22c,\n    ));\n    let is_sky = select(0.0, 1.0, d_f16 < 0.0);\n    let mat_flag = select(0.0, 1.0, (flags & (SURFACE_FLAG_SSS_SKIN | SURFACE_FLAG_SSS_SNOW | SURFACE_FLAG_CLEARCOAT_SHEEN)) != 0u);\n    let f3 = sanitize_h4(select(\n        vec4<f32>(clamp(mot_y * 0.0625, -1.0, 1.0), luma_l, is_sky, mat_flag),\n        vec4<f32>(0.0, luma_l, 0.0, 0.0),\n        use_ct22c,\n    ));\n\n    let h0 = sanitize_h4(fast_tanh4(wb.w[V_STEM_B + 0u] + vec4<f32>(\n        dot6(V_STEM + 0u * 6u, f0, f1, f2, f3, t0, t1),\n        dot6(V_STEM + 1u * 6u, f0, f1, f2, f3, t0, t1),\n        dot6(V_STEM + 2u * 6u, f0, f1, f2, f3, t0, t1),\n        dot6(V_STEM + 3u * 6u, f0, f1, f2, f3, t0, t1),\n    )));\n    let h1 = sanitize_h4(fast_tanh4(wb.w[V_STEM_B + 1u] + vec4<f32>(\n        dot6(V_STEM + 4u * 6u, f0, f1, f2, f3, t0, t1),\n        dot6(V_STEM + 5u * 6u, f0, f1, f2, f3, t0, t1),\n        dot6(V_STEM + 6u * 6u, f0, f1, f2, f3, t0, t1),\n        dot6(V_STEM + 7u * 6u, f0, f1, f2, f3, t0, t1),\n    )));\n    let h2 = sanitize_h4(fast_tanh4(wb.w[V_STEM_B + 2u] + vec4<f32>(\n        dot6(V_STEM + 8u * 6u, f0, f1, f2, f3, t0, t1),\n        dot6(V_STEM + 9u * 6u, f0, f1, f2, f3, t0, t1),\n        dot6(V_STEM + 10u * 6u, f0, f1, f2, f3, t0, t1),\n        dot6(V_STEM + 11u * 6u, f0, f1, f2, f3, t0, t1),\n    )));\n    let h3 = sanitize_h4(fast_tanh4(wb.w[V_STEM_B + 3u] + vec4<f32>(\n        dot6(V_STEM + 12u * 6u, f0, f1, f2, f3, t0, t1),\n        dot6(V_STEM + 13u * 6u, f0, f1, f2, f3, t0, t1),\n        dot6(V_STEM + 14u * 6u, f0, f1, f2, f3, t0, t1),\n        dot6(V_STEM + 15u * 6u, f0, f1, f2, f3, t0, t1),\n    )));",
         ),
         (
             "    tile_h01[t_center] = pack_h8(hc.h0, hc.h1);\n    tile_h23[t_center] = pack_h8(hc.h2, hc.h3);",
@@ -4932,7 +4988,7 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
 
     let lw = u.dims.z & 0xFFFFu;
     let lh = u.dims.z >> 16u;
-    let scale_u = u.dims.w;
+    let scale_u = u.dims.w & 0xFFFFu;
     let scale_f = f32(scale_u);
     let half_s = f32(scale_u >> 1u);
 
@@ -5265,6 +5321,7 @@ pub struct PixSomaV2GpuRunner {
     low_w: u32,
     low_h: u32,
     scale: PixSomaV2Scale,
+    gbuf_layout: PixSomaGbufLayout,
     pixel_count: usize,
     low_pixel_count: usize,
     frame_index: u32,
@@ -5306,6 +5363,7 @@ impl std::fmt::Debug for PixSomaV2GpuRunner {
             .field("width", &self.width)
             .field("height", &self.height)
             .field("scale", &self.scale)
+            .field("gbuf_layout", &self.gbuf_layout)
             .field("low_w", &self.low_w)
             .field("low_h", &self.low_h)
             .field("input_hdr_fullres", &self.input_hdr_fullres)
@@ -5378,9 +5436,20 @@ impl PixSomaV2GpuRunner {
         Self::new_with_scale(device, width, height, weights, PixSomaV2Scale::Full)
     }
 
+    #[inline]
+    const fn pack_dims_w(scale: PixSomaV2Scale, gbuf_layout: PixSomaGbufLayout) -> u32 {
+        let base = scale.factor();
+        match gbuf_layout {
+            PixSomaGbufLayout::Legacy => base,
+            PixSomaGbufLayout::Ct22cClean => base | PIXSOMA_V2_FLAG_CT22C_CLEAN_GBUF,
+        }
+    }
+
     /// Allocate all resident resources once for `width × height` at the given [`PixSomaV2Scale`],
     /// including full-resolution internal `input_hdr_tex` and `output_hdr_tex` for standalone
     /// CPU upload/readback or external-HDR upsampling.
+    ///
+    /// Uses [`PixSomaGbufLayout::Legacy`] (matching [`PixSomaV2Weights::open_hdr_t4_trained`]).
     #[must_use]
     pub fn new_with_scale(
         device: &wgpu::Device,
@@ -5389,7 +5458,48 @@ impl PixSomaV2GpuRunner {
         weights: &PixSomaV2Weights,
         scale: PixSomaV2Scale,
     ) -> Self {
-        Self::new_inner(device, width, height, weights, scale, true)
+        Self::new_inner(
+            device,
+            width,
+            height,
+            weights,
+            scale,
+            PixSomaGbufLayout::Legacy,
+            true,
+        )
+    }
+
+    /// Allocate all resident resources with an explicit [`PixSomaGbufLayout`] stem contract.
+    #[must_use]
+    pub fn new_with_gbuf_layout(
+        device: &wgpu::Device,
+        width: u32,
+        height: u32,
+        weights: &PixSomaV2Weights,
+        scale: PixSomaV2Scale,
+        gbuf_layout: PixSomaGbufLayout,
+    ) -> Self {
+        Self::new_inner(device, width, height, weights, scale, gbuf_layout, true)
+    }
+
+    /// Construct a runner configured with [`PixSomaGbufLayout::ct22c_ft_5472b_defaults`] for
+    /// `CT22c_FT_5472B_KD2` (`5,472 B`, `SHA-256 cbca6aca...`).
+    #[must_use]
+    pub fn new_ct22c_ft_5472b(
+        device: &wgpu::Device,
+        width: u32,
+        height: u32,
+        weights: &PixSomaV2Weights,
+        scale: PixSomaV2Scale,
+    ) -> Self {
+        Self::new_with_gbuf_layout(
+            device,
+            width,
+            height,
+            weights,
+            scale,
+            PixSomaGbufLayout::ct22c_ft_5472b_defaults(),
+        )
     }
 
     /// Allocate resident resources for zero-readback external GPU-resident execution without
@@ -5408,7 +5518,15 @@ impl PixSomaV2GpuRunner {
         weights: &PixSomaV2Weights,
         scale: PixSomaV2Scale,
     ) -> Self {
-        Self::new_inner(device, width, height, weights, scale, false)
+        Self::new_inner(
+            device,
+            width,
+            height,
+            weights,
+            scale,
+            PixSomaGbufLayout::Legacy,
+            false,
+        )
     }
 
     fn new_inner(
@@ -5417,6 +5535,7 @@ impl PixSomaV2GpuRunner {
         height: u32,
         weights: &PixSomaV2Weights,
         scale: PixSomaV2Scale,
+        gbuf_layout: PixSomaGbufLayout,
         alloc_fullres_io: bool,
     ) -> Self {
         let w = width.max(1);
@@ -5432,14 +5551,15 @@ impl PixSomaV2GpuRunner {
         let weights_bytes = weights.byte_len();
         debug_assert!(weights_bytes <= PIXSOMA_V2_MAX_WEIGHT_BYTES);
 
+        let dims_w = Self::pack_dims_w(scale, gbuf_layout);
         let uniforms = if is_lowres {
             PixSomaV2Uniforms {
-                dims: [low_w, low_h, w | (h << 16), s],
+                dims: [low_w, low_h, w | (h << 16), dims_w],
                 ..PixSomaV2Uniforms::default()
             }
         } else {
             PixSomaV2Uniforms {
-                dims: [w, h, 0, 1],
+                dims: [w, h, 0, dims_w],
                 ..PixSomaV2Uniforms::default()
             }
         };
@@ -5808,6 +5928,7 @@ impl PixSomaV2GpuRunner {
             low_w,
             low_h,
             scale,
+            gbuf_layout,
             pixel_count,
             low_pixel_count,
             frame_index: 0,
@@ -5900,6 +6021,19 @@ impl PixSomaV2GpuRunner {
     #[must_use]
     pub fn scale(&self) -> PixSomaV2Scale {
         self.scale
+    }
+
+    /// Active stem G-buffer contract ([`PixSomaGbufLayout::Legacy`] by default).
+    #[must_use]
+    pub fn gbuf_layout(&self) -> PixSomaGbufLayout {
+        self.gbuf_layout
+    }
+
+    /// Switch the active stem G-buffer contract and sync uniforms with zero allocations.
+    pub fn set_gbuf_layout(&mut self, queue: &wgpu::Queue, layout: PixSomaGbufLayout) {
+        self.gbuf_layout = layout;
+        self.uniforms.dims[3] = Self::pack_dims_w(self.scale, layout);
+        self.sync_uniforms(queue);
     }
 
     /// Borrow the resident `Rgba16Float` denoised HDR output `TextureView`
@@ -13024,6 +13158,7 @@ fn main() {
     fn verify_pixsoma_v2_weights_and_parity(
         raw_bytes: &[u8],
         label: &str,
+        gbuf_layout: PixSomaGbufLayout,
         gray_surf_fn: impl Fn(f32) -> RaysHouseSurface,
         gray_band: (f32, f32),
     ) -> V2ParityReport {
@@ -13120,7 +13255,15 @@ fn main() {
         for (gi, &gval) in [0.18_f32, 0.50, 1.00].iter().enumerate() {
             let gray_hdr = vec![[gval, gval, gval, 1.0]; gn];
             let gray_surfs = vec![PixSomaV2SurfaceCompact::from_surface(&gray_surf_fn(gval)); gn];
-            let mut r = PixSomaV2GpuRunner::new_with_scale(&device, gw, gh, &weights, PixSomaV2Scale::Full);
+            let mut r = PixSomaV2GpuRunner::new_with_gbuf_layout(
+                &device,
+                gw,
+                gh,
+                &weights,
+                PixSomaV2Scale::Full,
+                gbuf_layout,
+            );
+            assert_eq!(r.gbuf_layout(), gbuf_layout);
             r.set_f16_enabled(false);
             r.set_lambda(&queue, 1.0);
             r.set_surprise_ramp(&queue, 0.04, 0.28, 1.0);
@@ -13180,7 +13323,14 @@ fn main() {
         }
 
         for scale in [PixSomaV2Scale::Full, PixSomaV2Scale::Quarter] {
-            let mut r32 = PixSomaV2GpuRunner::new_with_scale(&device, w, h, &weights, scale);
+            let mut r32 = PixSomaV2GpuRunner::new_with_gbuf_layout(
+                &device,
+                w,
+                h,
+                &weights,
+                scale,
+                gbuf_layout,
+            );
             r32.set_f16_enabled(false);
             r32.set_lambda(&queue, 0.0);
             r32.upload_frame(&queue, &hdr, &surfs);
@@ -13214,7 +13364,14 @@ fn main() {
             }
 
             if has_f16 {
-                let mut r16 = PixSomaV2GpuRunner::new_with_scale(&device, w, h, &weights, scale);
+                let mut r16 = PixSomaV2GpuRunner::new_with_gbuf_layout(
+                    &device,
+                    w,
+                    h,
+                    &weights,
+                    scale,
+                    gbuf_layout,
+                );
                 assert!(r16.set_f16_enabled(true));
                 r16.set_lambda(&queue, 0.65);
                 r16.set_surprise_ramp(&queue, 0.04, 0.25, 1.0);
@@ -13361,17 +13518,27 @@ fn main() {
 
     #[test]
     fn pixsoma_v2_ct22c_parity_helper_synthetic_and_guards() {
+        assert_eq!(PixSomaGbufLayout::default(), PixSomaGbufLayout::Legacy);
+        assert_eq!(
+            PixSomaGbufLayout::open_hdr_t4_defaults(),
+            PixSomaGbufLayout::Legacy
+        );
+        assert_eq!(
+            PixSomaGbufLayout::ct22c_ft_5472b_defaults(),
+            PixSomaGbufLayout::Ct22cClean
+        );
         let bytes = PixSomaV2Weights::open_hdr_t4_trained().to_bytes();
         let rep = verify_pixsoma_v2_weights_and_parity(
             &bytes,
             "SYNTHETIC_OPEN_HDR_T4",
+            PixSomaGbufLayout::open_hdr_t4_defaults(),
             |gval| RaysHouseSurface {
                 pos_depth: [0.0, 0.0, 0.0, 100.0 / (1.0 + gval)],
                 normal_roughness: [0.0, 0.0, 1.0, 0.55],
                 albedo_metallic: [1.0, 1.0, 1.0, 0.0],
                 motion_flags_id: [0.0, 0.0, 0.0, 1.0],
             },
-            (0.97, 1.03),
+            (0.98, 1.02),
         );
         eprintln!(
             "CT22c synthetic parity: adapter={:?} f16={} gray_gains={:?} Full(abs={:?} rel={:?} psnr_db={:?}) Quarter(abs={:?} rel={:?} psnr_db={:?})",
@@ -13428,8 +13595,9 @@ fn main() {
         // Exact trainer-contract verification (`ct22_pixsoma.py::build_clean_wgsl_v2_gbuf`):
         // CT22c trained with unnormalized camera-fallback normal (0.5, 0.5, 1.0), depth=luma/16,
         // rough=1.0, albedo=(0.5, 0.5, 0.5), reproducing metrics.json [0.99879, 1.00001, 0.99946].
-        // Because WGSL_PIXSOMA_V2_FUSED_TINY packs octahedral unit normals (|n|==1), live GPU
-        // neutral-gray gain shifts slightly (~4-5%) until CT22c is retrained with unit normals.
+        // Selecting `PixSomaGbufLayout::ct22c_ft_5472b_defaults()` (`Ct22cClean`) guarantees the
+        // GPU stem encodes this exact contract regardless of the input surface (even the legacy
+        // `open_hdr_t4_trained()` surface that otherwise jumped 0.18 gray gain to 1.89x).
         let weights = PixSomaV2Weights::from_bytes(&raw).expect("decode CT22c_FT_5472B_KD2");
         let trained_gray: Vec<f32> = [0.18_f32, 0.50, 1.00]
             .into_iter()
@@ -13442,17 +13610,19 @@ fn main() {
             );
         }
 
-        let unit_n = Vec3::new(0.5, 0.5, 1.0).normalize();
+        // Deliberately pass the incompatible `open_hdr_t4_trained()` surface to prove
+        // `PixSomaGbufLayout::Ct22cClean` enforces the CT22c stem contract on GPU.
         let rep = verify_pixsoma_v2_weights_and_parity(
             &raw,
             "CT22c_FT_5472B_KD2",
+            PixSomaGbufLayout::ct22c_ft_5472b_defaults(),
             |gval| RaysHouseSurface {
-                pos_depth: [0.0, 0.0, 0.0, (gval / 16.0).clamp(0.0, 1.0) * 100.0],
-                normal_roughness: [unit_n.x, unit_n.y, unit_n.z, 1.0],
-                albedo_metallic: [0.5, 0.5, 0.5, 0.0],
-                motion_flags_id: [0.0; 4],
+                pos_depth: [0.0, 0.0, 0.0, 100.0 / (1.0 + gval)],
+                normal_roughness: [0.0, 0.0, 1.0, 0.55],
+                albedo_metallic: [1.0, 1.0, 1.0, 0.0],
+                motion_flags_id: [0.0, 0.0, 0.0, 1.0],
             },
-            (0.93, 1.03),
+            (0.98, 1.02),
         );
 
         let cine_path = dir.join("pixsoma_ct22.fpcine01");
@@ -13485,7 +13655,7 @@ fn main() {
         };
 
         eprintln!(
-            "CT22c_FT_5472B_KD2 VERIFIED: bytes={} adapter={:?} f16={} trainer_gray={trained_gray:?} gpu_oct_unit_gray={:?} Full(abs={:?} rel={:?} psnr_db={:?}) Quarter(abs={:?} rel={:?} psnr_db={:?}) fpcine01={cine_summary}",
+            "CT22c_FT_5472B_KD2 VERIFIED: bytes={} adapter={:?} f16={} trainer_gray={trained_gray:?} gpu_ct22c_clean_gray={:?} Full(abs={:?} rel={:?} psnr_db={:?}) Quarter(abs={:?} rel={:?} psnr_db={:?}) fpcine01={cine_summary}",
             raw.len(),
             rep.adapter_name,
             rep.has_f16,

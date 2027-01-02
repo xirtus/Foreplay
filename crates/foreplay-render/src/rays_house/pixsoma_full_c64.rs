@@ -830,6 +830,167 @@ pub fn eval_pixsoma_full_c64_cpu(
     }
 }
 
+/// 16-channel G-buffer stem packing contract for [`PixSomaFullC64GpuRunner`] and
+/// [`pack_pixsoma_full_c64_gbuf_cpu`].
+///
+/// Different trained `47,444 B` `PXSM` v2 checkpoints expect different 16-channel layouts at
+/// the `cs_stem` input:
+/// - [`Self::Ct12b`] (default): matches `CT12-B` (`pixsoma_colab_train.py`) —
+///   `[0..3]=log1p(0.85*hdr)`, `[3..6]=log1p(0.15*hdr)`, `[6..9]=albedo.rgb`,
+///   `[9..12]=normal.xyz` (default `(0, 0, 1)`), `[12]=clamp(depth_m * 0.01, 0, 1)`,
+///   `[13]=rough` (default `8/15`), `[14]=metal`, `[15]=mat_flag`.
+/// - [`Self::Ct25Raw`]: matches `CT25_TEACHER_C64_ZL` (`ct25_pixsoma.py` /
+///   `recovered_ct20d.py::build_raw_gbuf_from_hdr`) —
+///   `[0..3]=log1p(raw_hdr)`, `[3..6]=log1p(box5x5(raw_hdr))`, `[6..9]=(0.5, 0.5, 0.5)`,
+///   `[9..12]=(0.5, 0.5, 1.0)` (unnormalized camera-fallback normal),
+///   `[12]=clamp(luma / 16.0, 0, 1)`, `[13]=1.0`, `[14..16]=0.0`.
+///   Using [`Self::Ct12b`] with `CT25_TEACHER_C64_ZL` lifts `0.18` neutral-gray gain to `1.128x`.
+#[repr(u32)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum PixSomaFullC64GbufLayout {
+    /// Original `CT12-B` 0.85/0.15 G-buffer layout (`pixsoma_colab_train.py`).
+    #[default]
+    Ct12b = 0,
+    /// `CT25_TEACHER_C64_ZL` raw HDR + `box5x5` trainer layout (`recovered_ct20d.py`).
+    Ct25Raw = 1,
+}
+
+impl PixSomaFullC64GbufLayout {
+    /// Default layout matching `CT12-B` (`PIXSOMA_C64_CT12_B_SHA256`).
+    #[must_use]
+    pub const fn ct12b_defaults() -> Self {
+        Self::Ct12b
+    }
+
+    /// Typed layout matching `CT25_TEACHER_C64_ZL` (`PIXSOMA_C64_CT25_TEACHER_SHA256`).
+    #[must_use]
+    pub const fn ct25_teacher_c64_zl_defaults() -> Self {
+        Self::Ct25Raw
+    }
+}
+
+/// Pack a `width × height` linear-HDR frame (plus optional `CT12-B` surface guides) into the
+/// exact 16-channel `gbuf_feat` buffer required by [`eval_pixsoma_full_c64_cpu`] for `layout`.
+///
+/// For [`PixSomaFullC64GbufLayout::Ct25Raw`], produces the exact `recovered_ct20d.py`
+/// `build_raw_gbuf_from_hdr` tensor layout (`[0..3]=log1p(raw)`, `[3..6]=log1p(box5x5)`,
+/// `[6..9]=0.5`, `[9..12]=[0.5, 0.5, 1.0]`, `[12]=clamp(luma / 16.0, 0, 1)`, `[13]=1.0`,
+/// `[14..16]=0.0`) using a border-clamped `5×5` box filter, ignoring optional `CT12-B` guides.
+#[allow(clippy::too_many_arguments)]
+#[must_use]
+pub fn pack_pixsoma_full_c64_gbuf_cpu(
+    layout: PixSomaFullC64GbufLayout,
+    width: usize,
+    height: usize,
+    raw_hdr: &[[f32; 3]],
+    albedo: Option<&[[f32; 3]]>,
+    normal: Option<&[[f32; 3]]>,
+    depth_norm: Option<&[f32]>,
+    roughness: Option<&[f32]>,
+    metal: Option<&[f32]>,
+    mat_flag: Option<&[f32]>,
+) -> Vec<f32> {
+    let pixels = width
+        .checked_mul(height)
+        .expect("pixsoma c64 gbuf dimensions overflow");
+    assert!(raw_hdr.len() >= pixels);
+    let clean_pos = |v: f32| {
+        if v.is_finite() {
+            v.clamp(0.0, PIXSOMA_C64_F16_MAX_FINITE)
+        } else {
+            0.0
+        }
+    };
+    let mut gbuf = vec![0.0_f32; pixels * PIXSOMA_C64_GBUFFER_CH];
+    match layout {
+        PixSomaFullC64GbufLayout::Ct12b => {
+            for p in 0..pixels {
+                let r = clean_pos(raw_hdr[p][0]);
+                let g = clean_pos(raw_hdr[p][1]);
+                let b = clean_pos(raw_hdr[p][2]);
+                let gb = p * PIXSOMA_C64_GBUFFER_CH;
+                gbuf[gb] = (1.0 + r * 0.85).ln().clamp(0.0, 11.0);
+                gbuf[gb + 1] = (1.0 + g * 0.85).ln().clamp(0.0, 11.0);
+                gbuf[gb + 2] = (1.0 + b * 0.85).ln().clamp(0.0, 11.0);
+                gbuf[gb + 3] = (1.0 + r * 0.15).ln().clamp(0.0, 11.0);
+                gbuf[gb + 4] = (1.0 + g * 0.15).ln().clamp(0.0, 11.0);
+                gbuf[gb + 5] = (1.0 + b * 0.15).ln().clamp(0.0, 11.0);
+                let alb = albedo.and_then(|s| s.get(p)).copied().unwrap_or([0.0; 3]);
+                gbuf[gb + 6] = alb[0].clamp(0.0, 4.0);
+                gbuf[gb + 7] = alb[1].clamp(0.0, 4.0);
+                gbuf[gb + 8] = alb[2].clamp(0.0, 4.0);
+                let nrm = normal
+                    .and_then(|s| s.get(p))
+                    .copied()
+                    .unwrap_or([0.0, 0.0, 1.0]);
+                gbuf[gb + 9] = nrm[0].clamp(-1.0, 1.0);
+                gbuf[gb + 10] = nrm[1].clamp(-1.0, 1.0);
+                gbuf[gb + 11] = nrm[2].clamp(-1.0, 1.0);
+                gbuf[gb + 12] = depth_norm
+                    .and_then(|s| s.get(p))
+                    .copied()
+                    .unwrap_or(0.0)
+                    .clamp(0.0, 1.0);
+                gbuf[gb + 13] = roughness
+                    .and_then(|s| s.get(p))
+                    .copied()
+                    .unwrap_or(8.0 / 15.0)
+                    .clamp(0.0, 1.0);
+                gbuf[gb + 14] = metal
+                    .and_then(|s| s.get(p))
+                    .copied()
+                    .unwrap_or(0.0)
+                    .clamp(0.0, 1.0);
+                gbuf[gb + 15] = mat_flag
+                    .and_then(|s| s.get(p))
+                    .copied()
+                    .unwrap_or(0.0)
+                    .clamp(0.0, 1.0);
+            }
+        }
+        PixSomaFullC64GbufLayout::Ct25Raw => {
+            for y in 0..height {
+                for x in 0..width {
+                    let p = y * width + x;
+                    let r = clean_pos(raw_hdr[p][0]);
+                    let g = clean_pos(raw_hdr[p][1]);
+                    let b = clean_pos(raw_hdr[p][2]);
+                    let mut sum = [0.0_f32; 3];
+                    for dy in -2_isize..=2 {
+                        let sy = (y as isize + dy).clamp(0, height as isize - 1) as usize;
+                        for dx in -2_isize..=2 {
+                            let sx = (x as isize + dx).clamp(0, width as isize - 1) as usize;
+                            let sp = sy * width + sx;
+                            sum[0] += clean_pos(raw_hdr[sp][0]);
+                            sum[1] += clean_pos(raw_hdr[sp][1]);
+                            sum[2] += clean_pos(raw_hdr[sp][2]);
+                        }
+                    }
+                    let luma = (0.2126 * r + 0.7152 * g + 0.0722 * b).max(0.0);
+                    let gb = p * PIXSOMA_C64_GBUFFER_CH;
+                    gbuf[gb] = (1.0 + r).ln().clamp(0.0, 11.0);
+                    gbuf[gb + 1] = (1.0 + g).ln().clamp(0.0, 11.0);
+                    gbuf[gb + 2] = (1.0 + b).ln().clamp(0.0, 11.0);
+                    gbuf[gb + 3] = (1.0 + sum[0] * 0.04).ln().clamp(0.0, 11.0);
+                    gbuf[gb + 4] = (1.0 + sum[1] * 0.04).ln().clamp(0.0, 11.0);
+                    gbuf[gb + 5] = (1.0 + sum[2] * 0.04).ln().clamp(0.0, 11.0);
+                    gbuf[gb + 6] = 0.5;
+                    gbuf[gb + 7] = 0.5;
+                    gbuf[gb + 8] = 0.5;
+                    gbuf[gb + 9] = 0.5;
+                    gbuf[gb + 10] = 0.5;
+                    gbuf[gb + 11] = 1.0;
+                    gbuf[gb + 12] = (luma * 0.0625).clamp(0.0, 1.0);
+                    gbuf[gb + 13] = 1.0;
+                    gbuf[gb + 14] = 0.0;
+                    gbuf[gb + 15] = 0.0;
+                }
+            }
+        }
+    }
+    gbuf
+}
+
 /// External GPU-resident texture views bound by [`PixSomaFullC64GpuRunner::bind_external_inputs`].
 ///
 /// Mirrors [`crate::rays_house::denoiser::PixSomaV2ExternalInputs`] so `UnifiedPipeline` resident
@@ -896,7 +1057,8 @@ struct PixSomaC64StripUniforms {
 #[derive(Clone, Copy, Debug, Default, Pod, Zeroable)]
 struct PixSomaC64PackExtUniforms {
     /// `[width, height, flags, 0]`
-    /// Flags: bit 0 `has_normal`, bit 1 `has_albedo`, bit 2 `depth_is_ndc_01`, bit 3 `has_ui_mask`.
+    /// Flags: bit 0 `has_normal`, bit 1 `has_albedo`, bit 2 `depth_is_ndc_01`,
+    /// bit 3 `has_ui_mask`, bit 4 `ct25_raw_gbuf`.
     dims_flags: [u32; 4],
     /// `[near_m, far_m, 0.0, 0.0]`
     depth_near_far: [f32; 4],
@@ -938,6 +1100,7 @@ const FLAG_HAS_NORMAL: u32 = 1u;
 const FLAG_HAS_ALBEDO: u32 = 2u;
 const FLAG_DEPTH_NDC_01: u32 = 4u;
 const FLAG_HAS_UI_MASK: u32 = 8u;
+const FLAG_CT25_RAW_GBUF: u32 = 16u;
 
 fn c64_is_finite(v: f32) -> bool {
     return (bitcast<u32>(v) & 0x7f800000u) != 0x7f800000u;
@@ -1048,39 +1211,83 @@ fn cs_pack_external(@builtin(global_invocation_id) gid: vec3<u32>) {
     }
     masks_out[idx] = c64_pack2(tm, lm);
 
-    // Exact `--arch full` CT12-B 16-ch layout matching `pixsoma_colab_train.py`
-    // (`_make_scene_frame_py`, `_frame_to_tensors`, and `_build_neutral_gray_batch_torch`):
-    //   [0..3]  = log1p(raw_hdr * 0.85)       (diffuse HDR proxy)
-    //   [3..6]  = log1p(raw_hdr * 0.15)       (specular GI proxy)
-    //   [6..9]  = albedo.rgb                  ([0, 4])
-    //   [9..12] = normal.xyz                  ([-1, 1], default (0, 0, 1))
-    //   [12]    = clamp(depth_m * 0.01, 0, 1) (0.0 when depth invalid)
-    //   [13]    = rough                       ([0, 1], default 8.0 / 15.0)
-    //   [14]    = metal                       (0.0 when unavailable)
-    //   [15]    = mat_flag                    (normal.w clamped [0, 1] when has_normal, else 0.0)
-    // `motion_tex` (@binding(3)) remains bound for UnifiedPipeline compatibility; the
-    // `--arch full` 16-ch stem does not consume motion vectors.
-    let log_d0 = clamp(log(1.0 + hr * 0.85), 0.0, 11.0);
-    let log_d1 = clamp(log(1.0 + hg * 0.85), 0.0, 11.0);
-    let log_d2 = clamp(log(1.0 + hb * 0.85), 0.0, 11.0);
-    let log_s0 = clamp(log(1.0 + hr * 0.15), 0.0, 11.0);
-    let log_s1 = clamp(log(1.0 + hg * 0.15), 0.0, 11.0);
-    let log_s2 = clamp(log(1.0 + hb * 0.15), 0.0, 11.0);
-    let depth_norm = select(0.0, clamp(depth_m * 0.01, 0.0, 1.0), depth_valid > 0.5);
-
     let gbase = idx * 2u;
-    gbuf_out[gbase] = vec4<u32>(
-        c64_pack2(log_d0, log_d1),
-        c64_pack2(log_d2, log_s0),
-        c64_pack2(log_s1, log_s2),
-        c64_pack2(alb.x, alb.y),
-    );
-    gbuf_out[gbase + 1u] = vec4<u32>(
-        c64_pack2(alb.z, nrm.x),
-        c64_pack2(nrm.y, nrm.z),
-        c64_pack2(depth_norm, alb.w),
-        c64_pack2(0.0, nrm.w),
-    );
+    if ((flags & FLAG_CT25_RAW_GBUF) != 0u) {
+        // Exact CT25_TEACHER_C64_ZL 16-ch layout matching `recovered_ct20d.py::build_raw_gbuf_from_hdr`:
+        //   [0..3]   = log1p(raw_hdr)
+        //   [3..6]   = log1p(box5x5(raw_hdr)) (border-clamped 5x5 average)
+        //   [6..9]   = (0.5, 0.5, 0.5)
+        //   [9..12]  = (0.5, 0.5, 1.0) (unnormalized camera-fallback normal)
+        //   [12]     = clamp(luma / 16.0, 0, 1)
+        //   [13]     = 1.0
+        //   [14..16] = (0.0, 0.0)
+        var box_sum = vec3<f32>(0.0);
+        for (var dy: i32 = -2; dy <= 2; dy = dy + 1) {
+            let sy = u32(clamp(i32(gid.y) + dy, 0, i32(h) - 1));
+            for (var dx: i32 = -2; dx <= 2; dx = dx + 1) {
+                let sx = u32(clamp(i32(gid.x) + dx, 0, i32(w) - 1));
+                let s = safe_load_2d(hdr_tex, sx, sy);
+                box_sum += vec3<f32>(
+                    clamp(c64_clean(s.x, 0.0), 0.0, F16_MAX),
+                    clamp(c64_clean(s.y, 0.0), 0.0, F16_MAX),
+                    clamp(c64_clean(s.z, 0.0), 0.0, F16_MAX),
+                );
+            }
+        }
+        let box_avg = box_sum * 0.04;
+        let luma = max(0.0, 0.2126 * hr + 0.7152 * hg + 0.0722 * hb);
+        let lr0 = clamp(log(1.0 + hr), 0.0, 11.0);
+        let lr1 = clamp(log(1.0 + hg), 0.0, 11.0);
+        let lr2 = clamp(log(1.0 + hb), 0.0, 11.0);
+        let lb0 = clamp(log(1.0 + box_avg.x), 0.0, 11.0);
+        let lb1 = clamp(log(1.0 + box_avg.y), 0.0, 11.0);
+        let lb2 = clamp(log(1.0 + box_avg.z), 0.0, 11.0);
+        gbuf_out[gbase] = vec4<u32>(
+            c64_pack2(lr0, lr1),
+            c64_pack2(lr2, lb0),
+            c64_pack2(lb1, lb2),
+            c64_pack2(0.5, 0.5),
+        );
+        gbuf_out[gbase + 1u] = vec4<u32>(
+            c64_pack2(0.5, 0.5),
+            c64_pack2(0.5, 1.0),
+            c64_pack2(clamp(luma * 0.0625, 0.0, 1.0), 1.0),
+            c64_pack2(0.0, 0.0),
+        );
+    } else {
+        // Exact `--arch full` CT12-B 16-ch layout matching `pixsoma_colab_train.py`
+        // (`_make_scene_frame_py`, `_frame_to_tensors`, and `_build_neutral_gray_batch_torch`):
+        //   [0..3]  = log1p(raw_hdr * 0.85)       (diffuse HDR proxy)
+        //   [3..6]  = log1p(raw_hdr * 0.15)       (specular GI proxy)
+        //   [6..9]  = albedo.rgb                  ([0, 4])
+        //   [9..12] = normal.xyz                  ([-1, 1], default (0, 0, 1))
+        //   [12]    = clamp(depth_m * 0.01, 0, 1) (0.0 when depth invalid)
+        //   [13]    = rough                       ([0, 1], default 8.0 / 15.0)
+        //   [14]    = metal                       (0.0 when unavailable)
+        //   [15]    = mat_flag                    (normal.w clamped [0, 1] when has_normal, else 0.0)
+        // `motion_tex` (@binding(3)) remains bound for UnifiedPipeline compatibility; the
+        // `--arch full` 16-ch stem does not consume motion vectors.
+        let log_d0 = clamp(log(1.0 + hr * 0.85), 0.0, 11.0);
+        let log_d1 = clamp(log(1.0 + hg * 0.85), 0.0, 11.0);
+        let log_d2 = clamp(log(1.0 + hb * 0.85), 0.0, 11.0);
+        let log_s0 = clamp(log(1.0 + hr * 0.15), 0.0, 11.0);
+        let log_s1 = clamp(log(1.0 + hg * 0.15), 0.0, 11.0);
+        let log_s2 = clamp(log(1.0 + hb * 0.15), 0.0, 11.0);
+        let depth_norm = select(0.0, clamp(depth_m * 0.01, 0.0, 1.0), depth_valid > 0.5);
+
+        gbuf_out[gbase] = vec4<u32>(
+            c64_pack2(log_d0, log_d1),
+            c64_pack2(log_d2, log_s0),
+            c64_pack2(log_s1, log_s2),
+            c64_pack2(alb.x, alb.y),
+        );
+        gbuf_out[gbase + 1u] = vec4<u32>(
+            c64_pack2(alb.z, nrm.x),
+            c64_pack2(nrm.y, nrm.z),
+            c64_pack2(depth_norm, alb.w),
+            c64_pack2(0.0, nrm.w),
+        );
+    }
 }
 "#;
 
@@ -2348,6 +2555,8 @@ pub struct PixSomaFullC64GpuRunner {
     lambda: f32,
     ping: bool,
     native_f16: bool,
+    gbuf_layout: PixSomaFullC64GbufLayout,
+    pack_uniforms: PixSomaC64PackExtUniforms,
     frame_index: u64,
     frame_u_buf: wgpu::Buffer,
     block_u_buf: wgpu::Buffer,
@@ -2433,7 +2642,7 @@ impl PixSomaFullC64GpuRunner {
 
     /// Allocate resident buffers and explicitly select native `enable f16;` (`true`, guarded by
     /// `device.features().contains(wgpu::Features::SHADER_F16)`) vs pure-`u32` `Capabilities::empty()`
-    /// (`false`) compute pipelines.
+    /// (`false`) compute pipelines. Defaults to [`PixSomaFullC64GbufLayout::Ct12b`].
     #[must_use]
     pub fn new_with_f16_mode(
         device: &wgpu::Device,
@@ -2442,6 +2651,50 @@ impl PixSomaFullC64GpuRunner {
         height: u32,
         weights: &PixSomaFullC64Weights,
         prefer_native_f16: bool,
+    ) -> Self {
+        Self::new_with_gbuf_layout(
+            device,
+            queue,
+            width,
+            height,
+            weights,
+            prefer_native_f16,
+            PixSomaFullC64GbufLayout::Ct12b,
+        )
+    }
+
+    /// Construct a runner configured with [`PixSomaFullC64GbufLayout::ct25_teacher_c64_zl_defaults`]
+    /// for `CT25_TEACHER_C64_ZL` (`47,444 B`, `SHA-256 493064e8...`).
+    #[must_use]
+    pub fn new_ct25_teacher_c64_zl(
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        width: u32,
+        height: u32,
+        weights: &PixSomaFullC64Weights,
+    ) -> Self {
+        let prefer_f16 = device.features().contains(wgpu::Features::SHADER_F16);
+        Self::new_with_gbuf_layout(
+            device,
+            queue,
+            width,
+            height,
+            weights,
+            prefer_f16,
+            PixSomaFullC64GbufLayout::ct25_teacher_c64_zl_defaults(),
+        )
+    }
+
+    /// Allocate resident buffers with explicit `SHADER_F16` mode and [`PixSomaFullC64GbufLayout`].
+    #[must_use]
+    pub fn new_with_gbuf_layout(
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        width: u32,
+        height: u32,
+        weights: &PixSomaFullC64Weights,
+        prefer_native_f16: bool,
+        gbuf_layout: PixSomaFullC64GbufLayout,
     ) -> Self {
         let native_f16 = prefer_native_f16 && device.features().contains(wgpu::Features::SHADER_F16);
         let w = width.max(1);
@@ -2846,6 +3099,20 @@ impl PixSomaFullC64GpuRunner {
             lambda: 1.0,
             ping: false,
             native_f16,
+            gbuf_layout,
+            pack_uniforms: PixSomaC64PackExtUniforms {
+                dims_flags: [
+                    w,
+                    h,
+                    if gbuf_layout == PixSomaFullC64GbufLayout::Ct25Raw {
+                        16
+                    } else {
+                        0
+                    },
+                    0,
+                ],
+                depth_near_far: [0.1, 1000.0, 0.0, 0.0],
+            },
             frame_index: 0,
             frame_u_buf,
             block_u_buf,
@@ -2904,6 +3171,24 @@ impl PixSomaFullC64GpuRunner {
         self.native_f16
     }
 
+    /// Active external G-buffer packing contract ([`PixSomaFullC64GbufLayout::Ct12b`] by default).
+    #[inline]
+    #[must_use]
+    pub const fn gbuf_layout(&self) -> PixSomaFullC64GbufLayout {
+        self.gbuf_layout
+    }
+
+    /// Switch the active external G-buffer packing contract and sync the packer uniform immediately.
+    pub fn set_gbuf_layout(&mut self, queue: &wgpu::Queue, layout: PixSomaFullC64GbufLayout) {
+        self.gbuf_layout = layout;
+        if layout == PixSomaFullC64GbufLayout::Ct25Raw {
+            self.pack_uniforms.dims_flags[2] |= 16;
+        } else {
+            self.pack_uniforms.dims_flags[2] &= !16;
+        }
+        queue.write_buffer(&self.pack_u_buf, 0, bytemuck::bytes_of(&self.pack_uniforms));
+    }
+
     /// Returns `true` when external GPU-resident texture views are currently bound.
     #[inline]
     #[must_use]
@@ -2938,6 +3223,9 @@ impl PixSomaFullC64GpuRunner {
         if inputs.locked_ui_mask_view.is_some() {
             flags |= 8;
         }
+        if self.gbuf_layout == PixSomaFullC64GbufLayout::Ct25Raw {
+            flags |= 16;
+        }
         let near_m = if inputs.depth_near_far[0].is_finite() && inputs.depth_near_far[0] > 0.0 {
             inputs.depth_near_far[0]
         } else {
@@ -2952,6 +3240,7 @@ impl PixSomaFullC64GpuRunner {
             dims_flags: [self.width, self.height, flags, 0],
             depth_near_far: [near_m, far_m, 0.0, 0.0],
         };
+        self.pack_uniforms = u;
         queue.write_buffer(&self.pack_u_buf, 0, bytemuck::bytes_of(&u));
 
         let normal_v = inputs.normal_view.unwrap_or(&self.dummy_rgba_view);
@@ -4419,7 +4708,7 @@ mod tests {
     fn verify_c64_weights_and_parity(
         raw_bytes: &[u8],
         label: &str,
-        use_ct25_raw_gbuf: bool,
+        gbuf_layout: PixSomaFullC64GbufLayout,
         check_neutral_gray_band: bool,
     ) -> C64ParityReport {
         assert_eq!(
@@ -4469,53 +4758,26 @@ mod tests {
             Err(PixSomaFullC64WeightsError::NonFiniteScalar { index: 0 })
         );
 
-        // 1. Neutral-gray stability probe on CPU reference ([0.18, 0.50, 1.00], 16x16 uniform frames).
-        // When `use_ct25_raw_gbuf` is true, use CT25's actual trainer layout
-        // (`recovered_ct20d.py::build_raw_gbuf_from_hdr`: ch[0..3]=log1p(raw), ch[3..6]=log1p(box5x5),
-        // ch[6..9]=0.5, ch[9..12]=[0.5, 0.5, 1.0], ch[12]=lum/16, ch[13]=1.0, ch[14..16]=0.0)
-        // rather than CT12-B's 0.85/0.15 layout documented on `WGSL_PIXSOMA_FULL_C64_PACK_EXTERNAL`.
+        // 1. Neutral-gray stability probe on CPU reference ([0.18, 0.50, 1.00], 16x16 uniform frames)
+        // using the explicit typed `gbuf_layout` single-source-of-truth packer.
         let (gw, gh) = (16usize, 16usize);
         let gn = gw * gh;
         let zeros_t = vec![0.0_f32; gn * PIXSOMA_C64_TEMPORAL_CH];
         let mut gray_gains = [0.0_f32; 3];
         for (gi, &gval) in [0.18_f32, 0.50, 1.00].iter().enumerate() {
-            let mut gbuf = vec![0.0_f32; gn * PIXSOMA_C64_GBUFFER_CH];
             let hdr = vec![[gval, gval, gval]; gn];
-            for p in 0..gn {
-                let b = p * PIXSOMA_C64_GBUFFER_CH;
-                if use_ct25_raw_gbuf {
-                    let ll = (1.0 + gval).ln();
-                    gbuf[b] = ll;
-                    gbuf[b + 1] = ll;
-                    gbuf[b + 2] = ll;
-                    gbuf[b + 3] = ll;
-                    gbuf[b + 4] = ll;
-                    gbuf[b + 5] = ll;
-                    gbuf[b + 6] = 0.5;
-                    gbuf[b + 7] = 0.5;
-                    gbuf[b + 8] = 0.5;
-                    gbuf[b + 9] = 0.5;
-                    gbuf[b + 10] = 0.5;
-                    gbuf[b + 11] = 1.0;
-                    gbuf[b + 12] = (gval / 16.0).clamp(0.0, 1.0);
-                    gbuf[b + 13] = 1.0;
-                } else {
-                    let log_d = (1.0 + gval * 0.85).ln();
-                    let log_s = (1.0 + gval * 0.15).ln();
-                    gbuf[b] = log_d;
-                    gbuf[b + 1] = log_d;
-                    gbuf[b + 2] = log_d;
-                    gbuf[b + 3] = log_s;
-                    gbuf[b + 4] = log_s;
-                    gbuf[b + 5] = log_s;
-                    gbuf[b + 6] = 1.0;
-                    gbuf[b + 7] = 1.0;
-                    gbuf[b + 8] = 1.0;
-                    gbuf[b + 11] = 1.0; // normal.z = 1.0
-                    gbuf[b + 12] = 0.5;
-                    gbuf[b + 13] = 8.0 / 15.0; // default roughness
-                }
-            }
+            let gbuf = pack_pixsoma_full_c64_gbuf_cpu(
+                gbuf_layout,
+                gw,
+                gh,
+                &hdr,
+                Some(&vec![[1.0_f32, 1.0, 1.0]; gn]),
+                Some(&vec![[0.0_f32, 0.0, 1.0]; gn]),
+                Some(&vec![0.5_f32; gn]),
+                Some(&vec![8.0_f32 / 15.0; gn]),
+                None,
+                None,
+            );
             let out = eval_pixsoma_full_c64_cpu(&weights, gw, gh, &gbuf, &hdr, &zeros_t, None, None, 1.0);
             let mut sum = 0.0_f64;
             for px in &out.pred_hdr {
@@ -4528,8 +4790,8 @@ mod tests {
             gray_gains[gi] = gain;
             if check_neutral_gray_band {
                 assert!(
-                    (0.97..=1.03).contains(&gain),
-                    "{label}: neutral gray {gval} gain={gain:.5} drifted outside [0.97, 1.03]"
+                    (0.98..=1.02).contains(&gain),
+                    "{label}: neutral gray {gval} gain={gain:.5} drifted outside [0.98, 1.02]"
                 );
             }
         }
@@ -4537,7 +4799,6 @@ mod tests {
         // 2. Deterministic HDR + locked text/landmark forward pass (CPU reference + optional GPU f32/f16).
         let (pw, ph) = (16usize, 16usize);
         let pn = pw * ph;
-        let mut gbuf = vec![0.0_f32; pn * PIXSOMA_C64_GBUFFER_CH];
         let mut hdr = vec![[0.0_f32; 3]; pn];
         let mut prev = vec![0.0_f32; pn * PIXSOMA_C64_TEMPORAL_CH];
         let mut text_mask = vec![0.0_f32; pn];
@@ -4549,19 +4810,6 @@ mod tests {
                 let g = 0.06 + 1.1 * (y as f32 / ph as f32);
                 let b = 0.05 + 0.8 * (((x ^ y) as f32) / pw as f32);
                 hdr[p] = [r, g, b];
-                let gb = p * PIXSOMA_C64_GBUFFER_CH;
-                gbuf[gb] = (1.0 + r * 0.85).ln();
-                gbuf[gb + 1] = (1.0 + g * 0.85).ln();
-                gbuf[gb + 2] = (1.0 + b * 0.85).ln();
-                gbuf[gb + 3] = (1.0 + r * 0.15).ln();
-                gbuf[gb + 4] = (1.0 + g * 0.15).ln();
-                gbuf[gb + 5] = (1.0 + b * 0.15).ln();
-                gbuf[gb + 6] = 0.75;
-                gbuf[gb + 7] = 0.72;
-                gbuf[gb + 8] = 0.68;
-                gbuf[gb + 11] = 1.0; // normal.z = 1.0
-                gbuf[gb + 12] = 0.25;
-                gbuf[gb + 13] = 0.5;
                 for tc in 0..PIXSOMA_C64_TEMPORAL_CH {
                     prev[p * PIXSOMA_C64_TEMPORAL_CH + tc] =
                         ((p * 3 + tc * 7) as f32 * 0.05).sin() * 0.1;
@@ -4574,6 +4822,18 @@ mod tests {
                 }
             }
         }
+        let gbuf = pack_pixsoma_full_c64_gbuf_cpu(
+            gbuf_layout,
+            pw,
+            ph,
+            &hdr,
+            Some(&vec![[0.75_f32, 0.72, 0.68]; pn]),
+            Some(&vec![[0.0_f32, 0.0, 1.0]; pn]),
+            Some(&vec![0.25_f32; pn]),
+            Some(&vec![0.5_f32; pn]),
+            None,
+            None,
+        );
         let cpu_out = eval_pixsoma_full_c64_cpu(
             &weights,
             pw,
@@ -4648,8 +4908,16 @@ mod tests {
             map_buffer_read_pod_checked::<f32>(&device, &rb, len).expect("c64 parity readback")
         };
 
-        let mut r_u32 =
-            PixSomaFullC64GpuRunner::new_with_f16_mode(&device, &queue, pw as u32, ph as u32, &weights, false);
+        let mut r_u32 = PixSomaFullC64GpuRunner::new_with_gbuf_layout(
+            &device,
+            &queue,
+            pw as u32,
+            ph as u32,
+            &weights,
+            false,
+            gbuf_layout,
+        );
+        assert_eq!(r_u32.gbuf_layout(), gbuf_layout);
         r_u32.upload_temporal_state(&queue, &prev);
         r_u32.upload_inputs(&queue, &gbuf, &hdr, Some(&text_mask), Some(&lm_mask));
         let mut e1 = device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
@@ -4671,13 +4939,14 @@ mod tests {
         report.cpu_vs_u32_max_abs = cpu_max_abs;
 
         if has_f16 {
-            let mut r_f16 = PixSomaFullC64GpuRunner::new_with_f16_mode(
+            let mut r_f16 = PixSomaFullC64GpuRunner::new_with_gbuf_layout(
                 &device,
                 &queue,
                 pw as u32,
                 ph as u32,
                 &weights,
                 true,
+                gbuf_layout,
             );
             assert!(r_f16.uses_native_f16());
             r_f16.upload_temporal_state(&queue, &prev);
@@ -4721,18 +4990,144 @@ mod tests {
             report.f16_vs_u32_psnr_drift_db = Some(psnr_f16_vs_f32);
         }
 
+        // 3. External GPU packer parity (`bind_external_inputs` + `encode_resident`) for `gbuf_layout`.
+        let mk_tex = |label: &str, fmt: wgpu::TextureFormat, bytes: &[u8], bpp: u32| {
+            let tex = device.create_texture(&wgpu::TextureDescriptor {
+                label: Some(label),
+                size: wgpu::Extent3d {
+                    width: pw as u32,
+                    height: ph as u32,
+                    depth_or_array_layers: 1,
+                },
+                mip_level_count: 1,
+                sample_count: 1,
+                dimension: wgpu::TextureDimension::D2,
+                format: fmt,
+                usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+                view_formats: &[],
+            });
+            queue.write_texture(
+                tex.as_image_copy(),
+                bytes,
+                wgpu::TexelCopyBufferLayout {
+                    offset: 0,
+                    bytes_per_row: Some((pw as u32) * bpp),
+                    rows_per_image: Some(ph as u32),
+                },
+                wgpu::Extent3d {
+                    width: pw as u32,
+                    height: ph as u32,
+                    depth_or_array_layers: 1,
+                },
+            );
+            tex.create_view(&wgpu::TextureViewDescriptor::default())
+        };
+        let mut hdr_f16_bytes = Vec::with_capacity(pn * 8);
+        let mut depth_bytes = Vec::with_capacity(pn * 4);
+        let mut motion_bytes = Vec::with_capacity(pn * 8);
+        let mut nrm_bytes = Vec::with_capacity(pn * 8);
+        let mut alb_bytes = Vec::with_capacity(pn * 8);
+        let mut mask_bytes = Vec::with_capacity(pn * 2);
+        for p in 0..pn {
+            for &v in &[hdr[p][0], hdr[p][1], hdr[p][2], 1.0_f32] {
+                hdr_f16_bytes.extend_from_slice(&f32_to_f16(v).to_le_bytes());
+            }
+            depth_bytes.extend_from_slice(&25.0_f32.to_le_bytes());
+            for &v in &[0.0_f32, 0.0, 0.0, 0.0] {
+                motion_bytes.extend_from_slice(&f32_to_f16(v).to_le_bytes());
+            }
+            for &v in &[0.0_f32, 0.0, 1.0, 0.0] {
+                nrm_bytes.extend_from_slice(&f32_to_f16(v).to_le_bytes());
+            }
+            for &v in &[0.75_f32, 0.72, 0.68, 0.5] {
+                alb_bytes.extend_from_slice(&f32_to_f16(v).to_le_bytes());
+            }
+            mask_bytes.push((text_mask[p] * 255.0) as u8);
+            mask_bytes.push((lm_mask[p] * 255.0) as u8);
+        }
+        let hdr_v = mk_tex("c64_ext_hdr", wgpu::TextureFormat::Rgba16Float, &hdr_f16_bytes, 8);
+        let depth_v = mk_tex("c64_ext_depth", wgpu::TextureFormat::R32Float, &depth_bytes, 4);
+        let motion_v = mk_tex("c64_ext_motion", wgpu::TextureFormat::Rgba16Float, &motion_bytes, 8);
+        let nrm_v = mk_tex("c64_ext_nrm", wgpu::TextureFormat::Rgba16Float, &nrm_bytes, 8);
+        let alb_v = mk_tex("c64_ext_alb", wgpu::TextureFormat::Rgba16Float, &alb_bytes, 8);
+        let mask_v = mk_tex("c64_ext_mask", wgpu::TextureFormat::Rg8Unorm, &mask_bytes, 2);
+        let mut r_ext = PixSomaFullC64GpuRunner::new_with_gbuf_layout(
+            &device,
+            &queue,
+            pw as u32,
+            ph as u32,
+            &weights,
+            false,
+            gbuf_layout,
+        );
+        r_ext.upload_temporal_state(&queue, &prev);
+        r_ext.bind_external_inputs(
+            &device,
+            &queue,
+            PixSomaFullC64ExternalInputs {
+                hdr_view: &hdr_v,
+                depth_view: &depth_v,
+                motion_view: &motion_v,
+                normal_view: Some(&nrm_v),
+                albedo_rough_view: Some(&alb_v),
+                locked_ui_mask_view: Some(&mask_v),
+                depth_is_ndc_01: false,
+                depth_near_far: [0.1, 1000.0],
+            },
+        );
+        let mut e_ext = device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
+        r_ext.encode_resident(&mut e_ext);
+        queue.submit(Some(e_ext.finish()));
+        let out_ext = read_hdr_buf(r_ext.output_hdr_buffer());
+        let mut ext_max_abs = 0.0_f32;
+        for p in 0..pn {
+            for ch in 0..3 {
+                let g = out_ext[p * 4 + ch];
+                assert!(g.is_finite(), "{label}: external packer GPU output non-finite");
+                ext_max_abs = ext_max_abs.max((g - out_u32[p * 4 + ch]).abs());
+            }
+        }
+        assert!(
+            ext_max_abs < 5e-3,
+            "{label}: external GPU packer ({gbuf_layout:?}) vs uploaded CPU gbuf mismatch: ext_max_abs={ext_max_abs:.6}"
+        );
+
         report
     }
 
     #[test]
     fn pixsoma_full_c64_ct25_parity_helper_synthetic_and_guards() {
+        assert_eq!(
+            PixSomaFullC64GbufLayout::default(),
+            PixSomaFullC64GbufLayout::Ct12b
+        );
+        assert_eq!(
+            PixSomaFullC64GbufLayout::ct12b_defaults(),
+            PixSomaFullC64GbufLayout::Ct12b
+        );
+        assert_eq!(
+            PixSomaFullC64GbufLayout::ct25_teacher_c64_zl_defaults(),
+            PixSomaFullC64GbufLayout::Ct25Raw
+        );
         let bytes = PixSomaFullC64Weights::deterministic_test_baseline().to_bytes();
-        let rep = verify_c64_weights_and_parity(&bytes, "SYNTHETIC_C64", false, false);
+        let rep_ct12 = verify_c64_weights_and_parity(
+            &bytes,
+            "SYNTHETIC_C64_CT12B",
+            PixSomaFullC64GbufLayout::ct12b_defaults(),
+            false,
+        );
+        let rep = verify_c64_weights_and_parity(
+            &bytes,
+            "SYNTHETIC_C64_CT25RAW",
+            PixSomaFullC64GbufLayout::ct25_teacher_c64_zl_defaults(),
+            false,
+        );
         eprintln!(
-            "CT25 synthetic parity: adapter={:?} gray_gains={:?} cpu_vs_u32_max_abs={:.6} f16_max_abs={:?} f16_max_rel={:?} f16_vs_f32_psnr_db={:?}",
+            "CT25 synthetic parity: adapter={:?} ct12b_cpu_vs_u32={:.6} ct25raw_cpu_vs_u32={:.6} gray_gains={:?} f16_max_abs={:?} f16_max_rel={:?} f16_vs_f32_psnr_db={:?}",
             rep.adapter_name,
-            rep.gray_gains,
+            rep_ct12.cpu_vs_u32_max_abs,
             rep.cpu_vs_u32_max_abs,
+            rep.gray_gains,
             rep.f16_vs_u32_max_abs,
             rep.f16_vs_u32_max_rel,
             rep.f16_vs_u32_psnr_drift_db,
@@ -4777,7 +5172,12 @@ mod tests {
                 (b & 0x7C00) == 0 && (b & 0x03FF) != 0
             })
             .count();
-        let rep = verify_c64_weights_and_parity(&raw, "CT25_TEACHER_C64_ZL", true, true);
+        let rep = verify_c64_weights_and_parity(
+            &raw,
+            "CT25_TEACHER_C64_ZL",
+            PixSomaFullC64GbufLayout::ct25_teacher_c64_zl_defaults(),
+            true,
+        );
 
         let cine_path = dir.join("pixsoma_ct25_teacher.fpcine01");
         let cine_summary = if cine_path.exists() {
