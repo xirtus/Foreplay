@@ -65,6 +65,9 @@ const UNIFORM_DYNAMIC_STRIDE: u64 = 256;
 /// Verified `SHA-256` digest of the `CT12-B` reference checkpoint (`pixsoma_weights_fp16.bin`).
 pub const PIXSOMA_C64_CT12_B_SHA256: &str =
     "9eb418d437a817c3d53c540b91a811334e4ee11ef2b7ee964c0e72c27550525a";
+/// Verified `SHA-256` digest of the `CT25_TEACHER_C64_ZL` checkpoint (`ct25_teacher_c64_zl_fp16.bin`).
+pub const PIXSOMA_C64_CT25_TEACHER_SHA256: &str =
+    "493064e898521f16f2c94689658e30de0ab18b1d464ff21f4360d907e1e3ceed";
 
 // Element offsets matching `pixsoma_weights_meta.wgsl`.
 const OFF_STEM_WEIGHT: usize = 0;
@@ -3231,87 +3234,88 @@ impl PixSomaFullC64GpuRunner {
 }
 
 #[cfg(test)]
+pub(super) fn sha256_hex(msg: &[u8]) -> String {
+    const K: [u32; 64] = [
+        0x428a2f98, 0x71374491, 0xb5c0fbcf, 0xe9b5dba5, 0x3956c25b, 0x59f111f1, 0x923f82a4,
+        0xab1c5ed5, 0xd807aa98, 0x12835b01, 0x243185be, 0x550c7dc3, 0x72be5d74, 0x80deb1fe,
+        0x9bdc06a7, 0xc19bf174, 0xe49b69c1, 0xefbe4786, 0x0fc19dc6, 0x240ca1cc, 0x2de92c6f,
+        0x4a7484aa, 0x5cb0a9dc, 0x76f988da, 0x983e5152, 0xa831c66d, 0xb00327c8, 0xbf597fc7,
+        0xc6e00bf3, 0xd5a79147, 0x06ca6351, 0x14292967, 0x27b70a85, 0x2e1b2138, 0x4d2c6dfc,
+        0x53380d13, 0x650a7354, 0x766a0abb, 0x81c2c92e, 0x92722c85, 0xa2bfe8a1, 0xa81a664b,
+        0xc24b8b70, 0xc76c51a3, 0xd192e819, 0xd6990624, 0xf40e3585, 0x106aa070, 0x19a4c116,
+        0x1e376c08, 0x2748774c, 0x34b0bcb5, 0x391c0cb3, 0x4ed8aa4a, 0x5b9cca4f, 0x682e6ff3,
+        0x748f82ee, 0x78a5636f, 0x84c87814, 0x8cc70208, 0x90befffa, 0xa4506ceb, 0xbef9a3f7,
+        0xc67178f2,
+    ];
+    let mut h: [u32; 8] = [
+        0x6a09e667, 0xbb67ae85, 0x3c6ef372, 0xa54ff53a, 0x510e527f, 0x9b05688c, 0x1f83d9ab,
+        0x5be0cd19,
+    ];
+    let mut padded = msg.to_vec();
+    let bit_len = (msg.len() as u64) * 8;
+    padded.push(0x80);
+    while (padded.len() % 64) != 56 {
+        padded.push(0);
+    }
+    padded.extend_from_slice(&bit_len.to_be_bytes());
+    for chunk in padded.chunks_exact(64) {
+        let mut w = [0_u32; 64];
+        for i in 0..16 {
+            w[i] = u32::from_be_bytes([
+                chunk[i * 4],
+                chunk[i * 4 + 1],
+                chunk[i * 4 + 2],
+                chunk[i * 4 + 3],
+            ]);
+        }
+        for i in 16..64 {
+            let s0 = w[i - 15].rotate_right(7) ^ w[i - 15].rotate_right(18) ^ (w[i - 15] >> 3);
+            let s1 = w[i - 2].rotate_right(17) ^ w[i - 2].rotate_right(19) ^ (w[i - 2] >> 10);
+            w[i] = w[i - 16]
+                .wrapping_add(s0)
+                .wrapping_add(w[i - 7])
+                .wrapping_add(s1);
+        }
+        let [mut a, mut b, mut c, mut d, mut e, mut f, mut g, mut hh] = h;
+        for i in 0..64 {
+            let s1 = e.rotate_right(6) ^ e.rotate_right(11) ^ e.rotate_right(25);
+            let ch = (e & f) ^ ((!e) & g);
+            let t1 = hh
+                .wrapping_add(s1)
+                .wrapping_add(ch)
+                .wrapping_add(K[i])
+                .wrapping_add(w[i]);
+            let s0 = a.rotate_right(2) ^ a.rotate_right(13) ^ a.rotate_right(22);
+            let maj = (a & b) ^ (a & c) ^ (b & c);
+            let t2 = s0.wrapping_add(maj);
+            hh = g;
+            g = f;
+            f = e;
+            e = d.wrapping_add(t1);
+            d = c;
+            c = b;
+            b = a;
+            a = t1.wrapping_add(t2);
+        }
+        h[0] = h[0].wrapping_add(a);
+        h[1] = h[1].wrapping_add(b);
+        h[2] = h[2].wrapping_add(c);
+        h[3] = h[3].wrapping_add(d);
+        h[4] = h[4].wrapping_add(e);
+        h[5] = h[5].wrapping_add(f);
+        h[6] = h[6].wrapping_add(g);
+        h[7] = h[7].wrapping_add(hh);
+    }
+    format!(
+        "{:08x}{:08x}{:08x}{:08x}{:08x}{:08x}{:08x}{:08x}",
+        h[0], h[1], h[2], h[3], h[4], h[5], h[6], h[7]
+    )
+}
+
+#[cfg(test)]
 mod tests {
     use super::*;
     use crate::WgpuRenderDevice;
-
-    fn sha256_hex(msg: &[u8]) -> String {
-        const K: [u32; 64] = [
-            0x428a2f98, 0x71374491, 0xb5c0fbcf, 0xe9b5dba5, 0x3956c25b, 0x59f111f1, 0x923f82a4,
-            0xab1c5ed5, 0xd807aa98, 0x12835b01, 0x243185be, 0x550c7dc3, 0x72be5d74, 0x80deb1fe,
-            0x9bdc06a7, 0xc19bf174, 0xe49b69c1, 0xefbe4786, 0x0fc19dc6, 0x240ca1cc, 0x2de92c6f,
-            0x4a7484aa, 0x5cb0a9dc, 0x76f988da, 0x983e5152, 0xa831c66d, 0xb00327c8, 0xbf597fc7,
-            0xc6e00bf3, 0xd5a79147, 0x06ca6351, 0x14292967, 0x27b70a85, 0x2e1b2138, 0x4d2c6dfc,
-            0x53380d13, 0x650a7354, 0x766a0abb, 0x81c2c92e, 0x92722c85, 0xa2bfe8a1, 0xa81a664b,
-            0xc24b8b70, 0xc76c51a3, 0xd192e819, 0xd6990624, 0xf40e3585, 0x106aa070, 0x19a4c116,
-            0x1e376c08, 0x2748774c, 0x34b0bcb5, 0x391c0cb3, 0x4ed8aa4a, 0x5b9cca4f, 0x682e6ff3,
-            0x748f82ee, 0x78a5636f, 0x84c87814, 0x8cc70208, 0x90befffa, 0xa4506ceb, 0xbef9a3f7,
-            0xc67178f2,
-        ];
-        let mut h: [u32; 8] = [
-            0x6a09e667, 0xbb67ae85, 0x3c6ef372, 0xa54ff53a, 0x510e527f, 0x9b05688c, 0x1f83d9ab,
-            0x5be0cd19,
-        ];
-        let mut padded = msg.to_vec();
-        let bit_len = (msg.len() as u64) * 8;
-        padded.push(0x80);
-        while (padded.len() % 64) != 56 {
-            padded.push(0);
-        }
-        padded.extend_from_slice(&bit_len.to_be_bytes());
-        for chunk in padded.chunks_exact(64) {
-            let mut w = [0_u32; 64];
-            for i in 0..16 {
-                w[i] = u32::from_be_bytes([
-                    chunk[i * 4],
-                    chunk[i * 4 + 1],
-                    chunk[i * 4 + 2],
-                    chunk[i * 4 + 3],
-                ]);
-            }
-            for i in 16..64 {
-                let s0 = w[i - 15].rotate_right(7) ^ w[i - 15].rotate_right(18) ^ (w[i - 15] >> 3);
-                let s1 = w[i - 2].rotate_right(17) ^ w[i - 2].rotate_right(19) ^ (w[i - 2] >> 10);
-                w[i] = w[i - 16]
-                    .wrapping_add(s0)
-                    .wrapping_add(w[i - 7])
-                    .wrapping_add(s1);
-            }
-            let [mut a, mut b, mut c, mut d, mut e, mut f, mut g, mut hh] = h;
-            for i in 0..64 {
-                let s1 = e.rotate_right(6) ^ e.rotate_right(11) ^ e.rotate_right(25);
-                let ch = (e & f) ^ ((!e) & g);
-                let t1 = hh
-                    .wrapping_add(s1)
-                    .wrapping_add(ch)
-                    .wrapping_add(K[i])
-                    .wrapping_add(w[i]);
-                let s0 = a.rotate_right(2) ^ a.rotate_right(13) ^ a.rotate_right(22);
-                let maj = (a & b) ^ (a & c) ^ (b & c);
-                let t2 = s0.wrapping_add(maj);
-                hh = g;
-                g = f;
-                f = e;
-                e = d.wrapping_add(t1);
-                d = c;
-                c = b;
-                b = a;
-                a = t1.wrapping_add(t2);
-            }
-            h[0] = h[0].wrapping_add(a);
-            h[1] = h[1].wrapping_add(b);
-            h[2] = h[2].wrapping_add(c);
-            h[3] = h[3].wrapping_add(d);
-            h[4] = h[4].wrapping_add(e);
-            h[5] = h[5].wrapping_add(f);
-            h[6] = h[6].wrapping_add(g);
-            h[7] = h[7].wrapping_add(hh);
-        }
-        format!(
-            "{:08x}{:08x}{:08x}{:08x}{:08x}{:08x}{:08x}{:08x}",
-            h[0], h[1], h[2], h[3], h[4], h[5], h[6], h[7]
-        )
-    }
 
     #[test]
     fn pixsoma_full_c64_wgsl_passes_strict_naga_validation() {
@@ -4401,5 +4405,408 @@ mod tests {
 
         // Zero-length readback succeeds cleanly.
         assert!(read_pod_from_bytes::<f32>(&[], 0).unwrap().is_empty());
+    }
+
+    struct C64ParityReport {
+        gray_gains: [f32; 3],
+        cpu_vs_u32_max_abs: f32,
+        f16_vs_u32_max_abs: Option<f32>,
+        f16_vs_u32_max_rel: Option<f32>,
+        f16_vs_u32_psnr_drift_db: Option<f64>,
+        adapter_name: Option<String>,
+    }
+
+    fn verify_c64_weights_and_parity(
+        raw_bytes: &[u8],
+        label: &str,
+        use_ct25_raw_gbuf: bool,
+        check_neutral_gray_band: bool,
+    ) -> C64ParityReport {
+        assert_eq!(
+            raw_bytes.len(),
+            PIXSOMA_C64_TOTAL_BYTES,
+            "{label}: expected exact {PIXSOMA_C64_TOTAL_BYTES} B"
+        );
+        let weights = PixSomaFullC64Weights::from_bytes(raw_bytes)
+            .unwrap_or_else(|e| panic!("{label}: strict PXSM v2 decode failed: {e}"));
+        assert_eq!(
+            weights.to_bytes(),
+            raw_bytes,
+            "{label}: PXSM v2 round-trip must be bit-exact"
+        );
+        assert!(
+            weights.params_f32().iter().all(|v| v.is_finite() && !v.is_subnormal()),
+            "{label}: decoded f32 weights must be finite and non-subnormal"
+        );
+
+        // Negative checks: truncated and corrupt byte buffers must fail cleanly with no panic.
+        for cut in [0usize, 16, PIXSOMA_C64_HEADER_BYTES, PIXSOMA_C64_TOTAL_BYTES - 1] {
+            assert!(
+                matches!(
+                    PixSomaFullC64Weights::from_bytes(&raw_bytes[..cut]),
+                    Err(PixSomaFullC64WeightsError::ByteLengthMismatch { .. })
+                ),
+                "{label}: truncated slice ({cut} B) must be rejected"
+            );
+        }
+        let mut corrupt_hdr = raw_bytes.to_vec();
+        corrupt_hdr[0] ^= 0xFF;
+        assert!(matches!(
+            PixSomaFullC64Weights::from_bytes(&corrupt_hdr),
+            Err(PixSomaFullC64WeightsError::BadMagic(_))
+        ));
+        let mut corrupt_dir = raw_bytes.to_vec();
+        corrupt_dir[PIXSOMA_C64_HEADER_BYTES + 2] ^= 0x04;
+        assert!(matches!(
+            PixSomaFullC64Weights::from_bytes(&corrupt_dir),
+            Err(PixSomaFullC64WeightsError::DirectoryEntryMismatch { .. })
+        ));
+        let mut corrupt_nan = raw_bytes.to_vec();
+        let payload_off = PIXSOMA_C64_HEADER_BYTES + PIXSOMA_C64_DIR_BYTES;
+        corrupt_nan[payload_off..payload_off + 2].copy_from_slice(&0x7E00_u16.to_le_bytes());
+        assert_eq!(
+            PixSomaFullC64Weights::from_bytes(&corrupt_nan),
+            Err(PixSomaFullC64WeightsError::NonFiniteScalar { index: 0 })
+        );
+
+        // 1. Neutral-gray stability probe on CPU reference ([0.18, 0.50, 1.00], 16x16 uniform frames).
+        // When `use_ct25_raw_gbuf` is true, use CT25's actual trainer layout
+        // (`recovered_ct20d.py::build_raw_gbuf_from_hdr`: ch[0..3]=log1p(raw), ch[3..6]=log1p(box5x5),
+        // ch[6..9]=0.5, ch[9..12]=[0.5, 0.5, 1.0], ch[12]=lum/16, ch[13]=1.0, ch[14..16]=0.0)
+        // rather than CT12-B's 0.85/0.15 layout documented on `WGSL_PIXSOMA_FULL_C64_PACK_EXTERNAL`.
+        let (gw, gh) = (16usize, 16usize);
+        let gn = gw * gh;
+        let zeros_t = vec![0.0_f32; gn * PIXSOMA_C64_TEMPORAL_CH];
+        let mut gray_gains = [0.0_f32; 3];
+        for (gi, &gval) in [0.18_f32, 0.50, 1.00].iter().enumerate() {
+            let mut gbuf = vec![0.0_f32; gn * PIXSOMA_C64_GBUFFER_CH];
+            let hdr = vec![[gval, gval, gval]; gn];
+            for p in 0..gn {
+                let b = p * PIXSOMA_C64_GBUFFER_CH;
+                if use_ct25_raw_gbuf {
+                    let ll = (1.0 + gval).ln();
+                    gbuf[b] = ll;
+                    gbuf[b + 1] = ll;
+                    gbuf[b + 2] = ll;
+                    gbuf[b + 3] = ll;
+                    gbuf[b + 4] = ll;
+                    gbuf[b + 5] = ll;
+                    gbuf[b + 6] = 0.5;
+                    gbuf[b + 7] = 0.5;
+                    gbuf[b + 8] = 0.5;
+                    gbuf[b + 9] = 0.5;
+                    gbuf[b + 10] = 0.5;
+                    gbuf[b + 11] = 1.0;
+                    gbuf[b + 12] = (gval / 16.0).clamp(0.0, 1.0);
+                    gbuf[b + 13] = 1.0;
+                } else {
+                    let log_d = (1.0 + gval * 0.85).ln();
+                    let log_s = (1.0 + gval * 0.15).ln();
+                    gbuf[b] = log_d;
+                    gbuf[b + 1] = log_d;
+                    gbuf[b + 2] = log_d;
+                    gbuf[b + 3] = log_s;
+                    gbuf[b + 4] = log_s;
+                    gbuf[b + 5] = log_s;
+                    gbuf[b + 6] = 1.0;
+                    gbuf[b + 7] = 1.0;
+                    gbuf[b + 8] = 1.0;
+                    gbuf[b + 11] = 1.0; // normal.z = 1.0
+                    gbuf[b + 12] = 0.5;
+                    gbuf[b + 13] = 8.0 / 15.0; // default roughness
+                }
+            }
+            let out = eval_pixsoma_full_c64_cpu(&weights, gw, gh, &gbuf, &hdr, &zeros_t, None, None, 1.0);
+            let mut sum = 0.0_f64;
+            for px in &out.pred_hdr {
+                for &c in px {
+                    assert!(c.is_finite(), "{label}: gray {gval} produced non-finite output");
+                    sum += c as f64;
+                }
+            }
+            let gain = (sum / ((gn * 3) as f64 * gval as f64)) as f32;
+            gray_gains[gi] = gain;
+            if check_neutral_gray_band {
+                assert!(
+                    (0.97..=1.03).contains(&gain),
+                    "{label}: neutral gray {gval} gain={gain:.5} drifted outside [0.97, 1.03]"
+                );
+            }
+        }
+
+        // 2. Deterministic HDR + locked text/landmark forward pass (CPU reference + optional GPU f32/f16).
+        let (pw, ph) = (16usize, 16usize);
+        let pn = pw * ph;
+        let mut gbuf = vec![0.0_f32; pn * PIXSOMA_C64_GBUFFER_CH];
+        let mut hdr = vec![[0.0_f32; 3]; pn];
+        let mut prev = vec![0.0_f32; pn * PIXSOMA_C64_TEMPORAL_CH];
+        let mut text_mask = vec![0.0_f32; pn];
+        let mut lm_mask = vec![0.0_f32; pn];
+        for y in 0..ph {
+            for x in 0..pw {
+                let p = y * pw + x;
+                let r = 0.08 + 1.4 * (x as f32 / pw as f32);
+                let g = 0.06 + 1.1 * (y as f32 / ph as f32);
+                let b = 0.05 + 0.8 * (((x ^ y) as f32) / pw as f32);
+                hdr[p] = [r, g, b];
+                let gb = p * PIXSOMA_C64_GBUFFER_CH;
+                gbuf[gb] = (1.0 + r * 0.85).ln();
+                gbuf[gb + 1] = (1.0 + g * 0.85).ln();
+                gbuf[gb + 2] = (1.0 + b * 0.85).ln();
+                gbuf[gb + 3] = (1.0 + r * 0.15).ln();
+                gbuf[gb + 4] = (1.0 + g * 0.15).ln();
+                gbuf[gb + 5] = (1.0 + b * 0.15).ln();
+                gbuf[gb + 6] = 0.75;
+                gbuf[gb + 7] = 0.72;
+                gbuf[gb + 8] = 0.68;
+                gbuf[gb + 11] = 1.0; // normal.z = 1.0
+                gbuf[gb + 12] = 0.25;
+                gbuf[gb + 13] = 0.5;
+                for tc in 0..PIXSOMA_C64_TEMPORAL_CH {
+                    prev[p * PIXSOMA_C64_TEMPORAL_CH + tc] =
+                        ((p * 3 + tc * 7) as f32 * 0.05).sin() * 0.1;
+                }
+                if x < 4 && y < 4 {
+                    text_mask[p] = 1.0;
+                }
+                if (6..10).contains(&x) && (6..10).contains(&y) {
+                    lm_mask[p] = 1.0;
+                }
+            }
+        }
+        let cpu_out = eval_pixsoma_full_c64_cpu(
+            &weights,
+            pw,
+            ph,
+            &gbuf,
+            &hdr,
+            &prev,
+            Some(&text_mask),
+            Some(&lm_mask),
+            1.0,
+        );
+        for p in 0..pn {
+            for ch in 0..3 {
+                assert!(cpu_out.pred_hdr[p][ch].is_finite(), "{label}: CPU output non-finite");
+                if text_mask[p] == 1.0 {
+                    assert!((cpu_out.pred_hdr[p][ch] - hdr[p][ch]).abs() < 1e-6);
+                }
+            }
+        }
+
+        let mut report = C64ParityReport {
+            gray_gains,
+            cpu_vs_u32_max_abs: 0.0,
+            f16_vs_u32_max_abs: None,
+            f16_vs_u32_max_rel: None,
+            f16_vs_u32_psnr_drift_db: None,
+            adapter_name: None,
+        };
+
+        let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle());
+        let Ok(adapter) = pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
+            power_preference: wgpu::PowerPreference::HighPerformance,
+            compatible_surface: None,
+            force_fallback_adapter: false,
+            ..Default::default()
+        })) else {
+            return report;
+        };
+        let info = adapter.get_info();
+        if info.device_type == wgpu::DeviceType::Cpu {
+            return report;
+        }
+        let has_f16 = adapter.features().contains(wgpu::Features::SHADER_F16);
+        let req_features = if has_f16 {
+            wgpu::Features::SHADER_F16
+        } else {
+            wgpu::Features::empty()
+        };
+        let Ok((device, queue)) = pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor {
+            label: Some("c64_parity_check_device"),
+            required_features: req_features,
+            required_limits: adapter.limits(),
+            memory_hints: wgpu::MemoryHints::default(),
+            trace: wgpu::Trace::Off,
+            experimental_features: wgpu::ExperimentalFeatures::disabled(),
+        })) else {
+            return report;
+        };
+        report.adapter_name = Some(info.name);
+
+        let read_hdr_buf = |src: &wgpu::Buffer| -> Vec<f32> {
+            let rb = device.create_buffer(&wgpu::BufferDescriptor {
+                label: Some("c64_parity_rb"),
+                size: src.size(),
+                usage: wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST,
+                mapped_at_creation: false,
+            });
+            let mut enc = device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
+            enc.copy_buffer_to_buffer(src, 0, &rb, 0, src.size());
+            queue.submit(Some(enc.finish()));
+            let len = (src.size() as usize) / std::mem::size_of::<f32>();
+            map_buffer_read_pod_checked::<f32>(&device, &rb, len).expect("c64 parity readback")
+        };
+
+        let mut r_u32 =
+            PixSomaFullC64GpuRunner::new_with_f16_mode(&device, &queue, pw as u32, ph as u32, &weights, false);
+        r_u32.upload_temporal_state(&queue, &prev);
+        r_u32.upload_inputs(&queue, &gbuf, &hdr, Some(&text_mask), Some(&lm_mask));
+        let mut e1 = device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
+        r_u32.encode_pass(&mut e1);
+        queue.submit(Some(e1.finish()));
+        let out_u32 = read_hdr_buf(r_u32.output_hdr_buffer());
+        let mut cpu_max_abs = 0.0_f32;
+        for p in 0..pn {
+            for ch in 0..3 {
+                let g = out_u32[p * 4 + ch];
+                assert!(g.is_finite(), "{label}: GPU u32/f32 output non-finite");
+                cpu_max_abs = cpu_max_abs.max((g - cpu_out.pred_hdr[p][ch]).abs());
+            }
+        }
+        assert!(
+            cpu_max_abs < 5e-3,
+            "{label}: CPU vs GPU u32/f32 max_abs={cpu_max_abs:.6} exceeded 5e-3"
+        );
+        report.cpu_vs_u32_max_abs = cpu_max_abs;
+
+        if has_f16 {
+            let mut r_f16 = PixSomaFullC64GpuRunner::new_with_f16_mode(
+                &device,
+                &queue,
+                pw as u32,
+                ph as u32,
+                &weights,
+                true,
+            );
+            assert!(r_f16.uses_native_f16());
+            r_f16.upload_temporal_state(&queue, &prev);
+            r_f16.upload_inputs(&queue, &gbuf, &hdr, Some(&text_mask), Some(&lm_mask));
+            let mut e2 = device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
+            r_f16.encode_pass(&mut e2);
+            queue.submit(Some(e2.finish()));
+            let out_f16 = read_hdr_buf(r_f16.output_hdr_buffer());
+
+            let mut max_abs = 0.0_f32;
+            let mut max_rel = 0.0_f32;
+            let mut mse_sum = 0.0_f64;
+            let mut peak = 1e-6_f64;
+            for p in 0..pn {
+                for ch in 0..3 {
+                    let a = out_u32[p * 4 + ch];
+                    let b = out_f16[p * 4 + ch];
+                    assert!(b.is_finite(), "{label}: GPU native f16 output non-finite");
+                    if text_mask[p] == 1.0 {
+                        assert_eq!(a.to_bits(), b.to_bits(), "{label}: text-locked px {p} must be bit-exact");
+                    }
+                    let d = (a - b).abs();
+                    max_abs = max_abs.max(d);
+                    max_rel = max_rel.max(d / a.abs().max(1.0));
+                    mse_sum += (d as f64) * (d as f64);
+                    peak = peak.max(a.abs() as f64);
+                }
+            }
+            let mse = mse_sum / ((pn * 3) as f64);
+            let psnr_f16_vs_f32 = if mse == 0.0 {
+                f64::INFINITY
+            } else {
+                10.0 * (peak * peak / mse).log10()
+            };
+            assert!(
+                max_abs < 1e-3 && max_rel < 1e-3,
+                "{label}: GPU u32/f32 vs native f16 mismatch: max_abs={max_abs:.6} max_rel={max_rel:.6}"
+            );
+            report.f16_vs_u32_max_abs = Some(max_abs);
+            report.f16_vs_u32_max_rel = Some(max_rel);
+            report.f16_vs_u32_psnr_drift_db = Some(psnr_f16_vs_f32);
+        }
+
+        report
+    }
+
+    #[test]
+    fn pixsoma_full_c64_ct25_parity_helper_synthetic_and_guards() {
+        let bytes = PixSomaFullC64Weights::deterministic_test_baseline().to_bytes();
+        let rep = verify_c64_weights_and_parity(&bytes, "SYNTHETIC_C64", false, false);
+        eprintln!(
+            "CT25 synthetic parity: adapter={:?} gray_gains={:?} cpu_vs_u32_max_abs={:.6} f16_max_abs={:?} f16_max_rel={:?} f16_vs_f32_psnr_db={:?}",
+            rep.adapter_name,
+            rep.gray_gains,
+            rep.cpu_vs_u32_max_abs,
+            rep.f16_vs_u32_max_abs,
+            rep.f16_vs_u32_max_rel,
+            rep.f16_vs_u32_psnr_drift_db,
+        );
+    }
+
+    #[test]
+    fn host_ct25_teacher_c64_zl_and_fpcine01_parity_if_present() {
+        let dir = std::env::var_os("FP_PIXSOMA_CT25_DIR")
+            .map(std::path::PathBuf::from)
+            .or_else(|| {
+                std::env::var_os("HOME").map(|home| {
+                    std::path::PathBuf::from(home)
+                        .join("Projects/_artifacts/foreplay/pixsoma-ct25")
+                })
+            });
+        let Some(dir) = dir else {
+            eprintln!("skipping host CT25_TEACHER_C64_ZL parity test: no dir/HOME");
+            return;
+        };
+        let weights_path = dir.join("ct25_teacher_c64_zl_fp16.bin");
+        if !weights_path.exists() {
+            eprintln!(
+                "skipping host CT25_TEACHER_C64_ZL parity test: artifact absent at {}",
+                weights_path.display()
+            );
+            return;
+        }
+        let raw = std::fs::read(&weights_path).expect("read ct25_teacher_c64_zl_fp16.bin");
+        assert_eq!(raw.len(), PIXSOMA_C64_TOTAL_BYTES);
+        assert_eq!(
+            sha256_hex(&raw),
+            PIXSOMA_C64_CT25_TEACHER_SHA256,
+            "CT25_TEACHER_C64_ZL SHA-256 mismatch"
+        );
+        // Count preserved IEEE-754 binary16 subnormals promoted cleanly to normal f32.
+        let payload = &raw[PIXSOMA_C64_HEADER_BYTES + PIXSOMA_C64_DIR_BYTES..];
+        let f16_subnormals = payload
+            .chunks_exact(2)
+            .filter(|c| {
+                let b = u16::from_le_bytes([c[0], c[1]]);
+                (b & 0x7C00) == 0 && (b & 0x03FF) != 0
+            })
+            .count();
+        let rep = verify_c64_weights_and_parity(&raw, "CT25_TEACHER_C64_ZL", true, true);
+
+        let cine_path = dir.join("pixsoma_ct25_teacher.fpcine01");
+        let cine_summary = if cine_path.exists() {
+            let cine_raw = std::fs::read(&cine_path).expect("read pixsoma_ct25_teacher.fpcine01");
+            assert_eq!(cine_raw.len(), crate::cine_postprocess::CINEMA_CARTRIDGE_BYTES);
+            let cine = crate::cine_postprocess::CinemaStockCartridge::from_bytes(&cine_raw)
+                .expect("pixsoma_ct25_teacher.fpcine01 must decode with valid FNV-1a checksum");
+            assert_eq!(cine.stock_id, 2101);
+            assert!(
+                matches!(
+                    crate::cine_postprocess::CinemaStockCartridge::from_bytes(&cine_raw[..64]),
+                    Err(crate::cine_postprocess::CinemaCartridgeError::Truncated { .. })
+                ),
+                "truncated FPCINE01 must be rejected"
+            );
+            format!("stock_id={} name={:?} ({} B)", cine.stock_id, cine.name, cine_raw.len())
+        } else {
+            "absent".to_string()
+        };
+
+        eprintln!(
+            "CT25_TEACHER_C64_ZL VERIFIED: bytes={} f16_subnormals_promoted={f16_subnormals} adapter={:?} gray_gains={:?} cpu_vs_u32_max_abs={:.6} f16_max_abs={:?} f16_max_rel={:?} f16_vs_f32_psnr_db={:?} fpcine01={cine_summary}",
+            raw.len(),
+            rep.adapter_name,
+            rep.gray_gains,
+            rep.cpu_vs_u32_max_abs,
+            rep.f16_vs_u32_max_abs,
+            rep.f16_vs_u32_max_rel,
+            rep.f16_vs_u32_psnr_drift_db,
+        );
     }
 }

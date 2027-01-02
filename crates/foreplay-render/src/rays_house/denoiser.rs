@@ -13005,4 +13005,497 @@ fn main() {
             }
         }
     }
+
+    const PIXSOMA_V2_CT22C_FT_KD2_SHA256: &str =
+        "cbca6aca2471414007c858c56b40462b90a0a83da16690e7c47c855c3091243f";
+
+    struct V2ParityReport {
+        gray_gains: [f32; 3],
+        full_max_abs: Option<f32>,
+        full_max_rel: Option<f32>,
+        full_psnr_f16_vs_f32_db: Option<f64>,
+        quarter_max_abs: Option<f32>,
+        quarter_max_rel: Option<f32>,
+        quarter_psnr_f16_vs_f32_db: Option<f64>,
+        adapter_name: Option<String>,
+        has_f16: bool,
+    }
+
+    fn verify_pixsoma_v2_weights_and_parity(
+        raw_bytes: &[u8],
+        label: &str,
+        gray_surf_fn: impl Fn(f32) -> RaysHouseSurface,
+        gray_band: (f32, f32),
+    ) -> V2ParityReport {
+        assert_eq!(
+            raw_bytes.len(),
+            PIXSOMA_V2_WEIGHT_BYTES,
+            "{label}: expected exact {PIXSOMA_V2_WEIGHT_BYTES} B"
+        );
+        let weights = PixSomaV2Weights::from_bytes(raw_bytes)
+            .unwrap_or_else(|e| panic!("{label}: strict 5472 B decode failed: {e}"));
+        assert_eq!(
+            weights.to_bytes(),
+            raw_bytes,
+            "{label}: 5472 B round-trip must be bit-exact"
+        );
+
+        // Negative checks: truncated and corrupt byte buffers must fail cleanly with no panic.
+        for cut in [0usize, 4, 1024, PIXSOMA_V2_WEIGHT_BYTES - 1] {
+            assert_eq!(
+                PixSomaV2Weights::from_bytes(&raw_bytes[..cut]),
+                Err(PixSomaV2WeightsError::ByteLengthMismatch {
+                    expected: PIXSOMA_V2_WEIGHT_BYTES,
+                    actual: cut,
+                }),
+                "{label}: truncated slice ({cut} B) must be rejected"
+            );
+        }
+        let mut corrupt_nan = raw_bytes.to_vec();
+        corrupt_nan[16..20].copy_from_slice(&f32::NAN.to_le_bytes());
+        assert_eq!(
+            PixSomaV2Weights::from_bytes(&corrupt_nan),
+            Err(PixSomaV2WeightsError::NonFiniteScalar { index: 4 })
+        );
+        let mut corrupt_inf = raw_bytes.to_vec();
+        corrupt_inf[20..24].copy_from_slice(&f32::INFINITY.to_le_bytes());
+        assert_eq!(
+            PixSomaV2Weights::from_bytes(&corrupt_inf),
+            Err(PixSomaV2WeightsError::NonFiniteScalar { index: 5 })
+        );
+        let mut corrupt_sub = raw_bytes.to_vec();
+        corrupt_sub[24..28].copy_from_slice(&0x0000_0001_u32.to_le_bytes());
+        assert_eq!(
+            PixSomaV2Weights::from_bytes(&corrupt_sub),
+            Err(PixSomaV2WeightsError::SubnormalScalar { index: 6 })
+        );
+
+        let mut report = V2ParityReport {
+            gray_gains: [0.0; 3],
+            full_max_abs: None,
+            full_max_rel: None,
+            full_psnr_f16_vs_f32_db: None,
+            quarter_max_abs: None,
+            quarter_max_rel: None,
+            quarter_psnr_f16_vs_f32_db: None,
+            adapter_name: None,
+            has_f16: false,
+        };
+
+        let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle());
+        let Ok(adapter) = pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
+            power_preference: wgpu::PowerPreference::HighPerformance,
+            force_fallback_adapter: false,
+            compatible_surface: None,
+            ..Default::default()
+        })) else {
+            return report;
+        };
+        let info = adapter.get_info();
+        if info.device_type == wgpu::DeviceType::Cpu {
+            return report;
+        }
+        let has_f16 = adapter.features().contains(wgpu::Features::SHADER_F16);
+        let req_features = if has_f16 {
+            wgpu::Features::SHADER_F16
+        } else {
+            wgpu::Features::empty()
+        };
+        let Ok((device, queue)) = pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor {
+            label: Some("pixsoma_v2_ct22c_parity_device"),
+            required_features: req_features,
+            required_limits: wgpu::Limits::default(),
+            memory_hints: wgpu::MemoryHints::Performance,
+            experimental_features: wgpu::ExperimentalFeatures::disabled(),
+            trace: wgpu::Trace::Off,
+        })) else {
+            return report;
+        };
+        report.adapter_name = Some(info.name);
+        report.has_f16 = has_f16;
+
+        // 1. Neutral-gray stability probe ([0.18, 0.50, 1.00], 32x32 uniform frames, forced active).
+        let (gw, gh) = (32_u32, 32_u32);
+        let gn = (gw * gh) as usize;
+        for (gi, &gval) in [0.18_f32, 0.50, 1.00].iter().enumerate() {
+            let gray_hdr = vec![[gval, gval, gval, 1.0]; gn];
+            let gray_surfs = vec![PixSomaV2SurfaceCompact::from_surface(&gray_surf_fn(gval)); gn];
+            let mut r = PixSomaV2GpuRunner::new_with_scale(&device, gw, gh, &weights, PixSomaV2Scale::Full);
+            r.set_f16_enabled(false);
+            r.set_lambda(&queue, 1.0);
+            r.set_surprise_ramp(&queue, 0.04, 0.28, 1.0);
+            r.upload_frame(&queue, &gray_hdr, &gray_surfs);
+            let _ = r.dispatch_timed(&device, &queue);
+            let out = r
+                .try_readback_output_hdr_f16(&device, &queue)
+                .expect("gray readback");
+            let mut sum = 0.0_f64;
+            for px in &out {
+                for &bits in &px[..3] {
+                    assert!((bits & 0x7C00) != 0x7C00, "{label}: gray {gval} non-finite output");
+                    sum += f16_to_f32(bits) as f64;
+                }
+            }
+            let gain = (sum / ((gn * 3) as f64 * gval as f64)) as f32;
+            report.gray_gains[gi] = gain;
+            assert!(
+                (gray_band.0..=gray_band.1).contains(&gain),
+                "{label}: neutral gray {gval} gain={gain:.5} drifted outside [{:.2}, {:.2}]",
+                gray_band.0,
+                gray_band.1,
+            );
+        }
+
+        // 2. Deterministic HDR + locked-UI + high-radiance forward pass across Full & Quarter.
+        let (w, h) = (64_u32, 64_u32);
+        let n = (w * h) as usize;
+        let mut hdr = Vec::with_capacity(n);
+        let mut surfs = Vec::with_capacity(n);
+        let mut locked = vec![false; n];
+        for y in 0..h {
+            for x in 0..w {
+                let idx = (y * w + x) as usize;
+                let edge = if ((x / 8) + (y / 8)) % 2 == 0 { 0.85 } else { 0.18 };
+                let mut px = [
+                    edge + (x as f32 / w as f32) * 0.4,
+                    edge * 0.92 + (y as f32 / h as f32) * 0.25,
+                    edge * 1.08,
+                    1.0,
+                ];
+                let mut flags = SURFACE_FLAG_SSS_SNOW;
+                if (8..20).contains(&y) && (8..32).contains(&x) {
+                    flags = SURFACE_FLAG_LOCKED_TEXT_OR_UI;
+                    locked[idx] = true;
+                } else if y == 30 && x == 30 {
+                    px = [80_000.0, 65_504.0, 70_000.0, 1.0];
+                }
+                hdr.push(px);
+                surfs.push(PixSomaV2SurfaceCompact::from_surface(&RaysHouseSurface {
+                    pos_depth: [0.0, 0.0, 0.0, 6.0 + (y as f32) * 0.1],
+                    normal_roughness: [0.0, 0.85, 0.52, 0.35],
+                    albedo_metallic: [0.75, 0.78, 0.82, 0.0],
+                    motion_flags_id: [0.0, 0.0, f32::from_bits(flags), 0.0],
+                }));
+            }
+        }
+
+        for scale in [PixSomaV2Scale::Full, PixSomaV2Scale::Quarter] {
+            let mut r32 = PixSomaV2GpuRunner::new_with_scale(&device, w, h, &weights, scale);
+            r32.set_f16_enabled(false);
+            r32.set_lambda(&queue, 0.0);
+            r32.upload_frame(&queue, &hdr, &surfs);
+            let _ = r32.dispatch_timed(&device, &queue);
+            let id32 = r32
+                .try_readback_output_hdr_f16(&device, &queue)
+                .expect("f32 identity readback");
+            for (i, &is_locked) in locked.iter().enumerate() {
+                if is_locked {
+                    assert_eq!(id32[i][0], f32_to_f16(hdr[i][0]));
+                    assert_eq!(id32[i][1], f32_to_f16(hdr[i][1]));
+                    assert_eq!(id32[i][2], f32_to_f16(hdr[i][2]));
+                }
+            }
+
+            r32.reset_temporal(&queue);
+            r32.set_lambda(&queue, 0.65);
+            r32.set_surprise_ramp(&queue, 0.04, 0.25, 1.0);
+            r32.upload_frame(&queue, &hdr, &surfs);
+            for _ in 0..2 {
+                let _ = r32.dispatch_timed(&device, &queue);
+            }
+            let out32 = r32
+                .try_readback_output_hdr_f16(&device, &queue)
+                .expect("f32 active readback");
+            for px in &out32 {
+                assert!(
+                    px[..3].iter().all(|&b| (b & 0x7C00) != 0x7C00),
+                    "{label} ({scale:?}): f32 output non-finite"
+                );
+            }
+
+            if has_f16 {
+                let mut r16 = PixSomaV2GpuRunner::new_with_scale(&device, w, h, &weights, scale);
+                assert!(r16.set_f16_enabled(true));
+                r16.set_lambda(&queue, 0.65);
+                r16.set_surprise_ramp(&queue, 0.04, 0.25, 1.0);
+                r16.upload_frame(&queue, &hdr, &surfs);
+                for _ in 0..2 {
+                    let _ = r16.dispatch_timed(&device, &queue);
+                }
+                let out16 = r16
+                    .try_readback_output_hdr_f16(&device, &queue)
+                    .expect("f16 active readback");
+
+                let mut max_abs = 0.0_f32;
+                let mut max_rel = 0.0_f32;
+                let mut mse_sum = 0.0_f64;
+                let mut peak = 1e-6_f64;
+                for i in 0..n {
+                    assert!(
+                        out16[i][..3].iter().all(|&b| (b & 0x7C00) != 0x7C00),
+                        "{label} ({scale:?}): native f16 output non-finite at px {i}"
+                    );
+                    if locked[i] {
+                        assert_eq!(out16[i], out32[i], "{label} ({scale:?}): locked px {i} mismatch");
+                        continue;
+                    }
+                    for ch in 0..3 {
+                        let a = f16_to_f32(out32[i][ch]);
+                        let b = f16_to_f32(out16[i][ch]);
+                        let d = (a - b).abs();
+                        if a < 10.0 {
+                            max_abs = max_abs.max(d);
+                            peak = peak.max(a.abs() as f64);
+                            mse_sum += (d as f64) * (d as f64);
+                        }
+                        max_rel = max_rel.max(d / a.abs().max(1.0));
+                    }
+                }
+                let mse = mse_sum / ((n * 3) as f64);
+                let psnr_db = if mse == 0.0 {
+                    f64::INFINITY
+                } else {
+                    10.0 * (peak * peak / mse).log10()
+                };
+                assert!(
+                    max_rel < 0.02,
+                    "{label} ({scale:?}): native f16 vs f32 max_rel={max_rel:.6} max_abs={max_abs:.6}"
+                );
+                match scale {
+                    PixSomaV2Scale::Full => {
+                        report.full_max_abs = Some(max_abs);
+                        report.full_max_rel = Some(max_rel);
+                        report.full_psnr_f16_vs_f32_db = Some(psnr_db);
+                    }
+                    PixSomaV2Scale::Quarter => {
+                        report.quarter_max_abs = Some(max_abs);
+                        report.quarter_max_rel = Some(max_rel);
+                        report.quarter_psnr_f16_vs_f32_db = Some(psnr_db);
+                    }
+                    _ => {}
+                }
+            }
+        }
+
+        report
+    }
+
+    /// Uniform-patch CPU mirror of `WGSL_PIXSOMA_V2_FUSED_TINY` accepting arbitrary unnormalized
+    /// stem normals so we can verify the exact `ct22_pixsoma.py::build_clean_wgsl_v2_gbuf` contract
+    /// (`normal = (0.5, 0.5, 1.0)`) against `metrics.json` without modifying the octahedral GPU path.
+    fn eval_pixsoma_v2_uniform_stem_cpu(weights: &PixSomaV2Weights, gval: f32, normal: [f32; 3]) -> f32 {
+        let fast_sig = |v: f32| (v * 0.25 + 0.5).clamp(0.0, 1.0);
+        let fast_silu = |v: f32| v * fast_sig(v);
+        let fast_tanh = |v: f32| {
+            let x = v.clamp(-3.0, 3.0);
+            let x2 = x * x;
+            x * (27.0 + x2) / (27.0 + 9.0 * x2)
+        };
+        let mut flat = [0.0_f32; PIXSOMA_V2_PARAM_COUNT];
+        for (i, row) in weights.vec4_data.iter().enumerate() {
+            flat[i * 4..i * 4 + 4].copy_from_slice(row);
+        }
+        let ll = (1.0 + gval).ln();
+        let mut f = [0.0_f32; 24];
+        f[0] = ll;
+        f[1] = ll;
+        f[2] = ll;
+        f[3] = normal[0];
+        f[4] = normal[1];
+        f[5] = normal[2];
+        f[6] = (gval / 16.0).clamp(0.0, 1.0);
+        f[7] = 1.0;
+        f[8] = 0.5;
+        f[9] = 0.5;
+        f[10] = 0.5;
+        f[13] = ll;
+
+        let mut h = [0.0_f32; 16];
+        for o in 0..16 {
+            let mut acc = flat[384 + o];
+            for i in 0..24 {
+                acc += flat[o * 24 + i] * f[i];
+            }
+            h[o] = fast_tanh(acc);
+        }
+        for c in 0..16 {
+            let mut dw_sum = 0.0_f32;
+            for tap in 0..9 {
+                dw_sum += flat[400 + tap * 16 + c];
+            }
+            h[c] += fast_silu(h[c] * dw_sum + flat[544 + c]);
+        }
+        let mut g = [0.0_f32; 16];
+        let mut b = [0.0_f32; 16];
+        for c in 0..16 {
+            g[c] = 1.0 + 0.25 * fast_tanh(flat[832 + c]);
+            b[c] = 0.10 * fast_tanh(flat[848 + c]);
+        }
+        for _ in 0..3 {
+            let mut pw = [0.0_f32; 16];
+            for o in 0..16 {
+                let mut acc = flat[816 + o];
+                for i in 0..16 {
+                    acc += flat[560 + o * 16 + i] * h[i];
+                }
+                pw[o] = acc;
+            }
+            for c in 0..16 {
+                h[c] += fast_silu(g[c] * pw[c] + b[c]);
+            }
+        }
+        let mut sum = 0.0_f32;
+        for ch in 0..3 {
+            let mut d_log = flat[1360 + ch];
+            let mut l_rat = flat[1364 + ch];
+            for i in 0..16 {
+                d_log += flat[1264 + ch * 16 + i] * h[i];
+                l_rat += flat[1264 + (3 + ch) * 16 + i] * h[i];
+            }
+            let lin = (ll + d_log).clamp(0.0, 11.0).exp() - 1.0;
+            let rat = gval * l_rat.clamp(-std::f32::consts::LN_2, std::f32::consts::LN_2).exp();
+            sum += 0.8 * lin + 0.2 * rat;
+        }
+        sum / (3.0 * gval)
+    }
+
+    #[test]
+    fn pixsoma_v2_ct22c_parity_helper_synthetic_and_guards() {
+        let bytes = PixSomaV2Weights::open_hdr_t4_trained().to_bytes();
+        let rep = verify_pixsoma_v2_weights_and_parity(
+            &bytes,
+            "SYNTHETIC_OPEN_HDR_T4",
+            |gval| RaysHouseSurface {
+                pos_depth: [0.0, 0.0, 0.0, 100.0 / (1.0 + gval)],
+                normal_roughness: [0.0, 0.0, 1.0, 0.55],
+                albedo_metallic: [1.0, 1.0, 1.0, 0.0],
+                motion_flags_id: [0.0, 0.0, 0.0, 1.0],
+            },
+            (0.97, 1.03),
+        );
+        eprintln!(
+            "CT22c synthetic parity: adapter={:?} f16={} gray_gains={:?} Full(abs={:?} rel={:?} psnr_db={:?}) Quarter(abs={:?} rel={:?} psnr_db={:?})",
+            rep.adapter_name,
+            rep.has_f16,
+            rep.gray_gains,
+            rep.full_max_abs,
+            rep.full_max_rel,
+            rep.full_psnr_f16_vs_f32_db,
+            rep.quarter_max_abs,
+            rep.quarter_max_rel,
+            rep.quarter_psnr_f16_vs_f32_db,
+        );
+    }
+
+    #[test]
+    fn host_ct22c_ft_kd2_5472b_and_fpcine01_parity_if_present() {
+        let dir = std::env::var_os("FP_PIXSOMA_CT22C_DIR")
+            .map(std::path::PathBuf::from)
+            .or_else(|| {
+                std::env::var_os("HOME").map(|home| {
+                    std::path::PathBuf::from(home)
+                        .join("Projects/_artifacts/foreplay/pixsoma-ct22")
+                })
+            });
+        let Some(dir) = dir else {
+            eprintln!("skipping host CT22c_FT_5472B_KD2 parity test: no dir/HOME");
+            return;
+        };
+        let weights_path = dir.join("ct22c_ft_kd2_5472b.bin");
+        if !weights_path.exists() {
+            eprintln!(
+                "skipping host CT22c_FT_5472B_KD2 parity test: artifact absent at {}",
+                weights_path.display()
+            );
+            return;
+        }
+        let raw = std::fs::read(&weights_path).expect("read ct22c_ft_kd2_5472b.bin");
+        assert_eq!(raw.len(), PIXSOMA_V2_WEIGHT_BYTES);
+        assert_eq!(
+            crate::rays_house::pixsoma_full_c64::sha256_hex(&raw),
+            PIXSOMA_V2_CT22C_FT_KD2_SHA256,
+            "CT22c_FT_5472B_KD2 SHA-256 mismatch"
+        );
+        let alias_path = dir.join("pixsoma_ct22_fused_tiny.bin");
+        if alias_path.exists() {
+            let alias = std::fs::read(&alias_path).expect("read pixsoma_ct22_fused_tiny.bin");
+            assert_eq!(
+                alias, raw,
+                "pixsoma_ct22_fused_tiny.bin must match ct22c_ft_kd2_5472b.bin byte-for-byte"
+            );
+        }
+
+        // Exact trainer-contract verification (`ct22_pixsoma.py::build_clean_wgsl_v2_gbuf`):
+        // CT22c trained with unnormalized camera-fallback normal (0.5, 0.5, 1.0), depth=luma/16,
+        // rough=1.0, albedo=(0.5, 0.5, 0.5), reproducing metrics.json [0.99879, 1.00001, 0.99946].
+        // Because WGSL_PIXSOMA_V2_FUSED_TINY packs octahedral unit normals (|n|==1), live GPU
+        // neutral-gray gain shifts slightly (~4-5%) until CT22c is retrained with unit normals.
+        let weights = PixSomaV2Weights::from_bytes(&raw).expect("decode CT22c_FT_5472B_KD2");
+        let trained_gray: Vec<f32> = [0.18_f32, 0.50, 1.00]
+            .into_iter()
+            .map(|lv| eval_pixsoma_v2_uniform_stem_cpu(&weights, lv, [0.5, 0.5, 1.0]))
+            .collect();
+        for (&got, &exp) in trained_gray.iter().zip(&[0.99879_f32, 1.00001, 0.99946]) {
+            assert!(
+                (got - exp).abs() < 2e-4,
+                "CT22c unnormalized trainer-contract neutral-gray mismatch: got={got:.5} exp={exp:.5}"
+            );
+        }
+
+        let unit_n = Vec3::new(0.5, 0.5, 1.0).normalize();
+        let rep = verify_pixsoma_v2_weights_and_parity(
+            &raw,
+            "CT22c_FT_5472B_KD2",
+            |gval| RaysHouseSurface {
+                pos_depth: [0.0, 0.0, 0.0, (gval / 16.0).clamp(0.0, 1.0) * 100.0],
+                normal_roughness: [unit_n.x, unit_n.y, unit_n.z, 1.0],
+                albedo_metallic: [0.5, 0.5, 0.5, 0.0],
+                motion_flags_id: [0.0; 4],
+            },
+            (0.93, 1.03),
+        );
+
+        let cine_path = dir.join("pixsoma_ct22.fpcine01");
+        let cine_summary = if cine_path.exists() {
+            let cine_raw = std::fs::read(&cine_path).expect("read pixsoma_ct22.fpcine01");
+            assert_eq!(cine_raw.len(), crate::cine_postprocess::CINEMA_CARTRIDGE_BYTES);
+            let cine = crate::cine_postprocess::CinemaStockCartridge::from_bytes(&cine_raw)
+                .expect("pixsoma_ct22.fpcine01 must decode with valid FNV-1a checksum");
+            assert_eq!(cine.stock_id, 2101);
+            assert!(
+                matches!(
+                    crate::cine_postprocess::CinemaStockCartridge::from_bytes(&cine_raw[..64]),
+                    Err(crate::cine_postprocess::CinemaCartridgeError::Truncated { .. })
+                ),
+                "truncated FPCINE01 must be rejected"
+            );
+            let mut bad_crc = cine_raw.clone();
+            let last = bad_crc.len() - 1;
+            bad_crc[last] ^= 0xFF;
+            assert!(
+                matches!(
+                    crate::cine_postprocess::CinemaStockCartridge::from_bytes(&bad_crc),
+                    Err(crate::cine_postprocess::CinemaCartridgeError::ChecksumMismatch { .. })
+                ),
+                "corrupted FPCINE01 checksum must be rejected"
+            );
+            format!("stock_id={} name={:?} ({} B)", cine.stock_id, cine.name, cine_raw.len())
+        } else {
+            "absent".to_string()
+        };
+
+        eprintln!(
+            "CT22c_FT_5472B_KD2 VERIFIED: bytes={} adapter={:?} f16={} trainer_gray={trained_gray:?} gpu_oct_unit_gray={:?} Full(abs={:?} rel={:?} psnr_db={:?}) Quarter(abs={:?} rel={:?} psnr_db={:?}) fpcine01={cine_summary}",
+            raw.len(),
+            rep.adapter_name,
+            rep.has_f16,
+            rep.gray_gains,
+            rep.full_max_abs,
+            rep.full_max_rel,
+            rep.full_psnr_f16_vs_f32_db,
+            rep.quarter_max_abs,
+            rep.quarter_max_rel,
+            rep.quarter_psnr_f16_vs_f32_db,
+        );
+    }
 }
