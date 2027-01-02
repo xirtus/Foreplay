@@ -1886,7 +1886,6 @@ struct NiagaraGasScratch {
     out_d: Vec<f32>,
     out_t: Vec<f32>,
     out_f: Vec<f32>,
-    warm_pressure_valid: bool,
 }
 
 impl PartialEq for NiagaraGasScratch {
@@ -1937,7 +1936,6 @@ impl NiagaraGasScratch {
         self.out_d.resize(n_cells, 0.0);
         self.out_t.resize(n_cells, 0.0);
         self.out_f.resize(n_cells, 0.0);
-        self.warm_pressure_valid = false;
     }
 }
 
@@ -2261,12 +2259,10 @@ impl NiagaraGasGrid3D {
                 self.divergence[cid] * h2
             };
         }
-        self.pressure.fill(0.0);
-
         let has_solids = self.solid.iter().any(|&s| s);
         let use_split_rb = !has_solids && nx.is_multiple_of(2);
         if has_solids {
-            self.scratch.warm_pressure_valid = false;
+            self.pressure.fill(0.0);
             build_pressure_topology(
                 [nx, ny, nz],
                 &self.solid,
@@ -2280,12 +2276,22 @@ impl NiagaraGasGrid3D {
                 &mut self.scratch.rhs_red,
                 &mut self.scratch.rhs_black,
             );
-            // In step() (early_exit) reuse previous frame's split pressure as a warm start
-            // (converging in ~4-8 sweeps); in standalone project_pressure() always cold-start.
-            if !early_exit || !self.scratch.warm_pressure_valid {
+            // In step() (early_exit), reconstruct the split warm start directly from
+            // `self.pressure` so it stays the single source of truth across serialization;
+            // in standalone project_pressure(), always cold-start from zero.
+            if early_exit {
+                pack_red_black_even(
+                    [nx, ny, nz],
+                    &self.pressure,
+                    &mut self.scratch.p_red,
+                    &mut self.scratch.p_black,
+                );
+            } else {
                 self.scratch.p_red.fill(0.0);
                 self.scratch.p_black.fill(0.0);
             }
+        } else {
+            self.pressure.fill(0.0);
         }
 
         // Chebyshev-accelerated Red-Black SOR schedule:
@@ -2301,7 +2307,20 @@ impl NiagaraGasGrid3D {
         // 36-iteration damped Jacobi while converging in ~4-8 warm-started SOR sweeps.
         let target_res = (initial_div * 1.5e-2).max(1e-4);
 
+        let half_cells = (nx / 2) * ny * nz;
         for iter in 0..iterations {
+            if history.is_some() {
+                // Reuse scalar-advection scratch (`out_d`) to snapshot pre-sweep pressure
+                // with zero allocation so failed residual checks can fall back or roll back.
+                if use_split_rb {
+                    let (prev_r, prev_b) = self.scratch.out_d.split_at_mut(half_cells);
+                    prev_r.copy_from_slice(&self.scratch.p_red);
+                    prev_b.copy_from_slice(&self.scratch.p_black);
+                } else {
+                    self.scratch.out_d.copy_from_slice(&self.pressure);
+                }
+            }
+
             let omega_red = if iter == 0 {
                 1.0
             } else {
@@ -2380,12 +2399,13 @@ impl NiagaraGasGrid3D {
                         h,
                     )
                 };
-                // If an aggressive over-relaxation step momentarily bumps the Euclidean L2 norm
-                // on a discontinuous RHS, damp back with a pure Gauss-Seidel (omega=1.0) pass
-                // so the recorded L2 divergence trace remains strictly non-increasing.
-                let res_l2 = if res_l2 > last_res + 1e-6 {
+                // If an over-relaxation sweep bumps the Euclidean L2 norm (or becomes non-finite),
+                // first damp with a pure Gauss-Seidel (omega=1.0) pass, then fall back to a
+                // guaranteed-non-increasing 1D minimal-residual step (or roll back to the
+                // pre-sweep iterate) so the L2 divergence trace is strictly non-increasing.
+                let res_l2 = if !res_l2.is_finite() || res_l2 > last_res {
                     omega = 1.0;
-                    if use_split_rb {
+                    let gs_res = if use_split_rb {
                         let hx = nx / 2;
                         sor_half_sweep_even_no_solids(
                             &mut self.scratch.p_red,
@@ -2445,6 +2465,68 @@ impl NiagaraGasGrid3D {
                             has_solids,
                             h,
                         )
+                    };
+                    if gs_res.is_finite() && gs_res <= last_res {
+                        gs_res
+                    } else if use_split_rb {
+                        let (prev_r, prev_b) = self.scratch.out_d.split_at(half_cells);
+                        unpack_red_black_even([nx, ny, nz], prev_r, prev_b, &mut self.pressure);
+                        let accepted = minres_fallback_step(
+                            [nx, ny, nz],
+                            &mut self.pressure,
+                            &self.scratch.rhs,
+                            &self.solid,
+                            false,
+                            h,
+                            last_res,
+                            &mut self.scratch.out_t,
+                            &mut self.scratch.out_f,
+                            &mut self.scratch.phi_hat_d,
+                        );
+                        if accepted.is_some() {
+                            pack_red_black_even(
+                                [nx, ny, nz],
+                                &self.pressure,
+                                &mut self.scratch.p_red,
+                                &mut self.scratch.p_black,
+                            );
+                            let split_res = residual_l2_split_even(
+                                nx / 2,
+                                ny,
+                                nz,
+                                &self.scratch.p_red,
+                                &self.scratch.p_black,
+                                &self.scratch.rhs_red,
+                                &self.scratch.rhs_black,
+                                h,
+                            );
+                            if split_res.is_finite() && split_res <= last_res {
+                                split_res
+                            } else {
+                                self.scratch.p_red.copy_from_slice(prev_r);
+                                self.scratch.p_black.copy_from_slice(prev_b);
+                                last_res
+                            }
+                        } else {
+                            self.scratch.p_red.copy_from_slice(prev_r);
+                            self.scratch.p_black.copy_from_slice(prev_b);
+                            last_res
+                        }
+                    } else {
+                        self.pressure.copy_from_slice(&self.scratch.out_d);
+                        minres_fallback_step(
+                            [nx, ny, nz],
+                            &mut self.pressure,
+                            &self.scratch.rhs,
+                            &self.solid,
+                            has_solids,
+                            h,
+                            last_res,
+                            &mut self.scratch.out_t,
+                            &mut self.scratch.out_f,
+                            &mut self.scratch.phi_hat_d,
+                        )
+                        .unwrap_or(last_res)
                     }
                 } else {
                     res_l2
@@ -2480,7 +2562,6 @@ impl NiagaraGasGrid3D {
                     } else {
                         self.pressure.fill(0.0);
                     }
-                    self.scratch.warm_pressure_valid = false;
                     omega = 1.0;
                 } else if res_l2 <= target_res {
                     break;
@@ -2489,7 +2570,6 @@ impl NiagaraGasGrid3D {
         }
 
         if use_split_rb {
-            self.scratch.warm_pressure_valid = early_exit;
             unpack_red_black_even(
                 [nx, ny, nz],
                 &self.scratch.p_red,
@@ -2611,7 +2691,11 @@ impl NiagaraGasGrid3D {
                 self.density[cid] = 0.0;
                 self.temperature[cid] = 0.0;
                 self.fuel[cid] = 0.0;
+                self.pressure[cid] = 0.0;
                 continue;
+            }
+            if !self.pressure[cid].is_finite() {
+                self.pressure[cid] = 0.0;
             }
             if !self.density[cid].is_finite() || self.density[cid] < 0.0 {
                 self.density[cid] = 0.0;
@@ -2693,7 +2777,11 @@ impl NiagaraGasGrid3D {
                 self.density[cid] = 0.0;
                 self.temperature[cid] = 0.0;
                 self.fuel[cid] = 0.0;
+                self.pressure[cid] = 0.0;
                 continue;
+            }
+            if !self.pressure[cid].is_finite() {
+                self.pressure[cid] = 0.0;
             }
             let d = (self.density[cid] * d_diss).max(0.0);
             let t = (self.temperature[cid] * t_cool).max(0.0);
@@ -3609,6 +3697,116 @@ fn residual_l2_split_even(
     sum_sq.sqrt() * inv_h2
 }
 
+/// Apply the discrete Neumann Laplacian `(sum_nbr(x) - deg * x)` at every fluid cell.
+fn apply_neumann_laplacian(
+    dims: [usize; 3],
+    x: &[f32],
+    solid: &[bool],
+    has_solids: bool,
+    out: &mut [f32],
+) {
+    let [nx, ny, nz] = dims;
+    let stride_z = nx * ny;
+    for k in 0..nz {
+        let k_off = k * stride_z;
+        let k_lo = k > 0;
+        let k_hi = k + 1 < nz;
+        for j in 0..ny {
+            let row = k_off + j * nx;
+            let j_lo = j > 0;
+            let j_hi = j + 1 < ny;
+            for i in 0..nx {
+                let idx = row + i;
+                if has_solids && solid[idx] {
+                    out[idx] = 0.0;
+                    continue;
+                }
+                let xc = x[idx];
+                let mut lap = 0.0_f32;
+                if i > 0 && (!has_solids || !solid[idx - 1]) {
+                    lap += x[idx - 1] - xc;
+                }
+                if i + 1 < nx && (!has_solids || !solid[idx + 1]) {
+                    lap += x[idx + 1] - xc;
+                }
+                if j_lo && (!has_solids || !solid[idx - nx]) {
+                    lap += x[idx - nx] - xc;
+                }
+                if j_hi && (!has_solids || !solid[idx + nx]) {
+                    lap += x[idx + nx] - xc;
+                }
+                if k_lo && (!has_solids || !solid[idx - stride_z]) {
+                    lap += x[idx - stride_z] - xc;
+                }
+                if k_hi && (!has_solids || !solid[idx + stride_z]) {
+                    lap += x[idx + stride_z] - xc;
+                }
+                out[idx] = lap;
+            }
+        }
+    }
+}
+
+/// Perform one zero-allocation 1D minimal-residual step `p <- p + alpha * r` along the
+/// current residual `r = rhs - A p`, accepting the update only if the recomputed Euclidean
+/// residual norm is finite and `<= max_res`.
+#[allow(clippy::too_many_arguments)]
+fn minres_fallback_step(
+    dims: [usize; 3],
+    p: &mut [f32],
+    rhs: &[f32],
+    solid: &[bool],
+    has_solids: bool,
+    h: f32,
+    max_res: f32,
+    res: &mut [f32],
+    ar: &mut [f32],
+    cand: &mut [f32],
+) -> Option<f32> {
+    apply_neumann_laplacian(dims, p, solid, has_solids, res);
+    for idx in 0..p.len() {
+        res[idx] = if has_solids && solid[idx] {
+            0.0
+        } else {
+            rhs[idx] - res[idx]
+        };
+    }
+    apply_neumann_laplacian(dims, res, solid, has_solids, ar);
+    let mut num = 0.0_f64;
+    let mut den = 0.0_f64;
+    for idx in 0..p.len() {
+        if has_solids && solid[idx] {
+            continue;
+        }
+        let r = f64::from(res[idx]);
+        let a = f64::from(ar[idx]);
+        num += r * a;
+        den += a * a;
+    }
+    if !num.is_finite() || !den.is_finite() || den <= 0.0 {
+        return None;
+    }
+    let alpha = num / den;
+    if !alpha.is_finite() {
+        return None;
+    }
+    let alpha_f32 = alpha as f32;
+    for idx in 0..p.len() {
+        cand[idx] = if has_solids && solid[idx] {
+            0.0
+        } else {
+            p[idx] + alpha_f32 * res[idx]
+        };
+    }
+    let cand_res = residual_l2_fast(dims, cand, rhs, solid, has_solids, h);
+    if cand_res.is_finite() && cand_res <= max_res {
+        p.copy_from_slice(cand);
+        Some(cand_res)
+    } else {
+        None
+    }
+}
+
 fn build_pressure_topology(
     dims: [usize; 3],
     solid: &[bool],
@@ -4434,6 +4632,207 @@ mod tests {
             "48 iterations should suppress >95% of divergence: {} -> {}",
             history[0],
             history[48]
+        );
+    }
+
+    #[test]
+    fn niagara_gas_project_pressure_1_smooth_divergence_is_non_increasing() {
+        let make_grid = || {
+            let mut grid = NiagaraGasGrid3D::new(NiagaraGasConfig {
+                dims: [8, 8, 8],
+                cell_size: 1.0,
+                ..Default::default()
+            });
+            for k in 0..8 {
+                for j in 0..8 {
+                    for i in 0..=8 {
+                        let uid = grid.u_idx(i, j, k);
+                        let ii = i as f32;
+                        grid.u[uid] = ii * (ii - 8.0) * 0.5;
+                    }
+                }
+            }
+            grid
+        };
+
+        let mut g1 = make_grid();
+        let history1 = g1.project_pressure(1);
+        assert_eq!(history1.len(), 2);
+        assert!(
+            (history1[0] - 51.845_924).abs() < 1e-3,
+            "unexpected initial divergence norm: {}",
+            history1[0]
+        );
+        assert!(
+            history1[1] <= history1[0],
+            "project_pressure(1) must not increase residual norm: {} -> {}",
+            history1[0],
+            history1[1]
+        );
+        let actual_div = g1.compute_divergence_l2();
+        assert!(
+            actual_div <= history1[0] + 1e-4,
+            "project_pressure(1) must not increase actual velocity divergence: {} -> {}",
+            history1[0],
+            actual_div
+        );
+
+        let mut g48 = make_grid();
+        let history48 = g48.project_pressure(48);
+        assert_eq!(history48.len(), 49);
+        for win in history48.windows(2) {
+            assert!(
+                win[1] <= win[0],
+                "48-iter smooth divergence history must be non-increasing: {} -> {}",
+                win[0],
+                win[1]
+            );
+        }
+        assert!(
+            history48[48] < history48[0] * 0.05,
+            "48 iterations should suppress >95% of divergence: {} -> {}",
+            history48[0],
+            history48[48]
+        );
+    }
+
+    #[test]
+    fn niagara_gas_serde_roundtrip_preserves_warm_start_trajectory() {
+        let mut original = NiagaraGasGrid3D::new(NiagaraGasConfig {
+            dims: [8, 8, 8],
+            cell_size: 0.5,
+            pressure_iterations: 6,
+            ..Default::default()
+        });
+        original.inject_sphere_source(
+            Vec3::new(4.0, 2.5, 4.0),
+            2.0,
+            1.2,
+            4.5,
+            0.3,
+            Vec3::new(0.4, 2.0, -0.3),
+        );
+        let _ = original.step(1.0 / 30.0);
+        let _ = original.step(1.0 / 30.0);
+
+        // Exact equivalent of serde roundtrip where `#[serde(skip)] scratch` is reset to Default.
+        let mut restored = NiagaraGasGrid3D {
+            config: original.config,
+            u: original.u.clone(),
+            v: original.v.clone(),
+            w: original.w.clone(),
+            density: original.density.clone(),
+            temperature: original.temperature.clone(),
+            fuel: original.fuel.clone(),
+            pressure: original.pressure.clone(),
+            divergence: original.divergence.clone(),
+            solid: original.solid.clone(),
+            scratch: NiagaraGasScratch::default(),
+        };
+        assert_eq!(original, restored);
+
+        for frame in 0..4 {
+            original.inject_sphere_source(
+                Vec3::new(4.0, 2.5, 4.0),
+                1.8,
+                0.8,
+                3.0,
+                0.1,
+                Vec3::new(-0.2, 1.5, 0.3),
+            );
+            restored.inject_sphere_source(
+                Vec3::new(4.0, 2.5, 4.0),
+                1.8,
+                0.8,
+                3.0,
+                0.1,
+                Vec3::new(-0.2, 1.5, 0.3),
+            );
+            let s_orig = original.step(1.0 / 30.0);
+            let s_rest = restored.step(1.0 / 30.0);
+            assert_eq!(
+                s_orig.final_divergence_l2.to_bits(),
+                s_rest.final_divergence_l2.to_bits(),
+                "frame {frame} final_divergence_l2 diverged: {} vs {}",
+                s_orig.final_divergence_l2,
+                s_rest.final_divergence_l2
+            );
+            assert_eq!(
+                original
+                    .pressure
+                    .iter()
+                    .map(|v| v.to_bits())
+                    .collect::<Vec<_>>(),
+                restored
+                    .pressure
+                    .iter()
+                    .map(|v| v.to_bits())
+                    .collect::<Vec<_>>(),
+                "frame {frame} pressure diverged"
+            );
+            assert_eq!(
+                original.u.iter().map(|v| v.to_bits()).collect::<Vec<_>>(),
+                restored.u.iter().map(|v| v.to_bits()).collect::<Vec<_>>(),
+                "frame {frame} u velocity diverged"
+            );
+            assert_eq!(
+                original.v.iter().map(|v| v.to_bits()).collect::<Vec<_>>(),
+                restored.v.iter().map(|v| v.to_bits()).collect::<Vec<_>>(),
+                "frame {frame} v velocity diverged"
+            );
+            assert_eq!(
+                original.w.iter().map(|v| v.to_bits()).collect::<Vec<_>>(),
+                restored.w.iter().map(|v| v.to_bits()).collect::<Vec<_>>(),
+                "frame {frame} w velocity diverged"
+            );
+            assert_eq!(
+                original
+                    .density
+                    .iter()
+                    .map(|v| v.to_bits())
+                    .collect::<Vec<_>>(),
+                restored
+                    .density
+                    .iter()
+                    .map(|v| v.to_bits())
+                    .collect::<Vec<_>>(),
+                "frame {frame} density diverged"
+            );
+        }
+
+        // Verify standalone project_pressure() also matches bit-for-bit after roundtrip.
+        let mut restored_proj = NiagaraGasGrid3D {
+            config: original.config,
+            u: original.u.clone(),
+            v: original.v.clone(),
+            w: original.w.clone(),
+            density: original.density.clone(),
+            temperature: original.temperature.clone(),
+            fuel: original.fuel.clone(),
+            pressure: original.pressure.clone(),
+            divergence: original.divergence.clone(),
+            solid: original.solid.clone(),
+            scratch: NiagaraGasScratch::default(),
+        };
+        let h_orig = original.project_pressure(4);
+        let h_rest = restored_proj.project_pressure(4);
+        assert_eq!(
+            h_orig.iter().map(|v| v.to_bits()).collect::<Vec<_>>(),
+            h_rest.iter().map(|v| v.to_bits()).collect::<Vec<_>>(),
+            "project_pressure history diverged across roundtrip"
+        );
+        assert_eq!(
+            original
+                .pressure
+                .iter()
+                .map(|v| v.to_bits())
+                .collect::<Vec<_>>(),
+            restored_proj
+                .pressure
+                .iter()
+                .map(|v| v.to_bits())
+                .collect::<Vec<_>>(),
+            "project_pressure output pressure diverged across roundtrip"
         );
     }
 
