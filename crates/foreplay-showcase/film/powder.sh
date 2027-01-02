@@ -31,7 +31,7 @@ case $shot in
     slab) set -- steep 0.2 120 LONG=220 STEEP=0.8 SLAB=0.46,0.55,140 SLAB_AT=0.5 AS=0 LIGHT=0.40 SUN=-100 HIGH=0.42 FILM=20,45,0.14,14 ;;
     # Down a narrow bike trail between firs and under dead trunks, the camera ahead of them, in two halves.
     traila) set -- trail 1.3 150 $trail UNTIL=75 ;;
-    trailb) set -- trail 1.3 150 $trail METER=1.19 FROM=75 ;;
+    trailb) set -- trail 1.3 150 $trail METER=1.08 FROM=75 ;;
     tumble) set -- tumble 0.3 135 TRIP=0.84 CATCH=0 SLIP=2 RHO=95 AS=1 LIGHT=0.55 FILM=20,9,0.36,1.3 ;;
     spin) set -- jump 0.4 188 TRICK=spin FAST=11.5 AS=1 LIGHT=0.55 FILM=105,10,0.45,4.5 ;;
     stop) set -- groomed 0.7 105 STOP=1.0 AS=1 LIGHT=0.5 FILM=55,8,0.45,0.9 ;;
