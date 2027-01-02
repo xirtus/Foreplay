@@ -315,6 +315,118 @@ class TestHardeningGuards(unittest.TestCase):
                     with self.assertRaisesRegex(ValueError, "size cap"):
                         mod._try_fetch_ai_speak_zenodo(Path(tmp))
 
+    def _arkit_csv_bytes(self, n_rows: int) -> bytes:
+        header = ",".join(mod.ARKIT_52_NAMES)
+        row = ",".join(["0.1"] * len(mod.ARKIT_52_NAMES))
+        return ("\n".join([header] + [row] * n_rows) + "\n").encode("utf-8")
+
+    def test_zenodo_requires_multiple_subjects_and_keeps_fetching_past_5000(self) -> None:
+        url1 = "https://zenodo.org/api/records/20310208/files/subj_a.csv/content"
+        url2 = "https://zenodo.org/api/records/20310208/files/subj_b.csv/content"
+        csv_60 = self._arkit_csv_bytes(60)
+        csv_5000 = self._arkit_csv_bytes(5000)
+
+        # Single subject with >= 50 frames must be rejected (None).
+        meta_one = self._zenodo_meta("subj_a.csv", url1, size=len(csv_60))
+        with mock.patch.object(
+            mod,
+            "_http_get_bytes",
+            side_effect=lambda u, **_kw: meta_one if u == mod.AI_SPEAK_ZENODO_API_URL else csv_60,
+        ):
+            with tempfile.TemporaryDirectory() as tmp:
+                self.assertIsNone(mod._try_fetch_ai_speak_zenodo(Path(tmp)))
+
+        # First file reaches 5000 samples from one subject -> must continue to fetch subject 2.
+        # Zenodo sorts candidate files by metadata `size`; give subj_a a smaller size so it
+        # is guaranteed to be processed first.
+        meta_two = json.dumps(
+            {
+                "metadata": {"title": "AI-SPEAK corpus", "license": {"id": "cc-by-4.0"}},
+                "files": [
+                    {"key": "subj_a.csv", "size": 100, "links": {"self": url1}},
+                    {"key": "subj_b.csv", "size": 200, "links": {"self": url2}},
+                ],
+            }
+        ).encode("utf-8")
+        responses = {
+            mod.AI_SPEAK_ZENODO_API_URL: meta_two,
+            url1: csv_5000,
+            url2: csv_60,
+        }
+        with mock.patch.object(mod, "_http_get_bytes", side_effect=lambda u, **_kw: responses[u]):
+            with tempfile.TemporaryDirectory() as tmp:
+                res = mod._try_fetch_ai_speak_zenodo(Path(tmp))
+        self.assertIsNotNone(res)
+        samples, prov = res
+        self.assertEqual(prov["speaker_count"], 2)
+        self.assertEqual(prov["frame_count"], 5060)
+        self.assertEqual(len(mod.build_loso_folds(samples, max_folds=5)), 2)
+
+        # Single file with >= 5000 samples from only one subject must still return None.
+        meta_big_one = self._zenodo_meta("subj_a.csv", url1, size=len(csv_5000))
+        with mock.patch.object(
+            mod,
+            "_http_get_bytes",
+            side_effect=lambda u, **_kw: meta_big_one if u == mod.AI_SPEAK_ZENODO_API_URL else csv_5000,
+        ):
+            with tempfile.TemporaryDirectory() as tmp:
+                self.assertIsNone(mod._try_fetch_ai_speak_zenodo(Path(tmp)))
+
+    def test_hf_loader_requires_multiple_subjects_and_keeps_fetching_past_5000(self) -> None:
+        url1 = f"https://huggingface.co/datasets/{mod.SANJUHS_HF_REPO_ID}/resolve/main/subj_a.csv"
+        url2 = f"https://huggingface.co/datasets/{mod.SANJUHS_HF_REPO_ID}/resolve/main/subj_b.csv"
+        csv_60 = self._arkit_csv_bytes(60)
+        csv_5000 = self._arkit_csv_bytes(5000)
+
+        def _hf_meta(files: list[str]) -> bytes:
+            return json.dumps(
+                {
+                    "cardData": {"license": "mit"},
+                    "siblings": [{"rfilename": f} for f in files],
+                }
+            ).encode("utf-8")
+
+        # Single subject with >= 50 frames must be rejected (None).
+        one_meta = _hf_meta(["subj_a.csv"])
+        with mock.patch.object(
+            mod,
+            "_http_get_bytes",
+            side_effect=lambda u, **_kw: one_meta if u == mod.SANJUHS_HF_API_URL else csv_60,
+        ):
+            self.assertIsNone(mod._try_fetch_sanjuhs_hf())
+
+        # First file hits 5000 samples from one subject -> must fetch second file for LOSO.
+        two_meta = _hf_meta(["subj_a.csv", "subj_b.csv"])
+        responses = {
+            mod.SANJUHS_HF_API_URL: two_meta,
+            url1: csv_5000,
+            url2: csv_60,
+        }
+        with mock.patch.object(mod, "_http_get_bytes", side_effect=lambda u, **_kw: responses[u]):
+            res = mod._try_fetch_sanjuhs_hf()
+        self.assertIsNotNone(res)
+        samples, prov = res
+        self.assertEqual(prov["speaker_count"], 2)
+        self.assertEqual(prov["frame_count"], 5060)
+        self.assertEqual(len(mod.build_loso_folds(samples, max_folds=5)), 2)
+
+        # Budget exhausted with only 1 subject -> must return None (not crash LOSO).
+        with mock.patch.object(mod, "_http_get_bytes", side_effect=lambda u, **_kw: responses[u]):
+            self.assertIsNone(mod._try_fetch_sanjuhs_hf(budget_bytes=len(csv_5000)))
+
+        # load_dataset falls back cleanly when both fetchers reject single-subject data.
+        with (
+            mock.patch.object(mod, "_try_fetch_ai_speak_zenodo", return_value=None),
+            mock.patch.object(mod, "_try_fetch_sanjuhs_hf", return_value=None),
+        ):
+            with tempfile.TemporaryDirectory() as tmp:
+                fb_samples, _, fb_prov = mod.load_dataset(
+                    gpu=True, dry_run_unit_test=False, work_dir=Path(tmp)
+                )
+        self.assertTrue(fb_prov["is_synthetic_fallback"])
+        self.assertIn("at least 2 subjects", fb_prov["fallback_reason"])
+        self.assertGreaterEqual(len(mod.build_loso_folds(fb_samples, max_folds=5)), 2)
+
 
 if __name__ == "__main__":
     unittest.main()

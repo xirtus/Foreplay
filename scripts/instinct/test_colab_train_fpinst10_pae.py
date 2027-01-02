@@ -193,6 +193,91 @@ class ColabTrainFpinst10PaeTests(unittest.TestCase):
         for row in prep.x96:
             self.assertTrue(all(math.isfinite(v) for v in row))
 
+    def test_missing_joints_stay_identity_without_duplicating_parent_rotations(self) -> None:
+        # Skeleton missing Spine2, Chest, Neck2, LeftToeBase, RightToeBase,
+        # and using plain "Neck" (which previously collided with Neck2 aliases).
+        bvh_text = """HIERARCHY
+ROOT Hips
+{
+  OFFSET 0.0 95.0 0.0
+  CHANNELS 6 Xposition Yposition Zposition Xrotation Yrotation Zrotation
+  JOINT Spine1
+  {
+    OFFSET 0.0 15.0 0.0
+    CHANNELS 3 Xrotation Yrotation Zrotation
+    JOINT Neck
+    {
+      OFFSET 0.0 30.0 0.0
+      CHANNELS 3 Xrotation Yrotation Zrotation
+      JOINT Head
+      {
+        OFFSET 0.0 15.0 0.0
+        CHANNELS 3 Xrotation Yrotation Zrotation
+        End Site
+        {
+          OFFSET 0.0 10.0 0.0
+        }
+      }
+    }
+  }
+  JOINT LeftFoot
+  {
+    OFFSET -10.0 -90.0 0.0
+    CHANNELS 3 Xrotation Yrotation Zrotation
+    End Site
+    {
+      OFFSET 0.0 0.0 15.0
+    }
+  }
+  JOINT RightFoot
+  {
+    OFFSET 10.0 -90.0 0.0
+    CHANNELS 3 Xrotation Yrotation Zrotation
+    End Site
+    {
+      OFFSET 0.0 0.0 15.0
+    }
+  }
+}
+MOTION
+Frames: 4
+Frame Time: 0.0333333
+0 95 0 0 0 0 25 0 0 20 0 0 5 0 0 30 0 0 -30 0 0
+0 95 0 0 0 0 25 0 0 20 0 0 5 0 0 30 0 0 -30 0 0
+0 95 0 0 0 0 25 0 0 20 0 0 5 0 0 30 0 0 -30 0 0
+0 95 0 0 0 0 25 0 0 20 0 0 5 0 0 30 0 0 -30 0 0
+"""
+        clip = trainer.parse_bvh_text(bvh_text, clip_id="synthetic/sparse_skel")
+        _, mapping = trainer.map_canonical_joints(clip.raw_joint_names)
+
+        absent = ("Spine2", "Chest", "Neck2", "LeftToeBase", "RightToeBase")
+        for jname in absent:
+            self.assertIsNone(mapping[jname], f"{jname} should remain unmapped")
+        for jname in ("Spine1", "Neck1", "Head", "LeftFoot", "RightFoot"):
+            self.assertIsNotNone(mapping[jname], f"{jname} should be mapped")
+
+        mapped_indices = [idx for idx in mapping.values() if idx is not None]
+        self.assertEqual(
+            len(mapped_indices),
+            len(set(mapped_indices)),
+            f"duplicate source joint indices in mapping: {mapping}",
+        )
+
+        prep = trainer.retarget_bvh_clip(clip)
+        identity_6d = [1.0, 0.0, 0.0, 0.0, 1.0, 0.0]
+        pose0 = prep.pose132[0]
+        for jname in absent:
+            off = trainer.CANONICAL_JOINTS.index(jname) * 6
+            got = pose0[off : off + 6]
+            for a, b in zip(got, identity_6d):
+                self.assertAlmostEqual(a, b, places=6, msg=f"{jname} was not identity: {got}")
+
+        for jname in ("Spine1", "Neck1", "LeftFoot", "RightFoot"):
+            off = trainer.CANONICAL_JOINTS.index(jname) * 6
+            got = pose0[off : off + 6]
+            diff = max(abs(a - b) for a, b in zip(got, identity_6d))
+            self.assertGreater(diff, 0.1, f"{jname} unexpectedly lost its rotation: {got}")
+
     def test_fppae001_exact_wire_format_and_rejections(self) -> None:
         enc_w = [0.01] * (64 * 27 * 15)
         enc_b = [0.0] * 64

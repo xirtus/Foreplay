@@ -532,35 +532,125 @@ def _sample_scenarios(torch: Any, n_envs: int, seed: int, device: Any) -> dict[s
     }
 
 
-def _support_box_stats(torch: Any, lx: Any, lz: Any, rx: Any, rz: Any) -> tuple[Any, Any, Any, Any, Any, Any]:
-    """Compute center and axis-aligned hull bounds for two stance feet."""
+def _support_polygon_vertices(
+    torch: Any,
+    lx: Any,
+    lz: Any,
+    rx: Any,
+    rz: Any,
+    hw: float = FOOT_HALF_WIDTH_M,
+    hl: float = FOOT_HALF_LENGTH_M,
+) -> list[tuple[Any, Any]]:
+    """Return the 6 CCW vertices of the convex hull of two stance footprints.
+
+    The convex hull of two congruent axis-aligned rectangles centered at L and R
+    is the Minkowski sum of segment LR and [-hw, hw] x [-hl, hl], matching
+    ``SupportPolygon::from_feet`` in ``crates/foreplay-motion/src/capture_balance.rs``.
+    When L and R share X or Z (or coincide), degenerate edges (length <= 1e-6)
+    are skipped by ``_support_polygon_query``.
+    """
+    p_is_l = lx <= rx
+    px = torch.where(p_is_l, lx, rx)
+    pz = torch.where(p_is_l, lz, rz)
+    qx = torch.where(p_is_l, rx, lx)
+    qz = torch.where(p_is_l, rz, lz)
+    neg_diag = pz > qz
+    return [
+        (torch.where(neg_diag, qx - hw, px - hw), torch.where(neg_diag, qz - hl, pz - hl)),
+        (torch.where(neg_diag, qx + hw, px + hw), torch.where(neg_diag, qz - hl, pz - hl)),
+        (qx + hw, torch.where(neg_diag, qz + hl, qz - hl)),
+        (torch.where(neg_diag, px + hw, qx + hw), torch.where(neg_diag, pz + hl, qz + hl)),
+        (torch.where(neg_diag, px - hw, qx - hw), torch.where(neg_diag, pz + hl, qz + hl)),
+        (px - hw, torch.where(neg_diag, pz - hl, pz + hl)),
+    ]
+
+
+def _support_polygon_stats(
+    torch: Any,
+    lx: Any,
+    lz: Any,
+    rx: Any,
+    rz: Any,
+) -> tuple[Any, Any, list[tuple[Any, Any]]]:
+    """Compute midpoint center and convex hull vertices for two stance feet."""
     cx = 0.5 * (lx + rx)
     cz = 0.5 * (lz + rz)
-    min_x = torch.minimum(lx, rx) - FOOT_HALF_WIDTH_M
-    max_x = torch.maximum(lx, rx) + FOOT_HALF_WIDTH_M
-    min_z = torch.minimum(lz, rz) - FOOT_HALF_LENGTH_M
-    max_z = torch.maximum(lz, rz) + FOOT_HALF_LENGTH_M
-    return cx, cz, min_x, max_x, min_z, max_z
+    verts = _support_polygon_vertices(torch, lx, lz, rx, rz)
+    return cx, cz, verts
 
 
-def _box_signed_distance(
+def _support_polygon_query(
     torch: Any,
     px: Any,
     pz: Any,
-    min_x: Any,
-    max_x: Any,
-    min_z: Any,
-    max_z: Any,
-) -> Any:
-    """Exact signed distance to an axis-aligned rectangle (positive inside)."""
-    dx_in = torch.minimum(px - min_x, max_x - px)
-    dz_in = torch.minimum(pz - min_z, max_z - pz)
-    inside_dist = torch.minimum(dx_in, dz_in)
+    verts: Sequence[tuple[Any, Any]],
+) -> tuple[Any, Any, Any]:
+    """Exact signed distance (positive inside) and nearest point on a CCW hull.
 
-    dx_out = torch.clamp(-dx_in, min=0.0)
-    dz_out = torch.clamp(-dz_in, min=0.0)
-    outside_dist = torch.sqrt(dx_out * dx_out + dz_out * dz_out + 1e-12)
-    return torch.where(inside_dist >= 0.0, inside_dist, -outside_dist)
+    Mirrors ``SupportPolygon::signed_distance_xz`` and ``nearest_point_xz`` in
+    ``crates/foreplay-motion/src/capture_balance.rs``.
+    """
+    big = torch.full_like(px, 1e9)
+    ones = torch.ones_like(px)
+    min_signed = big
+    min_dist_sq = big
+    best_x = px
+    best_z = pz
+    n = len(verts)
+
+    for i in range(n):
+        ax, az = verts[i]
+        bx, bz = verts[(i + 1) % n]
+        ex = bx - ax
+        ez = bz - az
+        denom = ex * ex + ez * ez
+        valid = denom > 1e-12
+        safe_denom = torch.where(valid, denom, ones)
+        safe_len = torch.sqrt(safe_denom)
+        nx = -ez / safe_len
+        nz = ex / safe_len
+        signed = (px - ax) * nx + (pz - az) * nz
+        min_signed = torch.minimum(min_signed, torch.where(valid, signed, big))
+
+        t = torch.clamp(((px - ax) * ex + (pz - az) * ez) / safe_denom, 0.0, 1.0)
+        qx = ax + ex * t
+        qz = az + ez * t
+        dx = px - qx
+        dz = pz - qz
+        d_sq = torch.where(valid, dx * dx + dz * dz, big)
+        closer = d_sq < min_dist_sq
+        min_dist_sq = torch.minimum(min_dist_sq, d_sq)
+        best_x = torch.where(closer, qx, best_x)
+        best_z = torch.where(closer, qz, best_z)
+
+    inside = min_signed >= 0.0
+    safe_min_d_sq = torch.where(inside, ones, torch.clamp(min_dist_sq, min=0.0))
+    signed_dist = torch.where(inside, min_signed, -torch.sqrt(safe_min_d_sq + 1e-12))
+    nearest_x = torch.where(inside, px, best_x)
+    nearest_z = torch.where(inside, pz, best_z)
+    return signed_dist, nearest_x, nearest_z
+
+
+def _support_polygon_signed_distance(
+    torch: Any,
+    px: Any,
+    pz: Any,
+    verts: Sequence[tuple[Any, Any]],
+) -> Any:
+    """Exact signed distance to the convex support polygon (positive inside)."""
+    signed_dist, _, _ = _support_polygon_query(torch, px, pz, verts)
+    return signed_dist
+
+
+def _support_polygon_nearest_point(
+    torch: Any,
+    px: Any,
+    pz: Any,
+    verts: Sequence[tuple[Any, Any]],
+) -> tuple[Any, Any]:
+    """Return (px, pz) when inside the hull, else the closest boundary point."""
+    _, nearest_x, nearest_z = _support_polygon_query(torch, px, pz, verts)
+    return nearest_x, nearest_z
 
 
 def _clamp_vec2_norm(torch: Any, vx: Any, vz: Any, max_norm: Any) -> tuple[Any, Any]:
@@ -668,10 +758,10 @@ def _rollout_differentiable(
     feat_snapshots: list[Any] = []
 
     for step_idx in range(steps):
-        cx, cz, min_x, max_x, min_z, max_z = _support_box_stats(torch, lx, lz, rx, rz)
+        cx, cz, hull = _support_polygon_stats(torch, lx, lz, rx, rz)
         xi_x = com_x + vx / omega0
         xi_z = com_z + vz / omega0
-        margin = _box_signed_distance(torch, xi_x, xi_z, min_x, max_x, min_z, max_z)
+        margin = _support_polygon_signed_distance(torch, xi_x, xi_z, hull)
 
         feats = _build_features(
             torch,
@@ -770,11 +860,10 @@ def _rollout_differentiable(
         swing_active = torch.clamp(swing_active * (1.0 - land_gate), 0.0, 1.0)
 
         # Analytical double-support COP + hip/CMP feedback blended with single-support swing.
-        cx2, cz2, min_x2, max_x2, min_z2, max_z2 = _support_box_stats(torch, lx, lz, rx, rz)
+        cx2, cz2, hull2 = _support_polygon_stats(torch, lx, lz, rx, rz)
         p_des_x = xi_x + (xi_x - cx2) * CP_GAIN_BRACE
         p_des_z = xi_z + (xi_z - cz2) * CP_GAIN_BRACE
-        cop_x = torch.clamp(p_des_x, min_x2, max_x2)
-        cop_z = torch.clamp(p_des_z, min_z2, max_z2)
+        cop_x, cop_z = _support_polygon_nearest_point(torch, p_des_x, p_des_z, hull2)
 
         a_lipm_ds_x = (com_x - cop_x) * omega0_sq
         a_lipm_ds_z = (com_z - cop_z) * omega0_sq
@@ -849,7 +938,7 @@ def _rollout_differentiable(
             + 0.005 * ((dur_scale - 1.0) ** 2).mean()
         ) / steps
 
-    cx_f, cz_f, _, _, _, _ = _support_box_stats(torch, lx, lz, rx, rz)
+    cx_f, cz_f = 0.5 * (lx + rx), 0.5 * (lz + rz)
     xi_fx = com_x + vx / omega0
     xi_fz = com_z + vz / omega0
     final_xi_err_sq = ((xi_fx - cx_f) ** 2 + (xi_fz - cz_f) ** 2).mean()
@@ -917,10 +1006,10 @@ def _evaluate_discrete(
         step_height_dur_factor = 1.0 + 0.6 * torch.abs(step_h)
 
         for step_idx in range(steps):
-            cx, cz, min_x, max_x, min_z, max_z = _support_box_stats(torch, lx, lz, rx, rz)
+            cx, cz, hull = _support_polygon_stats(torch, lx, lz, rx, rz)
             xi_x = com_x + vx / omega0
             xi_z = com_z + vz / omega0
-            margin = _box_signed_distance(torch, xi_x, xi_z, min_x, max_x, min_z, max_z)
+            margin = _support_polygon_signed_distance(torch, xi_x, xi_z, hull)
             speed = torch.sqrt(vx * vx + vz * vz + 1e-12)
             tilt = torch.sqrt(ang_x * ang_x + ang_z * ang_z + 1e-12)
             ang_speed = torch.sqrt(ang_vx * ang_vx + ang_vz * ang_vz + 1e-12)
@@ -982,10 +1071,10 @@ def _evaluate_discrete(
             step_elapsed = torch.where(touchdown, torch.zeros_like(step_elapsed), step_elapsed)
 
             # Recompute support after touchdown.
-            cx, cz, min_x, max_x, min_z, max_z = _support_box_stats(torch, lx, lz, rx, rz)
+            cx, cz, hull = _support_polygon_stats(torch, lx, lz, rx, rz)
             xi_x = com_x + vx / omega0
             xi_z = com_z + vz / omega0
-            margin = _box_signed_distance(torch, xi_x, xi_z, min_x, max_x, min_z, max_z)
+            margin = _support_polygon_signed_distance(torch, xi_x, xi_z, hull)
 
             # Trigger new protective recovery steps when margin < -brace_margin_m.
             need_step = (phase != 2) & (phase != 4) & (margin < -BRACE_MARGIN_M)
@@ -1062,8 +1151,12 @@ def _evaluate_discrete(
             recovered_flag = recovered_flag | newly_recovered
 
             # Horizontal acceleration per phase.
-            cop_x = torch.clamp(xi_x + (xi_x - cx) * CP_GAIN_BRACE, min_x, max_x)
-            cop_z = torch.clamp(xi_z + (xi_z - cz) * CP_GAIN_BRACE, min_z, max_z)
+            cop_x, cop_z = _support_polygon_nearest_point(
+                torch,
+                xi_x + (xi_x - cx) * CP_GAIN_BRACE,
+                xi_z + (xi_z - cz) * CP_GAIN_BRACE,
+                hull,
+            )
             a_ds_lipm_x = (com_x - cop_x) * omega0_sq
             a_ds_lipm_z = (com_z - cop_z) * omega0_sq
 
@@ -1123,7 +1216,7 @@ def _evaluate_discrete(
             ang_x = torch.clamp(ang_x + ang_vx * dt, -MAX_INTERNAL_TILT_RAD, MAX_INTERNAL_TILT_RAD)
             ang_z = torch.clamp(ang_z + ang_vz * dt, -MAX_INTERNAL_TILT_RAD, MAX_INTERNAL_TILT_RAD)
 
-        cx_f, cz_f, _, _, _, _ = _support_box_stats(torch, lx, lz, rx, rz)
+        cx_f, cz_f = 0.5 * (lx + rx), 0.5 * (lz + rz)
         xi_fx = com_x + vx / omega0
         xi_fz = com_z + vz / omega0
         xi_err = torch.sqrt((xi_fx - cx_f) ** 2 + (xi_fz - cz_f) ** 2 + 1e-12)

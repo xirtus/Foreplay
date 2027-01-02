@@ -484,7 +484,7 @@ _JOINT_ALIASES: dict[str, tuple[str, ...]] = {
     "Spine2": ("spine2", "spine_02", "upperback", "midspine", "torso"),
     "Chest": ("chest", "spine3", "spine_03", "thorax", "upperchest", "spine4"),
     "Neck1": ("neck1", "neck_01", "neck", "cervical1"),
-    "Neck2": ("neck2", "neck_02", "cervical2", "neck1", "neck"),
+    "Neck2": ("neck2", "neck_02", "cervical2"),
     "Head": ("head", "skull", "cranium"),
     "LeftShoulder": ("leftshoulder", "l_shoulder", "shoulder_l", "leftclavicle", "l_clavicle", "clavicle_l"),
     "LeftArm": ("leftarm", "leftupperarm", "l_arm", "l_upperarm", "upperarm_l", "l_uparm", "leftuparm"),
@@ -540,17 +540,18 @@ def map_canonical_joints(raw_names: Sequence[str]) -> tuple[int, dict[str, int |
             mapping[f"{side}Leg"] = by_norm[thigh]
             mapping[f"{side}Shin"] = by_norm[shin]
 
-    # Fallback chains for missing intermediate joints so retargeting stays smooth.
-    fallbacks = {
-        "Spine2": "Spine1",
-        "Chest": "Spine2",
-        "Neck2": "Neck1",
-        "LeftToeBase": "LeftFoot",
-        "RightToeBase": "RightFoot",
-    }
-    for dst, src in fallbacks.items():
-        if mapping[dst] is None and mapping[src] is not None:
-            mapping[dst] = mapping[src]
+    # Guarantee a 1:1 mapping across canonical joints so retarget_bvh_clip never
+    # copies one source joint's local rotation into two canonical pose targets.
+    # Missing joints stay None and receive identity quaternions in retargeting.
+    seen_src: set[int] = set()
+    for name in CANONICAL_JOINTS:
+        idx = mapping[name]
+        if idx is None:
+            continue
+        if idx in seen_src:
+            mapping[name] = None
+        else:
+            seen_src.add(idx)
     return root_idx, mapping
 
 
