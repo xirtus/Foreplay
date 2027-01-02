@@ -826,9 +826,9 @@ impl KWeightingFilter {
     }
 }
 
-const TP_TAPS: usize = 12;
+const TP_TAPS: usize = 16;
 const TP_HALF: usize = TP_TAPS / 2;
-const TP_KAISER_BETA: f64 = 8.0;
+const TP_KAISER_BETA: f64 = 9.0;
 
 fn bessel_i0(x: f64) -> f64 {
     let mut sum = 1.0_f64;
@@ -845,7 +845,7 @@ fn bessel_i0(x: f64) -> f64 {
 }
 
 /// 4x polyphase Kaiser-windowed sinc interpolation kernels for sub-sample phases 1/4, 2/4, 3/4.
-/// Each kernel spans sample offsets `-5..=6` relative to index `i` with unit DC gain.
+/// Each kernel spans sample offsets `-7..=8` relative to index `i` with unit DC gain.
 fn true_peak_4x_kernels() -> &'static [[f64; TP_TAPS]; 3] {
     static KERNELS: OnceLock<[[f64; TP_TAPS]; 3]> = OnceLock::new();
     KERNELS.get_or_init(|| {
@@ -1640,12 +1640,13 @@ mod tests {
         });
 
         // 12 kHz sine at 48 kHz with pi/4 phase offset: samples are ±A/sqrt(2), true peak is A.
-        let amp = 0.966_f32;
+        // Compute phase in f64 so adjacent samples stay in exact 90-degree quadrature across 48k frames.
+        let amp = 0.966_f64;
         let mut buf: Vec<f32> = (0..n)
             .map(|i| {
-                let phase = 2.0 * std::f32::consts::PI * 12_000.0 * (i as f32 / sr)
-                    + std::f32::consts::FRAC_PI_4;
-                amp * phase.sin()
+                let phase = 2.0 * PI * 12_000.0 * (i as f64 / f64::from(sr))
+                    + std::f64::consts::FRAC_PI_4;
+                (amp * phase.sin()) as f32
             })
             .collect();
 
@@ -1663,7 +1664,7 @@ mod tests {
             .map(|w| f64::from(w[0]).hypot(f64::from(w[1])))
             .fold(0.0_f64, f64::max);
         assert!(
-            reconstructed_peak <= ceiling_lin + 1e-3,
+            reconstructed_peak <= ceiling_lin + 1e-5,
             "reconstructed intersample peak {reconstructed_peak:.6} exceeds ceiling {ceiling_lin:.6} (reported peak_after={})",
             rep.peak_after
         );
