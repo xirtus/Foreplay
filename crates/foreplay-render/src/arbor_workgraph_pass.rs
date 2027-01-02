@@ -541,6 +541,16 @@ impl ArborWorkGraphPass {
         let copy_len = frame_params_bytes.len().min(staged.len());
         staged[..copy_len].copy_from_slice(&frame_params_bytes[..copy_len]);
 
+        // Sanitize non-finite f32 lanes in frustum_planes (0..96), cam_pos_max_dist (96..112),
+        // and wind_time (128..144) so NaN/Inf uniforms never corrupt GPU culling or expansion.
+        sanitize_f32_lanes_le(&mut staged, 0, 96);
+        sanitize_f32_lanes_le(&mut staged, 96, 112);
+        sanitize_f32_lanes_le(&mut staged, 128, 144);
+        let max_dist = f32::from_le_bytes([staged[108], staged[109], staged[110], staged[111]]);
+        if !max_dist.is_finite() || max_dist < 0.0 {
+            staged[108..112].copy_from_slice(&0.0f32.to_le_bytes());
+        }
+
         if copy_len >= UNIFORM_COUNTS_OFFSET + 16 {
             let stand_count = read_u32_le(&staged, UNIFORM_COUNTS_OFFSET).min(self.config.max_stands);
             let raw_ring_cap = read_u32_le(&staged, UNIFORM_COUNTS_OFFSET + 8);
@@ -752,6 +762,18 @@ fn read_u32_le(bytes: &[u8], offset: usize) -> u32 {
 #[inline]
 fn write_u32_le(bytes: &mut [u8], offset: usize, value: u32) {
     bytes[offset..offset + 4].copy_from_slice(&value.to_le_bytes());
+}
+
+#[inline]
+fn sanitize_f32_lanes_le(bytes: &mut [u8], start: usize, end: usize) {
+    let mut off = start;
+    while off + 4 <= end {
+        let v = f32::from_le_bytes([bytes[off], bytes[off + 1], bytes[off + 2], bytes[off + 3]]);
+        if !v.is_finite() {
+            bytes[off..off + 4].copy_from_slice(&0.0f32.to_le_bytes());
+        }
+        off += 4;
+    }
 }
 
 #[cfg(test)]
@@ -996,18 +1018,193 @@ mod tests {
         let err = pollster::block_on(scope.pop());
         assert!(err.is_none(), "ArborWorkGraphPass validation failed: {err:?}");
 
-        let slice = staging.slice(..);
-        let (tx, rx) = std::sync::mpsc::channel();
-        slice.map_async(wgpu::MapMode::Read, move |r| {
-            let _ = tx.send(r);
-        });
-        device.poll(wgpu::PollType::wait_indefinitely()).unwrap();
-        rx.recv().unwrap().unwrap();
-        let words: [u32; 4] = *bytemuck::from_bytes(&slice.get_mapped_range().unwrap());
+        let words: [u32; 4] = crate::arbor_nanite_gpu::readback_pod_from_staging_buffer(
+            device, &staging,
+        )
+        .expect("Idle-safe ArborWorkGraphPass meta readback must succeed");
         assert_eq!(
             words[1] as usize,
             cpu.emitted_segments.len(),
             "GPU ArborWorkGraphPass ring_cursor must match CPU depth 0..=5 expansion"
         );
+    }
+
+    #[test]
+    fn workgraph_pass_strict_webgpu_limits_default_and_non_finite_guard() {
+        let instance = wgpu::Instance::default();
+        let Ok(adapter) =
+            pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions::default()))
+        else {
+            return;
+        };
+        let Ok((device, queue)) =
+            pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor {
+                label: Some("arbor_wg_pass_strict_limits_dev"),
+                required_features: wgpu::Features::empty(),
+                required_limits: wgpu::Limits::default(),
+                ..Default::default()
+            }))
+        else {
+            return;
+        };
+
+        let cfg = ArborWorkGraphConfig {
+            max_stands: 16,
+            max_nodes_per_queue: 256,
+            max_depth: ARBOR_MAX_WORKGRAPH_DEPTH,
+            max_splats: 512,
+        };
+
+        let scope = device.push_error_scope(wgpu::ErrorFilter::Validation);
+        let wg_pass = ArborWorkGraphPass::new(&device, cfg);
+
+        let mut cam = PerspectiveCamera3D::new(Vec3::new(0.0, 4.0, 12.0), 65.0, 16.0 / 9.0);
+        cam.near = 0.2;
+        cam.far = 400.0;
+        cam.look_at(Vec3::new(0.0, 2.0, -20.0), Vec3::Y);
+        let frustum = Frustum::from_view_projection(&cam.view_projection_matrix());
+        let mut planes = [[0.0_f32; 4]; 6];
+        for (i, p) in frustum.planes.iter().enumerate() {
+            planes[i] = [p.normal.x, p.normal.y, p.normal.z, p.distance];
+        }
+
+        let stands = vec![
+            SeedToStandInstance {
+                pos_scale: [0.0, 0.0, -10.0, 1.0],
+                species_seed_yaw_flags: [0, 101, 0, 0],
+            },
+            SeedToStandInstance {
+                pos_scale: [3.0, 0.0, -18.0, 1.1],
+                species_seed_yaw_flags: [1, 202, 0, 0],
+            },
+            // Poisoned stands: NaN position & Inf scale must be culled cleanly
+            SeedToStandInstance {
+                pos_scale: [f32::NAN, 0.0, -10.0, 1.0],
+                species_seed_yaw_flags: [0, 303, 0, 0],
+            },
+            SeedToStandInstance {
+                pos_scale: [0.0, 0.0, -10.0, f32::INFINITY],
+                species_seed_yaw_flags: [0, 404, 0, 0],
+            },
+        ];
+        let envelopes = vec![
+            StandCrownEnvelopeGpu {
+                center_radius: [0.0, 5.0, -10.0, 4.0],
+                axis_density: [0.0, 1.0, 0.0, 1.0],
+            },
+            StandCrownEnvelopeGpu {
+                center_radius: [3.0, 5.0, -18.0, 4.0],
+                axis_density: [0.0, 1.0, 0.0, 1.0],
+            },
+            StandCrownEnvelopeGpu {
+                center_radius: [0.0, 5.0, -10.0, 4.0],
+                axis_density: [0.0, 1.0, 0.0, 1.0],
+            },
+            StandCrownEnvelopeGpu {
+                center_radius: [0.0, 5.0, -10.0, 4.0],
+                axis_density: [0.0, 1.0, 0.0, 1.0],
+            },
+        ];
+
+        let uniforms = ArborWorkGraphUniforms {
+            frustum_planes: planes,
+            cam_pos_max_dist: [cam.position.x, cam.position.y, cam.position.z, 200.0],
+            counts_depth_ring: [stands.len() as u32, 0, cfg.max_splats, cfg.max_nodes_per_queue],
+            wind_time: [1.0, 0.1, 1.0, 0.0],
+        };
+        let cpu = expand_arbor_workgraph_cpu(
+            &stands,
+            &envelopes,
+            &SpeciesParamPool::default(),
+            &uniforms,
+        );
+        assert_eq!(cpu.emitted_segments.len(), 126);
+
+        wg_pass.upload_stands(&queue, &stands, &envelopes);
+        wg_pass.update_params(&queue, bytemuck::bytes_of(&uniforms));
+
+        let mut enc = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
+            label: Some("arbor_wg_strict_enc"),
+        });
+        wg_pass.encode(&mut enc, bytemuck::bytes_of(&uniforms));
+
+        let meta_staging = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("arbor_wg_strict_meta_read"),
+            size: QUEUE_COUNTER_BYTES,
+            usage: wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        let seg_bytes = (cpu.emitted_segments.len() * size_of::<CubicHermiteSegmentGpu>()) as u64;
+        let seg_staging = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("arbor_wg_strict_seg_read"),
+            size: seg_bytes,
+            usage: wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        enc.copy_buffer_to_buffer(
+            wg_pass.final_meta_buffer(),
+            0,
+            &meta_staging,
+            0,
+            QUEUE_COUNTER_BYTES,
+        );
+        enc.copy_buffer_to_buffer(
+            wg_pass.output_splats_buffer(),
+            0,
+            &seg_staging,
+            0,
+            seg_bytes,
+        );
+        queue.submit(Some(enc.finish()));
+
+        let words: [u32; 4] = crate::arbor_nanite_gpu::readback_pod_from_staging_buffer(
+            &device,
+            &meta_staging,
+        )
+        .expect("strict WebGPU Limits::default pass meta readback must succeed");
+        assert_eq!(words[1] as usize, 126);
+
+        let gpu_segments: Vec<CubicHermiteSegmentGpu> =
+            crate::arbor_nanite_gpu::readback_pod_vec_from_staging_buffer(
+                &device,
+                &seg_staging,
+                words[1] as usize,
+            )
+            .expect("strict WebGPU Limits::default pass segment readback must succeed");
+        assert_eq!(gpu_segments.len(), 126);
+        assert_eq!(
+            crate::arbor_nanite_gpu::count_non_finite_segments(&gpu_segments),
+            0
+        );
+
+        // NaN max_dist uniform must be sanitized to 0.0 and emit 0 segments cleanly.
+        let mut nan_uniforms = uniforms;
+        nan_uniforms.cam_pos_max_dist[3] = f32::NAN;
+        wg_pass.update_params(&queue, bytemuck::bytes_of(&nan_uniforms));
+        let mut nan_enc = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
+            label: Some("arbor_wg_nan_enc"),
+        });
+        wg_pass.encode(&mut nan_enc, bytemuck::bytes_of(&nan_uniforms));
+        nan_enc.copy_buffer_to_buffer(
+            wg_pass.final_meta_buffer(),
+            0,
+            &meta_staging,
+            0,
+            QUEUE_COUNTER_BYTES,
+        );
+        queue.submit(Some(nan_enc.finish()));
+
+        let err = pollster::block_on(scope.pop());
+        assert!(
+            err.is_none(),
+            "Strict wgpu::Limits::default ArborWorkGraphPass validation failed: {err:?}"
+        );
+
+        let nan_words: [u32; 4] = crate::arbor_nanite_gpu::readback_pod_from_staging_buffer(
+            &device,
+            &meta_staging,
+        )
+        .expect("Idle-safe NaN-uniform meta readback must succeed");
+        assert_eq!(nan_words[1], 0);
     }
 }

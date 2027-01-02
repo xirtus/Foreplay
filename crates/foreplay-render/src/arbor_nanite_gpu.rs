@@ -1178,15 +1178,30 @@ pub fn expand_arbor_workgraph_cpu(
     uniforms: &ArborWorkGraphUniforms,
 ) -> ArborWorkGraphCpuResult {
     let mut out = ArborWorkGraphCpuResult::default();
+    if !uniforms.cam_pos_max_dist.iter().all(|v| v.is_finite())
+        || uniforms.cam_pos_max_dist[3] <= 0.0
+        || !uniforms
+            .frustum_planes
+            .iter()
+            .all(|plane| plane.iter().all(|v| v.is_finite()))
+    {
+        return out;
+    }
     let cam = Vec3::new(
         uniforms.cam_pos_max_dist[0],
         uniforms.cam_pos_max_dist[1],
         uniforms.cam_pos_max_dist[2],
     );
     let max_dist_sq = uniforms.cam_pos_max_dist[3] * uniforms.cam_pos_max_dist[3];
+    if !max_dist_sq.is_finite() {
+        return out;
+    }
 
     let mut queue: Vec<ArborWorkQueueItemGpu> = Vec::new();
     for (idx, stand) in stands.iter().enumerate() {
+        if !stand.pos_scale.iter().all(|v| v.is_finite()) || stand.pos_scale[3] <= 0.0 {
+            continue;
+        }
         let env = envelopes
             .get(idx)
             .copied()
@@ -1194,19 +1209,24 @@ pub fn expand_arbor_workgraph_cpu(
                 center_radius: stand.pos_scale,
                 axis_density: [0.0, 1.0, 0.0, 1.0],
             });
+        if !env.center_radius.iter().all(|v| v.is_finite()) {
+            continue;
+        }
         let center = Vec3::new(
             env.center_radius[0],
             env.center_radius[1],
             env.center_radius[2],
         );
         let radius = env.center_radius[3].max(0.5);
-        if center.distance_squared(cam) > max_dist_sq {
+        let dist_sq = center.distance_squared(cam);
+        if !dist_sq.is_finite() || dist_sq > max_dist_sq {
             continue;
         }
         let mut visible = true;
         for plane in &uniforms.frustum_planes {
             let n = Vec3::new(plane[0], plane[1], plane[2]);
-            if n.dot(center) + plane[3] < -radius {
+            let signed_dist = n.dot(center) + plane[3];
+            if !signed_dist.is_finite() || signed_dist < -radius {
                 visible = false;
                 break;
             }
@@ -1217,12 +1237,16 @@ pub fn expand_arbor_workgraph_cpu(
         out.surviving_stands += 1;
         let species_id = stand.species_seed_yaw_flags[0] % (ARBOR_MAX_SPECIES as u32);
         let sp = &species_pool.species[species_id as usize];
+        let base_radius = sp.trunk_dims[0] * stand.pos_scale[3].max(0.1);
+        if !base_radius.is_finite() {
+            continue;
+        }
         queue.push(ArborWorkQueueItemGpu {
             origin_radius: [
                 stand.pos_scale[0],
                 stand.pos_scale[1],
                 stand.pos_scale[2],
-                sp.trunk_dims[0] * stand.pos_scale[3].max(0.1),
+                base_radius,
             ],
             meta: [idx as u32, species_id, 0, stand.species_seed_yaw_flags[1]],
         });
@@ -1233,9 +1257,22 @@ pub fn expand_arbor_workgraph_cpu(
         out.depth_counts[depth as usize] = queue.len() as u32;
         for item in &queue {
             let sp = &species_pool.species[(item.meta[1] as usize) % ARBOR_MAX_SPECIES];
-            let seg_len = sp.trunk_dims[2] * 0.35 * 0.65_f32.powi(depth as i32);
-            let r0 = item.origin_radius[3];
-            let r1 = r0 * sp.trunk_dims[1];
+            let seg_len = if sp.trunk_dims[2].is_finite() && sp.trunk_dims[2] > 0.0 {
+                sp.trunk_dims[2] * 0.35 * 0.65_f32.powi(depth as i32)
+            } else {
+                0.0
+            };
+            let r0 = if item.origin_radius[3].is_finite() {
+                item.origin_radius[3].max(0.0)
+            } else {
+                0.0
+            };
+            let taper = if sp.trunk_dims[1].is_finite() && sp.trunk_dims[1] > 0.0 {
+                sp.trunk_dims[1]
+            } else {
+                0.68
+            };
+            let r1 = r0 * taper;
             let p0 = Vec3::new(
                 item.origin_radius[0],
                 item.origin_radius[1],
@@ -1245,11 +1282,16 @@ pub fn expand_arbor_workgraph_cpu(
             let angle = h * std::f32::consts::TAU;
             let spread = if depth == 0 {
                 0.05
-            } else {
+            } else if sp.branching_rules[0].is_finite() {
                 sp.branching_rules[0]
+            } else {
+                0.65
             };
             let dir = Vec3::new(angle.cos() * spread, 1.0, angle.sin() * spread).normalize();
             let p1 = p0 + dir * seg_len;
+            if !p0.is_finite() || !p1.is_finite() || !dir.is_finite() || !r1.is_finite() {
+                continue;
+            }
             let seg = CubicHermiteSegmentGpu {
                 p0_r0: [p0.x, p0.y, p0.z, r0],
                 t0_depth: [
@@ -1646,24 +1688,49 @@ struct ArborQueueCounter {
 @group(0) @binding(4) var<storage, read_write> queue_a_meta: ArborQueueCounter;
 @group(0) @binding(5) var<storage, read_write> indirect_a: ArborDispatchIndirectArgs;
 
+fn arbor_is_finite_f32(v: f32) -> bool {
+    return (bitcast<u32>(v) & 0x7f800000u) != 0x7f800000u;
+}
+
+fn arbor_is_finite_vec4(v: vec4<f32>) -> bool {
+    return arbor_is_finite_f32(v.x)
+        && arbor_is_finite_f32(v.y)
+        && arbor_is_finite_f32(v.z)
+        && arbor_is_finite_f32(v.w);
+}
+
 @compute @workgroup_size(64, 1, 1)
 fn cs_arbor_cull_stands(@builtin(global_invocation_id) gid: vec3<u32>) {
     let idx = gid.x;
     if (idx >= u_wg.counts_depth_ring.x) {
         return;
     }
+    if (!arbor_is_finite_vec4(u_wg.cam_pos_max_dist) || u_wg.cam_pos_max_dist.w <= 0.0) {
+        return;
+    }
     let stand = stands[idx];
     let env = envelopes[idx];
+    if (!arbor_is_finite_vec4(stand.pos_scale)
+        || stand.pos_scale.w <= 0.0
+        || !arbor_is_finite_vec4(env.center_radius))
+    {
+        return;
+    }
     let center = env.center_radius.xyz;
     let radius = max(env.center_radius.w, 0.5);
     let delta = center - u_wg.cam_pos_max_dist.xyz;
     let max_d = u_wg.cam_pos_max_dist.w;
-    if (dot(delta, delta) > max_d * max_d) {
+    let d2 = dot(delta, delta);
+    if (!arbor_is_finite_f32(d2) || d2 > max_d * max_d) {
         return;
     }
     for (var p: u32 = 0u; p < 6u; p = p + 1u) {
         let pl = u_wg.frustum_planes[p];
-        if (dot(pl.xyz, center) + pl.w < -radius) {
+        if (!arbor_is_finite_vec4(pl)) {
+            return;
+        }
+        let signed_dist = dot(pl.xyz, center) + pl.w;
+        if (!arbor_is_finite_f32(signed_dist) || signed_dist < -radius) {
             return;
         }
     }
@@ -3391,14 +3458,8 @@ mod tests {
             });
             step_enc.copy_buffer_to_buffer(clear_dst, 0, &staging, 0, 16);
             queue.submit(Some(step_enc.finish()));
-            let slice = staging.slice(..);
-            let (tx, rx) = std::sync::mpsc::channel();
-            slice.map_async(wgpu::MapMode::Read, move |r| {
-                let _ = tx.send(r);
-            });
-            device.poll(wgpu::PollType::wait_indefinitely()).unwrap();
-            rx.recv().unwrap().unwrap();
-            let words: [u32; 4] = *bytemuck::from_bytes(&slice.get_mapped_range().unwrap());
+            let words: [u32; 4] = readback_pod_from_staging_buffer(device, &staging)
+                .expect("Idle-safe WorkGraph meta readback must succeed");
             total_ring_written = words[1];
         }
 
@@ -3408,4 +3469,662 @@ mod tests {
             "GPU WorkGraph ring buffer segment count must match CPU depth 0..=5 expansion"
         );
     }
+
+    #[test]
+    fn arbor_readback_idle_safe_and_alignment_safe_unit_tests() {
+        // 1. Poll Ok + Map Ok -> mapped=true, Ok(())
+        let (tx, rx) = std::sync::mpsc::channel();
+        tx.send(Ok(())).unwrap();
+        assert_eq!(resolve_readback_poll_and_map(Ok(()), &rx), (true, Ok(())));
+
+        // 2. Poll Ok + Map Err -> mapped=false, MapFailed
+        let (tx, rx) = std::sync::mpsc::channel();
+        tx.send(Err("map cancelled".to_string())).unwrap();
+        assert_eq!(
+            resolve_readback_poll_and_map(Ok(()), &rx),
+            (
+                false,
+                Err(ArborReadbackError::MapFailed("map cancelled".to_string()))
+            )
+        );
+
+        // 3. Poll Ok + Disconnected -> mapped=false, ChannelDisconnected
+        let (tx, rx) = std::sync::mpsc::channel();
+        drop(tx);
+        assert_eq!(
+            resolve_readback_poll_and_map(Ok(()), &rx),
+            (false, Err(ArborReadbackError::ChannelDisconnected))
+        );
+
+        // 4. Poll Err + Empty channel (sender still alive) -> returns immediately without blocking!
+        let (_tx, rx) = std::sync::mpsc::channel::<Result<(), String>>();
+        assert_eq!(
+            resolve_readback_poll_and_map(Err("device lost".to_string()), &rx),
+            (
+                false,
+                Err(ArborReadbackError::PollFailed("device lost".to_string()))
+            )
+        );
+
+        // 5. Poll Err + Map already delivered Ok(()) -> mapped=true so caller unmaps safely, Err(PollFailed)
+        let (tx, rx) = std::sync::mpsc::channel();
+        tx.send(Ok(())).unwrap();
+        assert_eq!(
+            resolve_readback_poll_and_map(Err("poll timeout".to_string()), &rx),
+            (
+                true,
+                Err(ArborReadbackError::PollFailed("poll timeout".to_string()))
+            )
+        );
+
+        // 6. Alignment-safe Pod copy from deliberately unaligned slice (&buf[1..])
+        let src: [u32; 4] = [0x1122_3344, 0x5566_7788, 0x99AA_BBCC, 0xDDEE_FF00];
+        let mut unaligned = vec![0xFFu8; 1 + size_of::<[u32; 4]>()];
+        unaligned[1..].copy_from_slice(bytemuck::bytes_of(&src));
+        let decoded: [u32; 4] = copy_pod_from_bytes(&unaligned[1..]).unwrap();
+        assert_eq!(decoded, src);
+
+        let decoded_vec: Vec<u32> = copy_pod_vec_from_bytes(&unaligned[1..], 4).unwrap();
+        assert_eq!(decoded_vec, src.to_vec());
+
+        // 7. Short buffer returns SizeMismatch instead of panicking
+        assert_eq!(
+            copy_pod_from_bytes::<[u32; 4]>(&unaligned[1..5]),
+            Err(ArborReadbackError::SizeMismatch {
+                expected: 16,
+                actual: 4,
+            })
+        );
+    }
+
+    #[test]
+    fn expand_arbor_workgraph_cpu_rejects_non_finite_inputs() {
+        let mut cam = PerspectiveCamera3D::new(Vec3::new(0.0, 4.0, 12.0), 65.0, 16.0 / 9.0);
+        cam.near = 0.2;
+        cam.far = 400.0;
+        cam.look_at(Vec3::new(0.0, 2.0, -20.0), Vec3::Y);
+        let frustum = Frustum::from_view_projection(&cam.view_projection_matrix());
+        let mut planes = [[0.0_f32; 4]; 6];
+        for (i, p) in frustum.planes.iter().enumerate() {
+            planes[i] = [p.normal.x, p.normal.y, p.normal.z, p.distance];
+        }
+
+        let stands = vec![
+            SeedToStandInstance {
+                pos_scale: [0.0, 0.0, -10.0, 1.0],
+                species_seed_yaw_flags: [0, 101, 0, 0],
+            },
+            SeedToStandInstance {
+                pos_scale: [f32::NAN, 0.0, -10.0, 1.0],
+                species_seed_yaw_flags: [0, 202, 0, 0],
+            },
+            SeedToStandInstance {
+                pos_scale: [0.0, 0.0, -10.0, f32::INFINITY],
+                species_seed_yaw_flags: [0, 303, 0, 0],
+            },
+            SeedToStandInstance {
+                pos_scale: [0.0, 0.0, -10.0, 0.0],
+                species_seed_yaw_flags: [0, 404, 0, 0],
+            },
+        ];
+        let envelopes = vec![
+            StandCrownEnvelopeGpu {
+                center_radius: [0.0, 5.0, -10.0, 4.0],
+                axis_density: [0.0, 1.0, 0.0, 1.0],
+            },
+            StandCrownEnvelopeGpu {
+                center_radius: [0.0, 5.0, -10.0, 4.0],
+                axis_density: [0.0, 1.0, 0.0, 1.0],
+            },
+            StandCrownEnvelopeGpu {
+                center_radius: [0.0, 5.0, -10.0, 4.0],
+                axis_density: [0.0, 1.0, 0.0, 1.0],
+            },
+            StandCrownEnvelopeGpu {
+                center_radius: [0.0, f32::NEG_INFINITY, -10.0, 4.0],
+                axis_density: [0.0, 1.0, 0.0, 1.0],
+            },
+        ];
+        let uniforms = ArborWorkGraphUniforms {
+            frustum_planes: planes,
+            cam_pos_max_dist: [cam.position.x, cam.position.y, cam.position.z, 200.0],
+            counts_depth_ring: [stands.len() as u32, 0, 2048, 256],
+            wind_time: [1.0, 0.1, 1.0, 0.0],
+        };
+        let pool = SpeciesParamPool::default();
+        let res = expand_arbor_workgraph_cpu(&stands, &envelopes, &pool, &uniforms);
+        assert_eq!(res.surviving_stands, 1);
+        assert_eq!(res.emitted_segments.len(), 63);
+        let non_finite = count_non_finite_segments(&res.emitted_segments);
+        assert_eq!(non_finite, 0);
+
+        let mut bad_uniforms = uniforms;
+        bad_uniforms.cam_pos_max_dist[3] = f32::NAN;
+        let bad_res = expand_arbor_workgraph_cpu(&stands, &envelopes, &pool, &bad_uniforms);
+        assert_eq!(bad_res.surviving_stands, 0);
+        assert!(bad_res.emitted_segments.is_empty());
+    }
+
+    #[test]
+    fn arbor_workgraph_strict_webgpu_limits_default_and_non_finite_gpu_guard() {
+        let instance = wgpu::Instance::default();
+        let Ok(adapter) =
+            pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions::default()))
+        else {
+            return;
+        };
+        let Ok((device, queue)) =
+            pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor {
+                label: Some("arbor_strict_webgpu_limits_dev"),
+                required_features: wgpu::Features::empty(),
+                required_limits: wgpu::Limits::default(),
+                ..Default::default()
+            }))
+        else {
+            return;
+        };
+
+        let cull_src = format!("{WGSL_ARBOR_SHARED_LIB}\n{WGSL_WORKGRAPH_ARBOR_CULL}");
+        let expand_src = format!("{WGSL_ARBOR_SHARED_LIB}\n{WGSL_WORKGRAPH_ARBOR_EXPAND_PORTABLE}");
+
+        let scope = device.push_error_scope(wgpu::ErrorFilter::Validation);
+        let sm_cull = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+            label: Some("strict_wg_cull"),
+            source: wgpu::ShaderSource::Wgsl(cull_src.into()),
+        });
+        let sm_expand = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+            label: Some("strict_wg_expand"),
+            source: wgpu::ShaderSource::Wgsl(expand_src.into()),
+        });
+
+        let entry = |binding: u32, ty: wgpu::BufferBindingType| wgpu::BindGroupLayoutEntry {
+            binding,
+            visibility: wgpu::ShaderStages::COMPUTE,
+            ty: wgpu::BindingType::Buffer {
+                ty,
+                has_dynamic_offset: false,
+                min_binding_size: None,
+            },
+            count: None,
+        };
+        let cull_bgl = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some("strict_cull_bgl"),
+            entries: &[
+                entry(0, wgpu::BufferBindingType::Uniform),
+                entry(1, wgpu::BufferBindingType::Storage { read_only: true }),
+                entry(2, wgpu::BufferBindingType::Storage { read_only: true }),
+                entry(3, wgpu::BufferBindingType::Storage { read_only: false }),
+                entry(4, wgpu::BufferBindingType::Storage { read_only: false }),
+                entry(5, wgpu::BufferBindingType::Storage { read_only: false }),
+            ],
+        });
+        let expand_bgl = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some("strict_expand_bgl"),
+            entries: &[
+                entry(0, wgpu::BufferBindingType::Uniform),
+                entry(1, wgpu::BufferBindingType::Storage { read_only: true }),
+                entry(2, wgpu::BufferBindingType::Storage { read_only: true }),
+                entry(3, wgpu::BufferBindingType::Storage { read_only: false }),
+                entry(4, wgpu::BufferBindingType::Storage { read_only: false }),
+                entry(5, wgpu::BufferBindingType::Storage { read_only: false }),
+                entry(6, wgpu::BufferBindingType::Storage { read_only: false }),
+            ],
+        });
+        let cull_pl = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+            label: Some("strict_cull_pl"),
+            bind_group_layouts: &[Some(&cull_bgl)],
+            immediate_size: 0,
+        });
+        let expand_pl = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+            label: Some("strict_expand_pl"),
+            bind_group_layouts: &[Some(&expand_bgl)],
+            immediate_size: 0,
+        });
+        let p_cull = device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
+            label: Some("strict_cs_cull"),
+            layout: Some(&cull_pl),
+            module: &sm_cull,
+            entry_point: Some("cs_arbor_cull_stands"),
+            compilation_options: Default::default(),
+            cache: None,
+        });
+        let p_cull_fin = device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
+            label: Some("strict_cs_cull_fin"),
+            layout: Some(&cull_pl),
+            module: &sm_cull,
+            entry_point: Some("cs_arbor_finalize_cull_indirect"),
+            compilation_options: Default::default(),
+            cache: None,
+        });
+        let p_expand = device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
+            label: Some("strict_cs_expand"),
+            layout: Some(&expand_pl),
+            module: &sm_expand,
+            entry_point: Some("cs_arbor_expand_portable"),
+            compilation_options: Default::default(),
+            cache: None,
+        });
+        let p_expand_fin = device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
+            label: Some("strict_cs_expand_fin"),
+            layout: Some(&expand_pl),
+            module: &sm_expand,
+            entry_point: Some("cs_arbor_finalize_expand_indirect_portable"),
+            compilation_options: Default::default(),
+            cache: None,
+        });
+
+        let mut cam = PerspectiveCamera3D::new(Vec3::new(0.0, 4.0, 12.0), 65.0, 16.0 / 9.0);
+        cam.near = 0.2;
+        cam.far = 400.0;
+        cam.look_at(Vec3::new(0.0, 2.0, -20.0), Vec3::Y);
+        let frustum = Frustum::from_view_projection(&cam.view_projection_matrix());
+        let mut planes = [[0.0_f32; 4]; 6];
+        for (i, p) in frustum.planes.iter().enumerate() {
+            planes[i] = [p.normal.x, p.normal.y, p.normal.z, p.distance];
+        }
+
+        let stands = vec![
+            SeedToStandInstance {
+                pos_scale: [0.0, 0.0, -10.0, 1.0],
+                species_seed_yaw_flags: [0, 101, 0, 0],
+            },
+            SeedToStandInstance {
+                pos_scale: [3.0, 0.0, -18.0, 1.1],
+                species_seed_yaw_flags: [1, 202, 0, 0],
+            },
+            // Non-finite poisoned stands -> must be culled by GPU guard
+            SeedToStandInstance {
+                pos_scale: [f32::NAN, 0.0, -10.0, 1.0],
+                species_seed_yaw_flags: [0, 303, 0, 0],
+            },
+            SeedToStandInstance {
+                pos_scale: [0.0, 0.0, -10.0, f32::INFINITY],
+                species_seed_yaw_flags: [0, 404, 0, 0],
+            },
+        ];
+        let envelopes = vec![
+            StandCrownEnvelopeGpu {
+                center_radius: [0.0, 5.0, -10.0, 4.0],
+                axis_density: [0.0, 1.0, 0.0, 1.0],
+            },
+            StandCrownEnvelopeGpu {
+                center_radius: [3.0, 5.0, -18.0, 4.0],
+                axis_density: [0.0, 1.0, 0.0, 1.0],
+            },
+            StandCrownEnvelopeGpu {
+                center_radius: [0.0, 5.0, -10.0, 4.0],
+                axis_density: [0.0, 1.0, 0.0, 1.0],
+            },
+            StandCrownEnvelopeGpu {
+                center_radius: [0.0, 5.0, -10.0, 4.0],
+                axis_density: [0.0, 1.0, 0.0, 1.0],
+            },
+        ];
+        let ring_cap = 256u32;
+        let q_cap = 256u32;
+        let uniforms = ArborWorkGraphUniforms {
+            frustum_planes: planes,
+            cam_pos_max_dist: [cam.position.x, cam.position.y, cam.position.z, 200.0],
+            counts_depth_ring: [stands.len() as u32, 0, ring_cap, q_cap],
+            wind_time: [1.0, 0.1, 1.0, 0.0],
+        };
+        let cpu = expand_arbor_workgraph_cpu(
+            &stands,
+            &envelopes,
+            &SpeciesParamPool::default(),
+            &uniforms,
+        );
+        assert_eq!(cpu.emitted_segments.len(), 126);
+
+        let u_buf = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: Some("strict_u"),
+            contents: bytemuck::bytes_of(&uniforms),
+            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+        });
+        let stand_buf = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: Some("strict_stands"),
+            contents: bytemuck::cast_slice(&stands),
+            usage: wgpu::BufferUsages::STORAGE,
+        });
+        let env_buf = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: Some("strict_envs"),
+            contents: bytemuck::cast_slice(&envelopes),
+            usage: wgpu::BufferUsages::STORAGE,
+        });
+        let q_bytes = (q_cap as usize * size_of::<ArborWorkQueueItemGpu>()) as u64;
+        let queue_a = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("strict_qa"),
+            size: q_bytes,
+            usage: wgpu::BufferUsages::STORAGE,
+            mapped_at_creation: false,
+        });
+        let queue_b = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("strict_qb"),
+            size: q_bytes,
+            usage: wgpu::BufferUsages::STORAGE,
+            mapped_at_creation: false,
+        });
+        let zero_meta = [0u32; 4];
+        let meta_a = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: Some("strict_ma"),
+            contents: bytemuck::cast_slice(&zero_meta),
+            usage: wgpu::BufferUsages::STORAGE
+                | wgpu::BufferUsages::COPY_DST
+                | wgpu::BufferUsages::COPY_SRC,
+        });
+        let meta_b = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: Some("strict_mb"),
+            contents: bytemuck::cast_slice(&zero_meta),
+            usage: wgpu::BufferUsages::STORAGE
+                | wgpu::BufferUsages::COPY_DST
+                | wgpu::BufferUsages::COPY_SRC,
+        });
+        let init_ind = ArborDispatchIndirectArgs {
+            x: 1,
+            y: 1,
+            z: 1,
+            _pad: 0,
+        };
+        let ind_a = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: Some("strict_ia"),
+            contents: bytemuck::bytes_of(&init_ind),
+            usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::INDIRECT,
+        });
+        let ind_b = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: Some("strict_ib"),
+            contents: bytemuck::bytes_of(&init_ind),
+            usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::INDIRECT,
+        });
+        let ring_bytes = (ring_cap as usize * size_of::<CubicHermiteSegmentGpu>()) as u64;
+        let ring_buf = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("strict_ring"),
+            size: ring_bytes,
+            usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_SRC,
+            mapped_at_creation: false,
+        });
+
+        let bg_cull = device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("strict_bg_cull"),
+            layout: &cull_bgl,
+            entries: &[
+                wgpu::BindGroupEntry { binding: 0, resource: u_buf.as_entire_binding() },
+                wgpu::BindGroupEntry { binding: 1, resource: stand_buf.as_entire_binding() },
+                wgpu::BindGroupEntry { binding: 2, resource: env_buf.as_entire_binding() },
+                wgpu::BindGroupEntry { binding: 3, resource: queue_a.as_entire_binding() },
+                wgpu::BindGroupEntry { binding: 4, resource: meta_a.as_entire_binding() },
+                wgpu::BindGroupEntry { binding: 5, resource: ind_a.as_entire_binding() },
+            ],
+        });
+        let make_bg = |qa: &wgpu::Buffer,
+                       ma: &wgpu::Buffer,
+                       qb: &wgpu::Buffer,
+                       mb: &wgpu::Buffer,
+                       ib: &wgpu::Buffer| {
+            device.create_bind_group(&wgpu::BindGroupDescriptor {
+                label: Some("strict_bg_exp"),
+                layout: &expand_bgl,
+                entries: &[
+                    wgpu::BindGroupEntry { binding: 0, resource: u_buf.as_entire_binding() },
+                    wgpu::BindGroupEntry { binding: 1, resource: qa.as_entire_binding() },
+                    wgpu::BindGroupEntry { binding: 2, resource: ma.as_entire_binding() },
+                    wgpu::BindGroupEntry { binding: 3, resource: qb.as_entire_binding() },
+                    wgpu::BindGroupEntry { binding: 4, resource: mb.as_entire_binding() },
+                    wgpu::BindGroupEntry { binding: 5, resource: ring_buf.as_entire_binding() },
+                    wgpu::BindGroupEntry { binding: 6, resource: ib.as_entire_binding() },
+                ],
+            })
+        };
+        let bg_ab = make_bg(&queue_a, &meta_a, &queue_b, &meta_b, &ind_b);
+        let bg_ba = make_bg(&queue_b, &meta_b, &queue_a, &meta_a, &ind_a);
+
+        let mut enc = device.create_command_encoder(&Default::default());
+        {
+            let mut pass = enc.begin_compute_pass(&Default::default());
+            pass.set_pipeline(&p_cull);
+            pass.set_bind_group(0, &bg_cull, &[]);
+            pass.dispatch_workgroups(1, 1, 1);
+            pass.set_pipeline(&p_cull_fin);
+            pass.set_bind_group(0, &bg_cull, &[]);
+            pass.dispatch_workgroups(1, 1, 1);
+        }
+        queue.submit(Some(enc.finish()));
+
+        let mut total_ring_written = 0u32;
+        for depth in 0..=ARBOR_MAX_WORKGRAPH_DEPTH {
+            let mut step_u = uniforms;
+            step_u.counts_depth_ring[1] = depth;
+            queue.write_buffer(&u_buf, 0, bytemuck::bytes_of(&step_u));
+            let use_ab = (depth % 2) == 0;
+            let clear_dst = if use_ab { &meta_b } else { &meta_a };
+            queue.write_buffer(
+                clear_dst,
+                0,
+                bytemuck::cast_slice(&[0u32, total_ring_written, 0, 0]),
+            );
+            let mut step_enc = device.create_command_encoder(&Default::default());
+            {
+                let mut pass = step_enc.begin_compute_pass(&Default::default());
+                pass.set_pipeline(&p_expand);
+                pass.set_bind_group(0, if use_ab { &bg_ab } else { &bg_ba }, &[]);
+                pass.dispatch_workgroups_indirect(if use_ab { &ind_a } else { &ind_b }, 0);
+                pass.set_pipeline(&p_expand_fin);
+                pass.set_bind_group(0, if use_ab { &bg_ab } else { &bg_ba }, &[]);
+                pass.dispatch_workgroups(1, 1, 1);
+            }
+            let staging = device.create_buffer(&wgpu::BufferDescriptor {
+                label: Some("strict_meta_read"),
+                size: 16,
+                usage: wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST,
+                mapped_at_creation: false,
+            });
+            step_enc.copy_buffer_to_buffer(clear_dst, 0, &staging, 0, 16);
+            queue.submit(Some(step_enc.finish()));
+            let words: [u32; 4] = readback_pod_from_staging_buffer(&device, &staging)
+                .expect("strict WebGPU Limits::default meta readback must succeed");
+            total_ring_written = words[1];
+        }
+
+        let seg_staging = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("strict_ring_read"),
+            size: (total_ring_written as usize * size_of::<CubicHermiteSegmentGpu>()) as u64,
+            usage: wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        let mut copy_enc = device.create_command_encoder(&Default::default());
+        copy_enc.copy_buffer_to_buffer(
+            &ring_buf,
+            0,
+            &seg_staging,
+            0,
+            seg_staging.size(),
+        );
+        queue.submit(Some(copy_enc.finish()));
+
+        let err = pollster::block_on(scope.pop());
+        assert!(
+            err.is_none(),
+            "Strict wgpu::Limits::default Arbor WorkGraph validation failed: {err:?}"
+        );
+
+        assert_eq!(total_ring_written as usize, cpu.emitted_segments.len());
+        let gpu_segments: Vec<CubicHermiteSegmentGpu> = readback_pod_vec_from_staging_buffer(
+            &device,
+            &seg_staging,
+            total_ring_written as usize,
+        )
+        .expect("strict WebGPU Limits::default segment readback must succeed");
+        assert_eq!(gpu_segments.len(), 126);
+        assert_eq!(count_non_finite_segments(&gpu_segments), 0);
+    }
+}
+
+/// Counts non-finite floating-point lanes across emitted `CubicHermiteSegmentGpu` entries
+/// (excluding `t1_meta[3]`, which carries `bitcast<f32>(stand_idx)`).
+#[cfg(test)]
+#[inline]
+#[must_use]
+pub(crate) fn count_non_finite_segments(segments: &[CubicHermiteSegmentGpu]) -> usize {
+    segments
+        .iter()
+        .map(|s| {
+            s.p0_r0
+                .iter()
+                .chain(s.t0_depth.iter())
+                .chain(s.p1_r1.iter())
+                .chain(s.t1_meta[..3].iter())
+                .filter(|v| !v.is_finite())
+                .count()
+        })
+        .sum()
+}
+
+/// Typed errors returned by wgpu-30 Idle-safe, alignment-safe staging readbacks.
+#[cfg(test)]
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum ArborReadbackError {
+    PollFailed(String),
+    ChannelDisconnected,
+    MapFailed(String),
+    MappedRangeFailed(String),
+    SizeMismatch { expected: usize, actual: usize },
+}
+
+/// Alignment-safe `Pod` deserialization from raw mapped staging bytes.
+#[cfg(test)]
+#[inline]
+pub(crate) fn copy_pod_from_bytes<T: bytemuck::Pod + bytemuck::Zeroable>(
+    bytes: &[u8],
+) -> Result<T, ArborReadbackError> {
+    let expected = size_of::<T>();
+    if bytes.len() < expected {
+        return Err(ArborReadbackError::SizeMismatch {
+            expected,
+            actual: bytes.len(),
+        });
+    }
+    let mut out = T::zeroed();
+    bytemuck::bytes_of_mut(&mut out).copy_from_slice(&bytes[..expected]);
+    Ok(out)
+}
+
+/// Alignment-safe `Vec<T>` `Pod` deserialization from raw mapped staging bytes.
+#[cfg(test)]
+#[inline]
+pub(crate) fn copy_pod_vec_from_bytes<T: bytemuck::Pod + bytemuck::Zeroable>(
+    bytes: &[u8],
+    count: usize,
+) -> Result<Vec<T>, ArborReadbackError> {
+    let expected = count
+        .checked_mul(size_of::<T>())
+        .ok_or(ArborReadbackError::SizeMismatch {
+            expected: usize::MAX,
+            actual: bytes.len(),
+        })?;
+    if bytes.len() < expected {
+        return Err(ArborReadbackError::SizeMismatch {
+            expected,
+            actual: bytes.len(),
+        });
+    }
+    let mut out = vec![T::zeroed(); count];
+    if expected > 0 {
+        bytemuck::cast_slice_mut::<T, u8>(&mut out).copy_from_slice(&bytes[..expected]);
+    }
+    Ok(out)
+}
+
+/// Pure wgpu-30 Idle-safe poll + `map_async` outcome resolver.
+///
+/// Returns `(is_mapped, outcome)`:
+/// - Only calls blocking `rx.recv()` when `device.poll` returned `Ok`.
+/// - On `Err(poll_err)`, drains `rx` strictly via non-blocking `rx.try_recv()` so a failed/lost
+///   device poll never deadlocks waiting for a callback that will never fire.
+/// - `is_mapped` is `true` if and only if the `map_async` callback delivered `Ok(())`, telling
+///   the caller whether `staging.unmap()` must be invoked.
+#[cfg(test)]
+pub(crate) fn resolve_readback_poll_and_map(
+    poll_res: Result<(), String>,
+    rx: &std::sync::mpsc::Receiver<Result<(), String>>,
+) -> (bool, Result<(), ArborReadbackError>) {
+    match poll_res {
+        Ok(()) => match rx.recv() {
+            Ok(Ok(())) => (true, Ok(())),
+            Ok(Err(e)) => (false, Err(ArborReadbackError::MapFailed(e))),
+            Err(_) => (false, Err(ArborReadbackError::ChannelDisconnected)),
+        },
+        Err(poll_err) => match rx.try_recv() {
+            Ok(Ok(())) => (true, Err(ArborReadbackError::PollFailed(poll_err))),
+            Ok(Err(map_err)) => (
+                false,
+                Err(ArborReadbackError::PollFailed(format!(
+                    "{poll_err}; map: {map_err}"
+                ))),
+            ),
+            Err(_) => (false, Err(ArborReadbackError::PollFailed(poll_err))),
+        },
+    }
+}
+
+/// Idle-safe, alignment-safe single-`Pod` readback from a `MAP_READ` staging buffer.
+#[cfg(test)]
+pub(crate) fn readback_pod_from_staging_buffer<T: bytemuck::Pod + bytemuck::Zeroable>(
+    device: &wgpu::Device,
+    staging: &wgpu::Buffer,
+) -> Result<T, ArborReadbackError> {
+    let slice = staging.slice(..);
+    let (tx, rx) = std::sync::mpsc::channel();
+    slice.map_async(wgpu::MapMode::Read, move |r| {
+        let _ = tx.send(r.map_err(|e| format!("{e:?}")));
+    });
+    let poll_res = device
+        .poll(wgpu::PollType::wait_indefinitely())
+        .map(|_| ())
+        .map_err(|e| format!("{e:?}"));
+    let (is_mapped, outcome) = resolve_readback_poll_and_map(poll_res, &rx);
+    if let Err(err) = outcome {
+        if is_mapped {
+            staging.unmap();
+        }
+        return Err(err);
+    }
+    let decoded = match slice.get_mapped_range() {
+        Ok(view) => copy_pod_from_bytes::<T>(&view),
+        Err(e) => Err(ArborReadbackError::MappedRangeFailed(format!("{e:?}"))),
+    };
+    staging.unmap();
+    decoded
+}
+
+/// Idle-safe, alignment-safe `Vec<T>` `Pod` readback from a `MAP_READ` staging buffer.
+#[cfg(test)]
+pub(crate) fn readback_pod_vec_from_staging_buffer<T: bytemuck::Pod + bytemuck::Zeroable>(
+    device: &wgpu::Device,
+    staging: &wgpu::Buffer,
+    count: usize,
+) -> Result<Vec<T>, ArborReadbackError> {
+    if count == 0 {
+        return Ok(Vec::new());
+    }
+    let slice = staging.slice(..);
+    let (tx, rx) = std::sync::mpsc::channel();
+    slice.map_async(wgpu::MapMode::Read, move |r| {
+        let _ = tx.send(r.map_err(|e| format!("{e:?}")));
+    });
+    let poll_res = device
+        .poll(wgpu::PollType::wait_indefinitely())
+        .map(|_| ())
+        .map_err(|e| format!("{e:?}"));
+    let (is_mapped, outcome) = resolve_readback_poll_and_map(poll_res, &rx);
+    if let Err(err) = outcome {
+        if is_mapped {
+            staging.unmap();
+        }
+        return Err(err);
+    }
+    let decoded = match slice.get_mapped_range() {
+        Ok(view) => copy_pod_vec_from_bytes::<T>(&view, count),
+        Err(e) => Err(ArborReadbackError::MappedRangeFailed(format!("{e:?}"))),
+    };
+    staging.unmap();
+    decoded
 }
