@@ -70,6 +70,10 @@ serde_json = { workspace = true, features = ["float_roundtrip"] }
 sha2 = "0.10"
 thiserror = { workspace = true }
 
+[dev-dependencies]
+foreplay-anatomy = { path = "../foreplay-anatomy" }
+foreplay-people = { path = "../foreplay-people" }
+
 [lints]
 workspace = true
 
