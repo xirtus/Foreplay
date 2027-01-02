@@ -402,18 +402,46 @@ pub enum CinemaStockPreset {
     /// High-altitude daylight stock: soft extended snow highlight shoulder, crisp cobalt
     /// shadow bounce, and clean low grain (ideal for Powder / `#967`).
     AlpineSnowDaylight = 4,
+    /// Calibrated high-altitude alpine daylight stock (`5600K`): extended highlight shoulder,
+    /// crisp cobalt sky-bounce in shadows, subtle halation, and fine low grain.
+    AlpineDaylight = 5,
+    /// Calibrated late-afternoon coastal golden hour stock (`3800K`): warm amber-gold midtones,
+    /// marine slate shadow fill, and medium peach-orange remjet halation.
+    CoastalGoldenHour = 6,
+    /// Calibrated low-key tungsten interior stock (`3200K`): deep crushed shadow toe,
+    /// rich warm tungsten bias, and pronounced crimson-orange remjet halation.
+    TungstenLowKey = 7,
+    /// Calibrated high-speed night anamorphic stock: strong cool-cyan shadow / warm-amber
+    /// highlight split and wide crimson remjet halation around practical lamps.
+    NightAnamorphic = 8,
 }
 
 impl CinemaStockPreset {
     /// All built-in cinema stock presets in canonical order.
     #[must_use]
-    pub const fn all() -> &'static [Self; 5] {
+    pub const fn all() -> &'static [Self; 9] {
         &[
             Self::Neutral,
             Self::Kodak5254Willis,
             Self::Kodak5247Fine,
             Self::NeonAnamorphic1982,
             Self::AlpineSnowDaylight,
+            Self::AlpineDaylight,
+            Self::CoastalGoldenHour,
+            Self::TungstenLowKey,
+            Self::NightAnamorphic,
+        ]
+    }
+
+    /// The four calibrated hero cinema stock presets (`AlpineDaylight`, `CoastalGoldenHour`,
+    /// `TungstenLowKey`, `NightAnamorphic`).
+    #[must_use]
+    pub const fn four_hero_stocks() -> &'static [Self; 4] {
+        &[
+            Self::AlpineDaylight,
+            Self::CoastalGoldenHour,
+            Self::TungstenLowKey,
+            Self::NightAnamorphic,
         ]
     }
 }
@@ -530,7 +558,7 @@ impl Default for CinemaStockCartridge {
 }
 
 impl CinemaStockCartridge {
-    /// Build one of the five built-in photochemical cinema stock cartridges.
+    /// Build one of the nine built-in photochemical cinema stock cartridges.
     #[must_use]
     pub fn from_preset(preset: CinemaStockPreset) -> Self {
         match preset {
@@ -539,7 +567,33 @@ impl CinemaStockCartridge {
             CinemaStockPreset::Kodak5247Fine => Self::kodak_5247_fine(),
             CinemaStockPreset::NeonAnamorphic1982 => Self::neon_anamorphic_1982(),
             CinemaStockPreset::AlpineSnowDaylight => Self::alpine_snow_daylight(),
+            CinemaStockPreset::AlpineDaylight => Self::alpine_daylight(),
+            CinemaStockPreset::CoastalGoldenHour => Self::coastal_golden_hour(),
+            CinemaStockPreset::TungstenLowKey => Self::tungsten_low_key(),
+            CinemaStockPreset::NightAnamorphic => Self::night_anamorphic(),
         }
+    }
+
+    /// Return a process-cached immutable reference to a built-in stock cartridge so GPU
+    /// hot-swaps (`FusedPixSomaCineGpuRunner::swap_stock_preset`) incur zero heap allocations
+    /// and zero LUT rebuilds.
+    #[must_use]
+    pub fn cached_preset(preset: CinemaStockPreset) -> &'static Self {
+        static CACHE: std::sync::OnceLock<[CinemaStockCartridge; 9]> = std::sync::OnceLock::new();
+        let table = CACHE.get_or_init(|| {
+            [
+                Self::neutral(),
+                Self::kodak_5254_willis(),
+                Self::kodak_5247_fine(),
+                Self::neon_anamorphic_1982(),
+                Self::alpine_snow_daylight(),
+                Self::alpine_daylight(),
+                Self::coastal_golden_hour(),
+                Self::tungsten_low_key(),
+                Self::night_anamorphic(),
+            ]
+        });
+        &table[preset as usize]
     }
 
     /// Clean reference cartridge (identity LUT, zero halation/DIR/grain).
@@ -655,6 +709,102 @@ impl CinemaStockCartridge {
             grain_shadow_strength: 0.014,
             grain_highlight_strength: 0.003,
             lut_16x16x16: build_packed_lut(eval_alpine_snow_daylight_lut),
+        }
+    }
+
+    /// Calibrated high-altitude alpine daylight stock (`5600K`): open shadow toe (`0.94`),
+    /// extended highlight shoulder (`2.8`), crisp cobalt shadow sky-bounce, and subtle halation.
+    #[must_use]
+    pub fn alpine_daylight() -> Self {
+        Self {
+            stock_id: CinemaStockPreset::AlpineDaylight as u32,
+            name: "Alpine Daylight".to_string(),
+            key_to_fill_ratio_target: 2.4,
+            exposure_ev_bias: -0.18,
+            toe_gamma: 0.94,
+            shoulder_rolloff: 2.8,
+            cmy_inter_image_matrix: [0.98, 0.0, 0.01, 0.0, 1.0, 0.01, 0.01, 0.02, 1.05],
+            halation_threshold: 2.4,
+            halation_strength: 0.12,
+            halation_inner_radius_px: 1.3,
+            halation_outer_radius_px: 3.8,
+            halation_rgb: [1.0, 0.46, 0.18],
+            dir_coupler_strength: 0.20,
+            grain_shadow_strength: 0.012,
+            grain_highlight_strength: 0.003,
+            lut_16x16x16: build_packed_lut(eval_alpine_daylight_lut),
+        }
+    }
+
+    /// Calibrated late-afternoon coastal golden hour stock (`3800K`): warm amber-gold midtones
+    /// and highlights, cool marine slate shadow fill, and medium peach-orange remjet halation.
+    #[must_use]
+    pub fn coastal_golden_hour() -> Self {
+        Self {
+            stock_id: CinemaStockPreset::CoastalGoldenHour as u32,
+            name: "Coastal Golden Hour".to_string(),
+            key_to_fill_ratio_target: 5.0,
+            exposure_ev_bias: 0.05,
+            toe_gamma: 1.08,
+            shoulder_rolloff: 1.55,
+            cmy_inter_image_matrix: [1.06, -0.02, -0.01, 0.01, 1.01, -0.01, -0.03, 0.02, 0.93],
+            halation_threshold: 1.15,
+            halation_strength: 0.36,
+            halation_inner_radius_px: 1.8,
+            halation_outer_radius_px: 5.6,
+            halation_rgb: [1.0, 0.38, 0.08],
+            dir_coupler_strength: 0.24,
+            grain_shadow_strength: 0.024,
+            grain_highlight_strength: 0.006,
+            lut_16x16x16: build_packed_lut(eval_coastal_golden_hour_lut),
+        }
+    }
+
+    /// Calibrated low-key tungsten interior stock (`3200K`): deep crushed shadow toe (`1.38`),
+    /// warm amber-tungsten dye cross-talk, and pronounced crimson-orange remjet halation.
+    #[must_use]
+    pub fn tungsten_low_key() -> Self {
+        Self {
+            stock_id: CinemaStockPreset::TungstenLowKey as u32,
+            name: "Tungsten Low Key".to_string(),
+            key_to_fill_ratio_target: 10.0,
+            exposure_ev_bias: -0.28,
+            toe_gamma: 1.38,
+            shoulder_rolloff: 1.30,
+            cmy_inter_image_matrix: [1.10, -0.04, -0.02, 0.01, 0.98, -0.01, -0.04, 0.01, 0.84],
+            halation_threshold: 0.80,
+            halation_strength: 0.68,
+            halation_inner_radius_px: 2.2,
+            halation_outer_radius_px: 7.4,
+            halation_rgb: [1.0, 0.22, 0.03],
+            dir_coupler_strength: 0.32,
+            grain_shadow_strength: 0.056,
+            grain_highlight_strength: 0.008,
+            lut_16x16x16: build_packed_lut(eval_tungsten_low_key_lut),
+        }
+    }
+
+    /// Calibrated high-speed night anamorphic stock: strong cool-cyan shadow / warm-amber
+    /// highlight split and wide crimson remjet halation around practical lamps.
+    #[must_use]
+    pub fn night_anamorphic() -> Self {
+        Self {
+            stock_id: CinemaStockPreset::NightAnamorphic as u32,
+            name: "Night Anamorphic".to_string(),
+            key_to_fill_ratio_target: 16.0,
+            exposure_ev_bias: -0.14,
+            toe_gamma: 1.34,
+            shoulder_rolloff: 1.45,
+            cmy_inter_image_matrix: [1.09, -0.04, -0.02, -0.02, 0.98, 0.01, -0.05, 0.04, 1.05],
+            halation_threshold: 0.60,
+            halation_strength: 0.85,
+            halation_inner_radius_px: 2.8,
+            halation_outer_radius_px: 9.5,
+            halation_rgb: [1.0, 0.18, 0.05],
+            dir_coupler_strength: 0.40,
+            grain_shadow_strength: 0.052,
+            grain_highlight_strength: 0.011,
+            lut_16x16x16: build_packed_lut(eval_night_anamorphic_lut),
         }
     }
 
@@ -2632,6 +2782,87 @@ fn eval_alpine_snow_daylight_lut(rgb: [f32; 3]) -> [f32; 3] {
         out_r.clamp(0.0, 0.99),
         out_g.clamp(0.0, 0.99),
         out_b.clamp(0.0, 0.995),
+    ]
+}
+
+/// Calibrated `5600K` alpine daylight LUT (`AlpineDaylight`): open toe, cobalt sky shadow fill,
+/// and clean neutral-crisp highlight headroom.
+fn eval_alpine_daylight_lut(rgb: [f32; 3]) -> [f32; 3] {
+    let r = film_scurve(rgb[0], 0.08);
+    let g = film_scurve(rgb[1], 0.09);
+    let b = film_scurve(rgb[2], 0.10);
+    let luma = 0.2126 * r + 0.7152 * g + 0.0722 * b;
+    let shadow_w = (1.0 - luma).powi(2);
+
+    let out_r = r * 0.975 + 0.003 * shadow_w;
+    let out_g = g * 0.985 + 0.015 * shadow_w;
+    let out_b = b * 0.990 + 0.052 * shadow_w;
+    [
+        out_r.clamp(0.0, 0.99),
+        out_g.clamp(0.0, 0.992),
+        out_b.clamp(0.0, 0.998),
+    ]
+}
+
+/// Calibrated `3800K` coastal golden hour LUT (`CoastalGoldenHour`): warm golden midtones and
+/// highlights paired with cool marine-slate shadow lift.
+fn eval_coastal_golden_hour_lut(rgb: [f32; 3]) -> [f32; 3] {
+    let r = film_scurve(rgb[0], 0.20);
+    let g = film_scurve(rgb[1], 0.18);
+    let b = film_scurve(rgb[2], 0.16);
+    let luma = 0.2126 * r + 0.7152 * g + 0.0722 * b;
+    let shadow_w = (1.0 - luma).powi(2);
+    let mid_w = 4.0 * luma * (1.0 - luma);
+    let hi_w = luma * luma;
+
+    let out_r = r * (1.06 + 0.06 * mid_w) + 0.006 * shadow_w + 0.042 * hi_w;
+    let out_g = g * (1.00 + 0.03 * mid_w) + 0.016 * shadow_w + 0.022 * hi_w;
+    let out_b = b * 0.88 + 0.032 * shadow_w;
+    [
+        out_r.clamp(0.0, 1.0),
+        out_g.clamp(0.0, 1.0),
+        out_b.clamp(0.0, 1.0),
+    ]
+}
+
+/// Calibrated `3200K` tungsten low-key LUT (`TungstenLowKey`): dense shadow roll-off with warm
+/// amber midtones and restrained cool blue.
+fn eval_tungsten_low_key_lut(rgb: [f32; 3]) -> [f32; 3] {
+    let r = film_scurve(rgb[0], 0.34);
+    let g = film_scurve(rgb[1], 0.30);
+    let b = film_scurve(rgb[2], 0.28);
+    let luma = 0.2126 * r + 0.7152 * g + 0.0722 * b;
+    let shadow_w = (1.0 - luma).powi(2);
+    let mid_w = 4.0 * luma * (1.0 - luma);
+    let hi_w = luma * luma;
+
+    let out_r = r * (1.07 + 0.05 * mid_w) + 0.012 * shadow_w + 0.030 * hi_w;
+    let out_g = g * (0.96 + 0.02 * mid_w) + 0.006 * shadow_w + 0.012 * hi_w;
+    let out_b = b * 0.80 + 0.002 * shadow_w;
+    [
+        out_r.clamp(0.0, 1.0),
+        out_g.clamp(0.0, 1.0),
+        out_b.clamp(0.0, 1.0),
+    ]
+}
+
+/// Calibrated night anamorphic LUT (`NightAnamorphic`): deep cool-cyan shadow split and warm
+/// sodium/amber highlight roll-off.
+fn eval_night_anamorphic_lut(rgb: [f32; 3]) -> [f32; 3] {
+    let r = film_scurve(rgb[0], 0.30);
+    let g = film_scurve(rgb[1], 0.26);
+    let b = film_scurve(rgb[2], 0.24);
+    let luma = 0.2126 * r + 0.7152 * g + 0.0722 * b;
+    let shadow_w = (1.0 - luma).powi(2);
+    let hi_w = luma * luma;
+
+    let out_r = r * (0.96 + 0.12 * hi_w) + 0.002 * shadow_w + 0.048 * hi_w;
+    let out_g = g * (0.99 + 0.04 * hi_w) + 0.024 * shadow_w + 0.018 * hi_w;
+    let out_b = b * (1.04 - 0.12 * hi_w) + 0.058 * shadow_w;
+    [
+        out_r.clamp(0.0, 1.0),
+        out_g.clamp(0.0, 1.0),
+        out_b.clamp(0.0, 1.0),
     ]
 }
 
@@ -6417,6 +6648,22 @@ impl FusedPixSomaCineGpuRunner {
         self.ensure_blur_pingpong();
         self.ui_mask_flag_dirty = false;
         queue.write_buffer(&self.params_buf, 0, bytemuck::bytes_of(&self.params));
+    }
+
+    /// Zero-allocation `< 0.1 ms` hot-swap to any built-in [`CinemaStockPreset`].
+    ///
+    /// Reuses the process-cached immutable [`CinemaStockCartridge`] (`12,432 B`), pre-allocated
+    /// `lut_staging`, and resident GPU `lut_tex` + `params_buf` with zero heap allocations and
+    /// zero pipeline or bind-group rebuilds once blur ping-pong targets are active.
+    pub fn swap_stock_preset(
+        &mut self,
+        queue: &wgpu::Queue,
+        preset: CinemaStockPreset,
+        config: &FilmPostConfig,
+        glare_profile: Option<&GaussianGlareProfile>,
+    ) {
+        let cartridge = CinemaStockCartridge::cached_preset(preset);
+        self.set_cartridge(queue, cartridge, config, glare_profile);
     }
 
     /// Configure whether the bound depth texture stores standard-Z perspective NDC `[0, 1]`
@@ -18936,5 +19183,274 @@ fn cs_f16_parity_probe(@builtin(global_invocation_id) gid: vec3<u32>) {
                 Err(CineReadbackError::InvalidReadbackLayout { .. })
             ));
         }
+    }
+
+    #[test]
+    fn four_hero_film_stocks_fpcine01_and_fused_metal_hotswap_signatures() {
+        use crate::rays_house::denoiser::{
+            PixSomaV2GpuRunner, PixSomaV2Scale, PixSomaV2SurfaceCompact, PixSomaV2Weights,
+        };
+
+        // 1. Validate exact 12,432 B FPCINE01 roundtrip and determinism for all 4 hero stocks.
+        let hero_stocks = CinemaStockPreset::four_hero_stocks();
+        assert_eq!(hero_stocks.len(), 4);
+        let direct = [
+            CinemaStockCartridge::alpine_daylight(),
+            CinemaStockCartridge::coastal_golden_hour(),
+            CinemaStockCartridge::tungsten_low_key(),
+            CinemaStockCartridge::night_anamorphic(),
+        ];
+        for (idx, (&preset, cart)) in hero_stocks.iter().zip(direct.iter()).enumerate() {
+            assert_eq!(cart.stock_id, preset as u32);
+            assert_eq!(cart, &CinemaStockCartridge::from_preset(preset));
+            assert_eq!(cart, CinemaStockCartridge::cached_preset(preset));
+            cart.validate()
+                .unwrap_or_else(|e| panic!("hero stock {idx} ({preset:?}) failed validate: {e}"));
+            let bytes = cart.to_bytes().expect("FPCINE01 encode");
+            assert_eq!(bytes.len(), CINEMA_CARTRIDGE_BYTES);
+            let decoded = CinemaStockCartridge::from_bytes(&bytes).expect("FPCINE01 decode");
+            assert_eq!(&decoded, cart, "FPCINE01 roundtrip mismatch for {preset:?}");
+        }
+
+        // 2. Live GPU test on hardware adapter (Apple M5 Metal / Vulkan): verify distinct
+        //    shadow roll-off, warm-cool split, halation signatures, 0 LSB locked-UI drift,
+        //    non_finite == 0, and < 0.1 ms zero-alloc hot-swap latency.
+        let instance = wgpu::Instance::default();
+        let Ok(adapter) = pollster::block_on(instance.request_adapter(
+            &wgpu::RequestAdapterOptions {
+                power_preference: wgpu::PowerPreference::HighPerformance,
+                compatible_surface: None,
+                force_fallback_adapter: false,
+                apply_limit_buckets: false,
+            },
+        )) else {
+            return;
+        };
+        if adapter.get_info().device_type == wgpu::DeviceType::Cpu {
+            return;
+        }
+        let Ok((device, queue)) = pollster::block_on(adapter.request_device(
+            &wgpu::DeviceDescriptor {
+                label: Some("w13_four_hero_stocks_dev"),
+                required_features: wgpu::Features::empty(),
+                required_limits: wgpu::Limits::default(),
+                memory_hints: wgpu::MemoryHints::Performance,
+                trace: wgpu::Trace::Off,
+                experimental_features: wgpu::ExperimentalFeatures::disabled(),
+            },
+        )) else {
+            return;
+        };
+
+        let (w, h) = (128u32, 96u32);
+        let n = (w * h) as usize;
+        let mut hdr4 = vec![[0.03_f32, 0.03, 0.03, 1.0]; n];
+        let mut depth = vec![12.0_f32; n];
+        let mut ui_mask = vec![0u8; n];
+        let surfaces = vec![PixSomaV2SurfaceCompact::default(); n];
+
+        // Scene layout:
+        // - Rows 0..32,  Cols 0..48:  deep shadow swatch [0.05, 0.05, 0.05]
+        // - Rows 0..32,  Cols 48..96: midtone swatch [0.28, 0.28, 0.28]
+        // - Rows 44..56, Cols 58..70: hot practical lamp [14.0, 14.0, 14.0] surrounded by dark [0.03]
+        // - Rows 76..88, Cols 16..48: locked UI text/HUD block [0.72, 0.41, 0.19] (mask = 255)
+        for y in 0..h as usize {
+            for x in 0..w as usize {
+                let idx = y * w as usize + x;
+                if y < 32 && x < 48 {
+                    hdr4[idx] = [0.05, 0.05, 0.05, 1.0];
+                } else if y < 32 && x < 96 {
+                    hdr4[idx] = [0.28, 0.28, 0.28, 1.0];
+                } else if (44..56).contains(&y) && (58..70).contains(&x) {
+                    hdr4[idx] = [14.0, 14.0, 14.0, 1.0];
+                    depth[idx] = 4.0;
+                } else if (76..88).contains(&y) && (16..48).contains(&x) {
+                    hdr4[idx] = [0.72, 0.41, 0.19, 1.0];
+                    ui_mask[idx] = 255;
+                }
+            }
+        }
+
+        let weights = PixSomaV2Weights::deterministic_baseline();
+        let mut pixsoma = PixSomaV2GpuRunner::new_with_scale(
+            &device,
+            w,
+            h,
+            &weights,
+            PixSomaV2Scale::Quarter,
+        );
+        pixsoma.upload_frame(&queue, &hdr4, &surfaces);
+        pixsoma.set_lambda(&queue, 0.0);
+        let raw_hdr_view = pixsoma.input_hdr_view().clone();
+        let aux = pixsoma.quarter_aux_views().expect("quarter aux views");
+
+        let mut fused = FusedPixSomaCineGpuRunner::new(&device, &queue, w, h);
+        fused.bind_pixsoma_inputs(&device, &raw_hdr_view, aux, None);
+        fused.upload_depth_and_mask(&queue, &depth, Some(&ui_mask));
+
+        let mut cfg = FilmPostConfig::default();
+        cfg.bloom_intensity = 0.0;
+        cfg.gtao_strength = 0.0;
+        cfg.vignette_strength = 0.0;
+        cfg.film_grain_intensity = 0.0;
+        cfg.lut_blend = 1.0;
+
+        // Render Neutral baseline first to verify exact 0 LSB locked-UI drift across all 4 stocks.
+        fused.swap_stock_preset(&queue, CinemaStockPreset::Neutral, &cfg, None);
+        let _ = fused.dispatch_full_frame_timed(&device, &queue, &mut pixsoma);
+        let mut neutral_rgba = Vec::new();
+        fused
+            .readback_rgba8(&device, &queue, &mut neutral_rgba)
+            .expect("readback neutral baseline");
+
+        let region_mean_rgb = |rgba: &[u8], x0: usize, x1: usize, y0: usize, y1: usize| -> [f64; 3] {
+            let mut sum = [0.0_f64; 3];
+            let mut cnt = 0usize;
+            for y in y0..y1 {
+                for x in x0..x1 {
+                    let i = (y * w as usize + x) * 4;
+                    sum[0] += f64::from(rgba[i]);
+                    sum[1] += f64::from(rgba[i + 1]);
+                    sum[2] += f64::from(rgba[i + 2]);
+                    cnt += 1;
+                }
+            }
+            let inv = 1.0 / (cnt.max(1) as f64);
+            [sum[0] * inv, sum[1] * inv, sum[2] * inv]
+        };
+
+        let mut frames: Vec<Vec<u8>> = Vec::with_capacity(4);
+        let mut shadow_means = [[0.0_f64; 3]; 4];
+        let mut mid_means = [[0.0_f64; 3]; 4];
+        let mut halo_means = [[0.0_f64; 3]; 4];
+
+        for (i, &preset) in hero_stocks.iter().enumerate() {
+            fused.swap_stock_preset(&queue, preset, &cfg, None);
+            let _ = fused.dispatch_full_frame_timed(&device, &queue, &mut pixsoma);
+            let mut rgba = Vec::new();
+            fused
+                .readback_rgba8(&device, &queue, &mut rgba)
+                .expect("readback hero stock frame");
+            assert_eq!(rgba.len(), n * 4);
+
+            // Check exact 0 LSB locked-UI drift against Neutral baseline on every UI pixel.
+            let mut max_ui_drift = 0u8;
+            for y in 76..88 {
+                for x in 16..48 {
+                    let p = (y * w as usize + x) * 4;
+                    for c in 0..3 {
+                        max_ui_drift = max_ui_drift.max(rgba[p + c].abs_diff(neutral_rgba[p + c]));
+                    }
+                }
+            }
+            assert_eq!(
+                max_ui_drift, 0,
+                "locked UI pixel drifted by {max_ui_drift} LSB on {preset:?}"
+            );
+
+            // Interior regions away from edges to isolate stock signatures cleanly.
+            shadow_means[i] = region_mean_rgb(&rgba, 8, 40, 8, 24);
+            mid_means[i] = region_mean_rgb(&rgba, 56, 88, 8, 24);
+            // Dark ring 4..10 px right of the hot lamp (cols 74..80, rows 46..54).
+            halo_means[i] = region_mean_rgb(&rgba, 74, 80, 46, 54);
+            frames.push(rgba);
+        }
+
+        // Pairwise distinctness across all 4 hero stocks.
+        for a in 0..4 {
+            for b in (a + 1)..4 {
+                let mad: f64 = frames[a]
+                    .iter()
+                    .zip(frames[b].iter())
+                    .map(|(&u, &v)| f64::from(u.abs_diff(v)))
+                    .sum::<f64>()
+                    / (frames[a].len() as f64);
+                assert!(
+                    mad > 2.0,
+                    "hero stocks {:?} and {:?} are too similar (mean abs diff = {mad:.3} LSB)",
+                    hero_stocks[a],
+                    hero_stocks[b]
+                );
+            }
+        }
+
+        let luma = |rgb: [f64; 3]| 0.2126 * rgb[0] + 0.7152 * rgb[1] + 0.0722 * rgb[2];
+        // [0]=AlpineDaylight, [1]=CoastalGoldenHour, [2]=TungstenLowKey, [3]=NightAnamorphic
+        // Shadow roll-off: TungstenLowKey crushes shadows deeper than AlpineDaylight.
+        assert!(
+            luma(shadow_means[2]) < luma(shadow_means[0]) - 5.0,
+            "expected TungstenLowKey deeper shadow crush than AlpineDaylight: tung={:.2} alpine={:.2}",
+            luma(shadow_means[2]),
+            luma(shadow_means[0])
+        );
+        // Warm-cool splits:
+        assert!(
+            shadow_means[0][2] > shadow_means[0][0] + 3.0,
+            "AlpineDaylight shadows must have cobalt blue bounce: {:?}",
+            shadow_means[0]
+        );
+        assert!(
+            mid_means[1][0] > mid_means[1][2] + 8.0,
+            "CoastalGoldenHour midtones must be warm amber: {:?}",
+            mid_means[1]
+        );
+        assert!(
+            mid_means[2][0] > mid_means[2][2] + 10.0,
+            "TungstenLowKey midtones must be warm tungsten: {:?}",
+            mid_means[2]
+        );
+        assert!(
+            (shadow_means[3][2] - shadow_means[3][0]) > (shadow_means[2][2] - shadow_means[2][0]) + 4.0,
+            "NightAnamorphic shadows must be cooler than TungstenLowKey: night={:?} tung={:?}",
+            shadow_means[3],
+            shadow_means[2]
+        );
+        // Spectral red remjet halation signature around the [14.0] lamp:
+        assert!(
+            halo_means[3][0] > halo_means[0][0] + 6.0 && halo_means[2][0] > halo_means[0][0] + 4.0,
+            "NightAnamorphic & TungstenLowKey must show stronger red halation than AlpineDaylight: alpine={:?} tung={:?} night={:?}",
+            halo_means[0],
+            halo_means[2],
+            halo_means[3]
+        );
+        assert!(
+            halo_means[3][0] > halo_means[3][2] + 4.0,
+            "NightAnamorphic halation must be red-dominant (remjet backscatter): {:?}",
+            halo_means[3]
+        );
+
+        // 3. Measure zero-alloc hot-swap latency across 200 swaps (< 0.1 ms = 100 us).
+        for &p in hero_stocks {
+            fused.swap_stock_preset(&queue, p, &cfg, None);
+        }
+        let mut samples_us = Vec::with_capacity(200);
+        for iter in 0..200 {
+            let p = hero_stocks[iter % 4];
+            let t0 = std::time::Instant::now();
+            fused.swap_stock_preset(&queue, p, &cfg, None);
+            samples_us.push(t0.elapsed().as_secs_f64() * 1e6);
+        }
+        samples_us.sort_by(f64::total_cmp);
+        let p50_us = samples_us[samples_us.len() / 2];
+        let p99_us = samples_us[(samples_us.len() * 99) / 100];
+        let mean_us = samples_us.iter().sum::<f64>() / (samples_us.len() as f64);
+        eprintln!(
+            "[W13-B-HERO-STOCKS] adapter={:?} | swap_stock_preset (200x): p50={p50_us:.2} us, mean={mean_us:.2} us, p99={p99_us:.2} us | \
+             shadow_luma(alpine={:.1}, golden={:.1}, tung={:.1}, night={:.1}) | \
+             halo_r(alpine={:.1}, golden={:.1}, tung={:.1}, night={:.1}) | locked_ui_drift=0 LSB",
+            adapter.get_info().name,
+            luma(shadow_means[0]),
+            luma(shadow_means[1]),
+            luma(shadow_means[2]),
+            luma(shadow_means[3]),
+            halo_means[0][0],
+            halo_means[1][0],
+            halo_means[2][0],
+            halo_means[3][0],
+        );
+        assert!(
+            p50_us < 100.0,
+            "swap_stock_preset p50 {p50_us:.2} us exceeded 100 us (0.1 ms) target"
+        );
     }
 }
