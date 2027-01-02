@@ -13,7 +13,7 @@
 #![forbid(unsafe_code)]
 
 use crate::ik;
-use crate::skeleton::{Globals, Leg, Skeleton};
+use crate::skeleton::{Globals, Leg, Skeleton, yaw_quat};
 use bevy_math::{Quat, Vec3};
 
 const NUM_LIMBS: usize = 5;
@@ -564,14 +564,15 @@ impl MotionWarper {
             ik::two_bone(sk, rot, g, *root_pos, leg, clamped_goal);
             sanitize_slice_quats(rot);
 
-            // Blend surface-normal pitch/roll alignment while keeping animated yaw.
+            // Align foot pitch/roll to the surface while preserving animated yaw.
             let anim_foot = self.anim_rot[leg.ankle];
             let tilt = clamped_tilt(target.surface_normal, limits.max_foot_tilt_rad);
-            let tilted_foot = sanitize_quat(tilt * anim_foot);
-            let aligned_foot = if anim_foot.dot(tilted_foot) < 0.0 {
-                -tilted_foot
+            let anim_yaw = yaw_quat(foot_yaw(anim_foot));
+            let aligned_raw = sanitize_quat(tilt * anim_yaw);
+            let aligned_foot = if anim_foot.dot(aligned_raw) < 0.0 {
+                -aligned_raw
             } else {
-                tilted_foot
+                aligned_raw
             };
             let desired_foot = sanitize_quat(anim_foot.slerp(aligned_foot, target.weight));
             let knee_global = g.rot[leg.knee];
@@ -792,6 +793,23 @@ fn clamp_root_offset(offset: Vec3, limits: WarpLimits) -> Vec3 {
         .y
         .clamp(-limits.max_root_vertical_m, limits.max_root_vertical_m);
     Vec3::new(clamped_h.x, y, clamped_h.z)
+}
+
+fn foot_yaw(q: Quat) -> f32 {
+    let f = q * Vec3::Z;
+    let h_sq = f.x * f.x + f.z * f.z;
+    if h_sq.is_finite() && h_sq > MIN_SPAN * MIN_SPAN {
+        f.x.atan2(f.z)
+    } else {
+        // Fall back to foot +X when forward is nearly vertical.
+        let r = q * Vec3::X;
+        let r_sq = r.x * r.x + r.z * r.z;
+        if r_sq.is_finite() && r_sq > MIN_SPAN * MIN_SPAN {
+            (-r.z).atan2(r.x)
+        } else {
+            0.0
+        }
+    }
 }
 
 fn clamped_tilt(normal: Vec3, max_tilt_rad: f32) -> Quat {
@@ -1036,6 +1054,99 @@ mod tests {
             "tilt {clamped_angle} exceeded limit {}",
             limits.max_foot_tilt_rad
         );
+    }
+
+    #[test]
+    fn pre_tilted_foot_aligns_to_surface_without_stacking_tilt() {
+        use crate::skeleton::{wrap_pi, yaw_of};
+
+        // Case A: Foot already pitched 0.28 rad to match a 0.28 rad slope must stay at 0.28 rad.
+        let (sk, mut root, mut rot, mut g) = standing_pose();
+        let leg = find_leg(&sk, true).expect("left leg");
+        let slope_angle = 0.28_f32;
+        let slope_normal = Vec3::new(0.0, slope_angle.cos(), slope_angle.sin()).normalize();
+        let pre_pitched = Quat::from_rotation_x(slope_angle);
+        rot[leg.ankle] = (g.rot[leg.knee].inverse() * pre_pitched).normalize();
+        sk.fk(root, &rot, &mut g);
+
+        let mut warper = MotionWarper::default();
+        warper.push_target(
+            WarpTarget::new(
+                WarpLimb::LeftFoot,
+                g.pos[leg.ankle],
+                WarpWindow::new(0.0, 0.5, 1.0),
+            )
+            .with_surface_normal(slope_normal),
+        );
+        warper.apply_to_skeleton(&sk, &mut root, &mut rot, &mut g, 0.5);
+        let foot_up = g.rot[leg.ankle] * Vec3::Y;
+        assert!(
+            foot_up.dot(slope_normal) > 0.9999,
+            "pre-pitched foot stacked tilt: up={foot_up:?}, expected={slope_normal:?}"
+        );
+        assert_bone_lengths_preserved(&sk, &g);
+
+        // Case B: Pre-tilted foot on a steep slope must still respect max_foot_tilt_rad.
+        let (sk, mut root, mut rot, mut g) = standing_pose();
+        let leg = find_leg(&sk, true).expect("left leg");
+        let pre_tilted = Quat::from_rotation_x(0.35);
+        rot[leg.ankle] = (g.rot[leg.knee].inverse() * pre_tilted).normalize();
+        sk.fk(root, &rot, &mut g);
+        let limits = WarpLimits {
+            max_foot_tilt_rad: 0.40,
+            ..WarpLimits::default()
+        };
+        let steep_normal = Vec3::new(0.0, 1.1_f32.cos(), 1.1_f32.sin()).normalize();
+        let mut warper = MotionWarper::new(limits);
+        warper.push_target(
+            WarpTarget::new(
+                WarpLimb::LeftFoot,
+                g.pos[leg.ankle],
+                WarpWindow::new(0.0, 0.5, 1.0),
+            )
+            .with_surface_normal(steep_normal),
+        );
+        warper.apply_to_skeleton(&sk, &mut root, &mut rot, &mut g, 0.5);
+        let clamped_angle = (g.rot[leg.ankle] * Vec3::Y)
+            .dot(Vec3::Y)
+            .clamp(-1.0, 1.0)
+            .acos();
+        assert!(
+            clamped_angle <= limits.max_foot_tilt_rad + 1e-3,
+            "pre-tilted foot exceeded clamp: {clamped_angle} > {}",
+            limits.max_foot_tilt_rad
+        );
+
+        // Case C: Pitched/rolled/yawed foot on flat ground flattens up while preserving yaw.
+        let (sk, mut root, mut rot, mut g) = standing_pose();
+        let leg = find_leg(&sk, true).expect("left leg");
+        let target_yaw = 0.65_f32;
+        let pre_pose = Quat::from_rotation_y(target_yaw)
+            * Quat::from_rotation_x(0.25)
+            * Quat::from_rotation_z(0.15);
+        rot[leg.ankle] = (g.rot[leg.knee].inverse() * pre_pose).normalize();
+        sk.fk(root, &rot, &mut g);
+        let mut warper = MotionWarper::default();
+        warper.push_target(
+            WarpTarget::new(
+                WarpLimb::LeftFoot,
+                g.pos[leg.ankle],
+                WarpWindow::new(0.0, 0.5, 1.0),
+            )
+            .with_surface_normal(Vec3::Y),
+        );
+        warper.apply_to_skeleton(&sk, &mut root, &mut rot, &mut g, 0.5);
+        assert!((g.rot[leg.ankle] * Vec3::Y).dot(Vec3::Y) > 0.9999);
+        assert!(
+            wrap_pi(yaw_of(g.rot[leg.ankle]) - target_yaw).abs() < 1e-3,
+            "expected yaw {target_yaw}, got {}",
+            yaw_of(g.rot[leg.ankle])
+        );
+
+        // Vertical forward singularity falls back cleanly to foot +X.
+        let vertical_fwd =
+            Quat::from_rotation_y(0.40) * Quat::from_rotation_x(-std::f32::consts::FRAC_PI_2);
+        assert!(wrap_pi(foot_yaw(vertical_fwd) - 0.40).abs() < 1e-4);
     }
 
     #[test]

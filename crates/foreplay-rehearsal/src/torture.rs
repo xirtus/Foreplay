@@ -198,6 +198,11 @@ pub struct ManeuverResult {
     pub peak_jerk_mps3: f32,
     pub non_finite_count: usize,
     pub drift_m: f32,
+    /// Non-threshold maneuver or validation failures (balance fall, fatigue
+    /// progression miss, unknown slug, invalid replay timestamps) kept separate
+    /// from numeric threshold failures so revised gates re-evaluate cleanly.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub maneuver_failures: Vec<String>,
     pub passed: bool,
     pub failure_reason: Option<String>,
 }
@@ -229,20 +234,11 @@ impl TortureReport {
         let mut passed = 0usize;
         let mut failed = 0usize;
         for res in &mut results {
-            let (ok, reason) = check_thresholds(res, thresholds);
-            // Preserve any upstream maneuver-specific failure (such as a balance fall).
-            let had_extra_failure = !res.passed && res.failure_reason.is_some() && ok;
-            if had_extra_failure {
-                res.passed = false;
-                failed += 1;
+            apply_evaluation(res, thresholds);
+            if res.passed {
+                passed += 1;
             } else {
-                res.passed = ok;
-                res.failure_reason = reason;
-                if ok {
-                    passed += 1;
-                } else {
-                    failed += 1;
-                }
+                failed += 1;
             }
         }
         let total = results.len();
@@ -303,8 +299,10 @@ impl TortureSuite {
     /// defect-injection tests and regression replay) using `clip_audit::audit_clip`.
     ///
     /// Unrecognized maneuver slugs fall back to `ManeuverKind::StraightWalk` for
-    /// reporting while recording an explicit unknown-slug note in `failure_reason`
-    /// and marking `passed = false`.
+    /// reporting while recording an explicit unknown-slug failure in
+    /// `maneuver_failures` and marking `passed = false`. Non-monotonic replay
+    /// timestamps (`AuditIssueKind::NonMonotonicTime`) are likewise recorded as
+    /// hard validation failures so unmeasurable intervals never pass the gate.
     pub fn evaluate_frame_defect(
         name: &str,
         frames: &[AuditFrame],
@@ -326,12 +324,27 @@ impl TortureSuite {
             .iter()
             .filter(|issue| issue.kind == AuditIssueKind::NonFinite)
             .count();
+        let non_monotonic_count = report
+            .issues
+            .iter()
+            .filter(|issue| issue.kind == AuditIssueKind::NonMonotonicTime)
+            .count();
         let peak_jerk_mps3 = compute_audit_frame_peak_jerk(frames);
         let drift_m = if maneuver == ManeuverKind::EnduranceDrift10Min {
             sanitize_non_neg(compute_audit_frame_drift(frames))
         } else {
             0.0
         };
+
+        let mut maneuver_failures = Vec::new();
+        if matched.is_none() {
+            maneuver_failures.push(format!("unknown maneuver slug '{name}'"));
+        }
+        if non_monotonic_count > 0 {
+            maneuver_failures.push(format!(
+                "non_monotonic_time_count {non_monotonic_count} (invalid replay timestamps)"
+            ));
+        }
 
         let mut res = ManeuverResult {
             maneuver,
@@ -342,20 +355,11 @@ impl TortureSuite {
             peak_jerk_mps3: sanitize_non_neg(peak_jerk_mps3),
             non_finite_count,
             drift_m,
+            maneuver_failures,
             passed: false,
             failure_reason: None,
         };
-        let (mut ok, mut reason) = check_thresholds(&res, thresholds);
-        if matched.is_none() {
-            let note = format!("unknown maneuver slug '{name}'");
-            ok = false;
-            reason = Some(match reason {
-                Some(prev) => format!("{note}; {prev}"),
-                None => note,
-            });
-        }
-        res.passed = ok;
-        res.failure_reason = reason;
+        apply_evaluation(&mut res, thresholds);
         res
     }
 }
@@ -369,7 +373,7 @@ fn build_shared_runtime() -> (Arc<Database>, Arc<QuantizedSoaIndex>) {
     (db, index)
 }
 
-fn check_thresholds(res: &ManeuverResult, t: TortureThresholds) -> (bool, Option<String>) {
+fn threshold_failures(res: &ManeuverResult, t: TortureThresholds) -> Vec<String> {
     let mut reasons = Vec::new();
     if res.non_finite_count > t.max_non_finite {
         reasons.push(format!(
@@ -403,11 +407,18 @@ fn check_thresholds(res: &ManeuverResult, t: TortureThresholds) -> (bool, Option
             res.drift_m, t.endurance_drift_m
         ));
     }
-    if reasons.is_empty() {
-        (true, None)
+    reasons
+}
+
+fn apply_evaluation(res: &mut ManeuverResult, thresholds: TortureThresholds) {
+    let mut reasons = res.maneuver_failures.clone();
+    reasons.extend(threshold_failures(res, thresholds));
+    res.passed = reasons.is_empty();
+    res.failure_reason = if reasons.is_empty() {
+        None
     } else {
-        (false, Some(reasons.join("; ")))
-    }
+        Some(reasons.join("; "))
+    };
 }
 
 fn sanitize_non_neg(v: f32) -> f32 {
@@ -1219,26 +1230,9 @@ fn run_maneuver_with(
         0.0
     };
 
-    let mut result = ManeuverResult {
-        maneuver: kind,
-        frames: acc.frames,
-        duration_s: sanitize_non_neg(acc.frames as f32 * dt),
-        peak_skate_mps: sanitize_non_neg(acc.peak_skate_mps),
-        max_penetration_m: sanitize_non_neg(acc.max_penetration_m),
-        peak_jerk_mps3: sanitize_non_neg(acc.peak_jerk_mps3),
-        non_finite_count: acc.non_finite_count,
-        drift_m,
-        passed: false,
-        failure_reason: None,
-    };
-
-    let (mut ok, mut reason) = check_thresholds(&result, thresholds);
+    let mut maneuver_failures = Vec::new();
     if balance_fell {
-        ok = false;
-        reason = Some(match reason {
-            Some(prev) => format!("{prev}; balance controller fell"),
-            None => "balance controller fell".to_string(),
-        });
+        maneuver_failures.push("balance controller fell".to_string());
     }
     if kind == ManeuverKind::FatigueRampWalk {
         let stoop_early = if stoop_early_n > 0 {
@@ -1252,18 +1246,27 @@ fn run_maneuver_with(
             0.0
         };
         if stoop_early_n == 0 || stoop_late_n == 0 || stoop_late <= stoop_early + 0.05 {
-            ok = false;
-            let note = format!(
+            maneuver_failures.push(format!(
                 "fatigue stoop did not progress ({stoop_early:.3} -> {stoop_late:.3} rad)"
-            );
-            reason = Some(match reason {
-                Some(prev) => format!("{prev}; {note}"),
-                None => note,
-            });
+            ));
         }
     }
-    result.passed = ok;
-    result.failure_reason = reason;
+
+    let mut result = ManeuverResult {
+        maneuver: kind,
+        frames: acc.frames,
+        duration_s: sanitize_non_neg(acc.frames as f32 * dt),
+        peak_skate_mps: sanitize_non_neg(acc.peak_skate_mps),
+        max_penetration_m: sanitize_non_neg(acc.max_penetration_m),
+        peak_jerk_mps3: sanitize_non_neg(acc.peak_jerk_mps3),
+        non_finite_count: acc.non_finite_count,
+        drift_m,
+        maneuver_failures,
+        passed: false,
+        failure_reason: None,
+    };
+
+    apply_evaluation(&mut result, thresholds);
     result
 }
 
@@ -1416,6 +1419,100 @@ mod tests {
         );
         assert!(!drifted.passed);
         assert!((drifted.drift_m - 0.12).abs() < 1e-5);
+    }
+
+    #[test]
+    fn invalid_replay_timestamps_block_promotion() {
+        let permissive = TortureThresholds {
+            peak_skate_mps: 100.0,
+            max_penetration_m: 1.0,
+            peak_jerk_mps3: 10_000.0,
+            max_non_finite: 10,
+            endurance_drift_m: 10.0,
+        };
+
+        // Duplicate timestamps with a moving planted foot must not pass as clean.
+        let mut dup = clean_audit_frames(12);
+        dup[5].time_s = dup[4].time_s;
+        dup[5].left_foot_pos.z += 0.25;
+        let dup_res = TortureSuite::evaluate_frame_defect("straight-walk", &dup, permissive);
+        assert!(!dup_res.passed);
+        assert!(!dup_res.maneuver_failures.is_empty());
+        assert!(
+            dup_res
+                .failure_reason
+                .as_deref()
+                .is_some_and(|r| r.contains("non_monotonic_time_count"))
+        );
+        let dup_report = TortureReport::evaluate_gate(vec![dup_res], permissive);
+        assert!(!dup_report.promote_pack);
+        assert_eq!(dup_report.failed, 1);
+
+        // Decreasing timestamps must also be rejected even under permissive thresholds.
+        let mut dec = clean_audit_frames(12);
+        dec[6].time_s = dec[5].time_s - 0.01;
+        let dec_res = TortureSuite::evaluate_frame_defect("straight-walk", &dec, permissive);
+        assert!(!dec_res.passed);
+        assert!(
+            dec_res
+                .failure_reason
+                .as_deref()
+                .is_some_and(|r| r.contains("non_monotonic_time_count"))
+        );
+        let dec_report = TortureReport::evaluate_gate(vec![dec_res], permissive);
+        assert!(!dec_report.promote_pack);
+        assert_eq!(dec_report.failed, 1);
+    }
+
+    #[test]
+    fn evaluate_gate_clears_obsolete_threshold_failures_and_preserves_maneuver_failures() {
+        let strict = TortureThresholds::default();
+        let relaxed = TortureThresholds {
+            peak_skate_mps: 0.50,
+            ..TortureThresholds::default()
+        };
+
+        let mut frames = clean_audit_frames(20);
+        // 0.005 m in 1/60 s = 0.30 m/s planted-foot skate (fails strict 0.08, passes relaxed 0.50).
+        frames[10].left_foot_pos.z += 0.005;
+
+        // Threshold-only failure clears when re-evaluated with permissive thresholds.
+        let threshold_only = TortureSuite::evaluate_frame_defect("straight-walk", &frames, strict);
+        assert!(!threshold_only.passed);
+        assert!(threshold_only.maneuver_failures.is_empty());
+        assert!(threshold_only.peak_skate_mps > strict.peak_skate_mps);
+
+        let relaxed_report = TortureReport::evaluate_gate(vec![threshold_only], relaxed);
+        assert!(relaxed_report.promote_pack);
+        assert_eq!(relaxed_report.passed, 1);
+        assert_eq!(relaxed_report.failed, 0);
+        assert!(relaxed_report.results[0].passed);
+        assert_eq!(relaxed_report.results[0].failure_reason, None);
+
+        // Re-evaluating stricter rejects again.
+        let strict_again = TortureReport::evaluate_gate(relaxed_report.results, strict);
+        assert!(!strict_again.promote_pack);
+        assert!(!strict_again.results[0].passed);
+        assert!(strict_again.results[0].failure_reason.is_some());
+
+        // Combined threshold + maneuver-specific failure preserves the maneuver failure across
+        // JSON serialization and relaxed re-evaluation while dropping the obsolete threshold note.
+        let mut combined = TortureSuite::evaluate_frame_defect("straight-walk", &frames, strict);
+        combined
+            .maneuver_failures
+            .push("balance controller fell".to_string());
+        let saved = TortureReport::evaluate_gate(vec![combined], strict);
+        let json = saved.to_json().expect("serialize combined report");
+        let reloaded: TortureReport =
+            serde_json::from_str(&json).expect("deserialize combined report");
+        let re_eval = TortureReport::evaluate_gate(reloaded.results, relaxed);
+        assert!(!re_eval.promote_pack);
+        assert_eq!(re_eval.failed, 1);
+        assert!(!re_eval.results[0].passed);
+        assert_eq!(
+            re_eval.results[0].failure_reason.as_deref(),
+            Some("balance controller fell")
+        );
     }
 
     #[test]
