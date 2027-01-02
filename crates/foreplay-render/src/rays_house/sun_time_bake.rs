@@ -170,6 +170,11 @@ impl StaticSunBake {
 pub const STATIC_SUN_EMPTY: u32 = 0xFFFF_FFFF;
 /// Linear-probe limit (CPU insert and GPU lookup use the same bound).
 pub const STATIC_SUN_MAX_PROBE: u32 = 32;
+/// Storage buffers bound by the static-sun pre-pass (`trace_surf`, `cells`, `denoiser_in`).
+/// Strictly within WebGPU core `max_storage_buffers_per_shader_stage == 8`.
+pub const STATIC_SUN_PREPASS_STORAGE_BUFFERS: u32 = 3;
+
+const _: () = assert!(STATIC_SUN_PREPASS_STORAGE_BUFFERS <= 8);
 
 /// One baked cell as the GPU reads it (128 bytes).
 #[repr(C)]
@@ -379,9 +384,25 @@ impl StaticSunGrid {
     /// no baked cell covers it (the renderer then traces a shadow ray).
     #[must_use]
     pub fn visibility(&self, p: Vec3, n: Vec3, dec: f32, hour: f32) -> Option<f32> {
-        let n = n.normalize_or_zero();
+        if !self.cell_m.is_finite()
+            || self.cell_m <= 0.0
+            || !p.is_finite()
+            || !n.is_finite()
+            || !dec.is_finite()
+            || !hour.is_finite()
+        {
+            return None;
+        }
+        let n_len_sq = n.length_squared();
+        if !n_len_sq.is_finite() || n_len_sq <= 1e-12 {
+            return None;
+        }
+        let n = n / n_len_sq.sqrt();
         let bin = normal_bin(n);
         let g = p / self.cell_m - Vec3::splat(0.5);
+        if !g.is_finite() {
+            return None;
+        }
         let base = g.floor();
         let f = g - base;
         let (mut acc, mut wsum) = (0.0f32, 0.0f32);
@@ -390,7 +411,11 @@ impl StaticSunGrid {
             let k = [base.x as i32 + o[0] as i32, base.y as i32 + o[1] as i32, base.z as i32 + o[2] as i32];
             let Some(cell) = self.find(k, bin) else { continue };
             let rp = Vec3::new(cell.rep_point[0], cell.rep_point[1], cell.rep_point[2]);
-            if (p - rp).dot(n).abs() > 0.75 * self.cell_m {
+            if !rp.is_finite() {
+                continue;
+            }
+            let plane_dist = (p - rp).dot(n).abs();
+            if !plane_dist.is_finite() || plane_dist > 0.75 * self.cell_m {
                 continue;
             }
             let w = [f.x, f.y, f.z]
@@ -398,14 +423,19 @@ impl StaticSunGrid {
                 .zip(o)
                 .map(|(&fa, oa)| if oa == 1 { fa } else { 1.0 - fa })
                 .product::<f32>();
+            if !w.is_finite() || w <= 0.0 {
+                continue;
+            }
             let mut t: SunTimes = [0.0; 4 * SunPath::SEASONS];
             for (r, row) in cell.rows.iter().enumerate() {
                 t[4 * r..4 * r + 4].copy_from_slice(row);
             }
-            acc += w * SunPath::lookup(&t, dec, hour);
+            let lv = SunPath::lookup(&t, dec, hour);
+            let lv = if lv.is_finite() { lv.clamp(0.0, 1.0) } else { 0.0 };
+            acc += w * lv;
             wsum += w;
         }
-        (wsum >= 0.05).then(|| acc / wsum)
+        (wsum.is_finite() && wsum >= 0.05 && acc.is_finite()).then(|| (acc / wsum).clamp(0.0, 1.0))
     }
 }
 
@@ -445,6 +475,16 @@ struct DenoiserPixelInput {
 const SOFT: f32 = 0.012;
 const DEC0: f32 = -0.408407;
 const DSTEP: f32 = 0.204204;
+
+fn sun_is_finite(v: f32) -> bool {
+    return (bitcast<u32>(v) & 0x7F800000u) != 0x7F800000u;
+}
+fn sun_is_finite3(v: vec3<f32>) -> bool {
+    return sun_is_finite(v.x) && sun_is_finite(v.y) && sun_is_finite(v.z);
+}
+fn sun_finite_or_zero(v: f32) -> f32 {
+    return select(0.0, v, sun_is_finite(v));
+}
 
 fn win(h: f32, a: f32, b: f32) -> f32 {
     return clamp((h - a) / (2.0 * SOFT) + 0.5, 0.0, 1.0) * clamp((b - h) / (2.0 * SOFT) + 0.5, 0.0, 1.0);
@@ -503,13 +543,28 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
     let surf = trace_surf[tidx];
     var d = denoiser_in[tidx];
     d.specular_rgb_reactive.w = 0.0;
-    var ok = surf.pos_depth.w >= 0.0;
+    let depth = surf.pos_depth.w;
+    var ok = sun_is_finite(depth) && depth >= 0.0;
     let flags = bitcast<u32>(surf.motion_flags_id.z);
     ok = ok && (flags & 18u) == 0u; // moving casters and other sun-dynamic receivers keep rays
     let p = surf.pos_depth.xyz;
+    let n_raw = surf.normal_roughness.xyz;
+    let n_len_sq = dot(n_raw, n_raw);
+    ok = ok
+        && sun_is_finite3(p)
+        && sun_is_finite3(n_raw)
+        && sun_is_finite(n_len_sq)
+        && n_len_sq > 1e-12
+        && sun_is_finite(su.p0.x) && su.p0.x > 0.0
+        && sun_is_finite(su.p0.y) && su.p0.y > 0.0
+        && sun_is_finite(su.p0.z)
+        && sun_is_finite(su.p0.w)
+        && sun_is_finite(su.p1.x)
+        && sun_is_finite3(su.p1.yzw)
+        && sun_is_finite3(su.sun.xyz);
     ok = ok && distance(p, su.p1.yzw) >= su.p0.z;
     if (ok) {
-        let n = normalize(surf.normal_roughness.xyz);
+        let n = n_raw * inverseSqrt(n_len_sq);
         let bin = normal_bin(n);
         let g = p * su.p0.y - vec3<f32>(0.5);
         let b = floor(g);
@@ -521,14 +576,18 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
             let k = vec3<i32>(b) + vec3<i32>(o);
             let s = find_cell(k, bin);
             if (s < 0) { continue; }
-            if (abs(dot(p - cells[u32(s)].rep.xyz, n)) > 0.75 * su.p0.x) { continue; }
+            let rep = cells[u32(s)].rep.xyz;
+            if (!sun_is_finite3(rep)) { continue; }
+            let plane_dist = abs(dot(p - rep, n));
+            if (!sun_is_finite(plane_dist) || plane_dist > 0.75 * su.p0.x) { continue; }
             let wv = select(vec3<f32>(1.0) - f, f, o == vec3<u32>(1u));
             let w = wv.x * wv.y * wv.z;
-            acc = acc + w * lookup(u32(s), su.p0.w, su.p1.x);
+            let lv = clamp(sun_finite_or_zero(lookup(u32(s), su.p0.w, su.p1.x)), 0.0, 1.0);
+            acc = acc + w * lv;
             wsum = wsum + w;
         }
-        if (wsum >= 0.05) {
-            d.diffuse_rgb_refl_dist = vec4<f32>(su.sun.xyz, acc / wsum);
+        if (sun_is_finite(wsum) && wsum >= 0.05 && sun_is_finite(acc)) {
+            d.diffuse_rgb_refl_dist = vec4<f32>(su.sun.xyz, clamp(acc / wsum, 0.0, 1.0));
             d.specular_rgb_reactive.w = -2.0;
         }
     }
@@ -536,9 +595,172 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
 }
 "#;
 
-fn static_sun_prepass_packed_wgsl() -> String {
+/// Native `enable f16;` dual-path variant of [`WGSL_STATIC_SUN_PREPASS`]: uses native `f16`
+/// trilinear weights, normal-bin / plane-distance math, and precomputed season-row blends while
+/// keeping `acc`/`wsum` accumulation, coordinates, and `denoiser_in` output strictly in `f32`
+/// (`0 B` extra VRAM, `3/8` storage buffers, gated on `wgpu::Features::SHADER_F16`).
+pub(crate) const WGSL_STATIC_SUN_PREPASS_F16: &str = r#"enable f16;
+struct SunU {
+    dims: vec4<u32>,     // tw, th, table_mask, 0
+    p0: vec4<f32>,       // cell_m, inv_cell, far_dist, dec
+    p1: vec4<f32>,       // hour, cam.xyz
+    sun: vec4<f32>,      // dir to sun.xyz
+};
+struct RaysHouseSurface {
+    pos_depth: vec4<f32>,
+    normal_roughness: vec4<f32>,
+    albedo_metallic: vec4<f32>,
+    motion_flags_id: vec4<f32>,
+};
+struct SunCell {
+    key: vec4<u32>,
+    rep: vec4<f32>,
+    rows: array<vec4<f32>, 5>,
+    sky_bent: vec4<f32>,
+};
+struct DenoiserPixelInput {
+    diffuse_rgb_refl_dist: vec4<f32>,
+    specular_rgb_reactive: vec4<f32>,
+    emissive_pad: vec4<f32>,
+};
+@group(0) @binding(0) var<uniform> su: SunU;
+@group(0) @binding(1) var<storage, read> trace_surf: array<RaysHouseSurface>;
+@group(0) @binding(2) var<storage, read> cells: array<SunCell>;
+@group(0) @binding(3) var<storage, read_write> denoiser_in: array<DenoiserPixelInput>;
+
+const INV_2SOFT: f32 = 41.666668; // 1.0 / (2.0 * 0.012)
+const DEC0: f32 = -0.408407;
+const INV_DSTEP: f32 = 4.8970637; // 1.0 / 0.204204
+
+fn sun_is_finite(v: f32) -> bool {
+    return (bitcast<u32>(v) & 0x7F800000u) != 0x7F800000u;
+}
+fn sun_is_finite3(v: vec3<f32>) -> bool {
+    return sun_is_finite(v.x) && sun_is_finite(v.y) && sun_is_finite(v.z);
+}
+fn sun_finite_or_zero(v: f32) -> f32 {
+    return select(0.0, v, sun_is_finite(v));
+}
+
+fn win_f16(h: f32, a: f32, b: f32) -> f16 {
+    let lo = clamp(f16((h - a) * INV_2SOFT + 0.5), 0.0h, 1.0h);
+    let hi = clamp(f16((b - h) * INV_2SOFT + 0.5), 0.0h, 1.0h);
+    return lo * hi;
+}
+fn eval_row_f16(r: vec4<f32>, h: f32) -> f16 {
+    if (r.x <= r.y) {
+        var g: f16 = 0.0h;
+        if (r.z <= r.w) { g = win_f16(h, r.z, r.w); }
+        return win_f16(h, r.x, r.y) * (1.0h - g);
+    }
+    return 0.0h;
+}
+fn lookup_f16(ci: u32, s0: u32, w: f32, wh: f16, h: f32) -> f32 {
+    let r0 = cells[ci].rows[s0];
+    let r1 = cells[ci].rows[s0 + 1u];
+    let same = ((r0.x <= r0.y) == (r1.x <= r1.y)) && ((r0.z <= r0.w) == (r1.z <= r1.w));
+    if (same && r0.x <= r0.y) { return f32(eval_row_f16(mix(r0, r1, w), h)); }
+    return f32(eval_row_f16(r0, h) * (1.0h - wh) + eval_row_f16(r1, h) * wh);
+}
+fn hash_key(k: vec3<i32>, bin: u32) -> u32 {
+    var h = (bitcast<u32>(k.x) * 73856093u) ^ (bitcast<u32>(k.y) * 19349663u)
+        ^ (bitcast<u32>(k.z) * 83492791u) ^ (bin * 2654435761u);
+    h = h ^ (h >> 16u);
+    h = h * 0x85ebca6bu;
+    h = h ^ (h >> 13u);
+    h = h * 0xc2b2ae35u;
+    return h ^ (h >> 16u);
+}
+fn find_cell(k: vec3<i32>, bin: u32) -> i32 {
+    let mask = su.dims.z;
+    var slot = hash_key(k, bin) & mask;
+    let want = vec4<u32>(bitcast<vec3<u32>>(k), bin);
+    for (var i = 0u; i < 32u; i = i + 1u) {
+        let c = cells[slot].key;
+        if (c.w == 0xFFFFFFFFu) { return -1; }
+        if (all(c == want)) { return i32(slot); }
+        slot = (slot + 1u) & mask;
+    }
+    return -1;
+}
+fn normal_bin_f16(n: vec3<f16>) -> u32 {
+    let a = abs(n);
+    if (a.x >= a.y && a.x >= a.z) { return select(0u, 1u, n.x < 0.0h); }
+    if (a.y >= a.z) { return 2u + select(0u, 1u, n.y < 0.0h); }
+    return 4u + select(0u, 1u, n.z < 0.0h);
+}
+
+@compute @workgroup_size(8, 8, 1)
+fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
+    let tw = su.dims.x;
+    if (gid.x >= tw || gid.y >= su.dims.y) { return; }
+    let tidx = gid.y * tw + gid.x;
+    let surf = trace_surf[tidx];
+    var d = denoiser_in[tidx];
+    d.specular_rgb_reactive.w = 0.0;
+    let depth = surf.pos_depth.w;
+    var ok = sun_is_finite(depth) && depth >= 0.0;
+    let flags = bitcast<u32>(surf.motion_flags_id.z);
+    ok = ok && (flags & 18u) == 0u;
+    let p = surf.pos_depth.xyz;
+    let n_raw = surf.normal_roughness.xyz;
+    let n_len_sq = dot(n_raw, n_raw);
+    ok = ok
+        && sun_is_finite3(p)
+        && sun_is_finite3(n_raw)
+        && sun_is_finite(n_len_sq)
+        && n_len_sq > 1e-12
+        && sun_is_finite(su.p0.x) && su.p0.x > 0.0
+        && sun_is_finite(su.p0.y) && su.p0.y > 0.0
+        && sun_is_finite(su.p0.z)
+        && sun_is_finite(su.p0.w)
+        && sun_is_finite(su.p1.x)
+        && sun_is_finite3(su.p1.yzw)
+        && sun_is_finite3(su.sun.xyz);
+    ok = ok && distance(p, su.p1.yzw) >= su.p0.z;
+    if (ok) {
+        let n = n_raw * inverseSqrt(n_len_sq);
+        let n16 = vec3<f16>(n);
+        let bin = normal_bin_f16(n16);
+        let g = p * su.p0.y - vec3<f32>(0.5);
+        let b = floor(g);
+        let f16_frac = vec3<f16>(g - b);
+        let inv_f16 = vec3<f16>(1.0h) - f16_frac;
+        let dec_f = clamp((su.p0.w - DEC0) * INV_DSTEP, 0.0, 4.0);
+        let s0 = min(u32(dec_f), 3u);
+        let sw = dec_f - f32(s0);
+        let swh = f16(sw);
+        let hour = su.p1.x;
+        let max_plane = 0.75 * su.p0.x;
+        var acc: f32 = 0.0;
+        var wsum: f32 = 0.0;
+        for (var c = 0u; c < 8u; c = c + 1u) {
+            let o = vec3<u32>(c & 1u, (c >> 1u) & 1u, (c >> 2u) & 1u);
+            let k = vec3<i32>(b) + vec3<i32>(o);
+            let s = find_cell(k, bin);
+            if (s < 0) { continue; }
+            let rep = cells[u32(s)].rep.xyz;
+            if (!sun_is_finite3(rep)) { continue; }
+            let plane_dist = abs(dot(p - rep, n));
+            if (!sun_is_finite(plane_dist) || plane_dist > max_plane) { continue; }
+            let wv = select(inv_f16, f16_frac, o == vec3<u32>(1u));
+            let w = f32(wv.x * wv.y * wv.z);
+            let lv = clamp(sun_finite_or_zero(lookup_f16(u32(s), s0, sw, swh, hour)), 0.0, 1.0);
+            acc = acc + w * lv;
+            wsum = wsum + w;
+        }
+        if (sun_is_finite(wsum) && wsum >= 0.05 && sun_is_finite(acc)) {
+            d.diffuse_rgb_refl_dist = vec4<f32>(su.sun.xyz, clamp(acc / wsum, 0.0, 1.0));
+            d.specular_rgb_reactive.w = -2.0;
+        }
+    }
+    denoiser_in[tidx] = d;
+}
+"#;
+
+fn inject_packed_surface_codec(base_wgsl: &str) -> String {
     const STRUCT_END: &str = "struct RaysHouseSurface {\n    pos_depth: vec4<f32>,\n    normal_roughness: vec4<f32>,\n    albedo_metallic: vec4<f32>,\n    motion_flags_id: vec4<f32>,\n};\n";
-    let mut out = WGSL_STATIC_SUN_PREPASS.to_string();
+    let mut out = base_wgsl.to_string();
     assert!(out.contains(STRUCT_END), "static sun surface struct changed");
     out = out.replacen(
         STRUCT_END,
@@ -560,6 +782,92 @@ fn static_sun_prepass_packed_wgsl() -> String {
     out
 }
 
+fn static_sun_prepass_packed_wgsl() -> String {
+    inject_packed_surface_codec(WGSL_STATIC_SUN_PREPASS)
+}
+
+fn static_sun_prepass_packed_f16_wgsl() -> String {
+    inject_packed_surface_codec(WGSL_STATIC_SUN_PREPASS_F16)
+}
+
+/// Errors returned by [`map_readback_pod_into`].
+#[derive(Debug)]
+pub enum SunTimeBakeGpuError {
+    /// The map-async callback channel closed before reporting a status.
+    MapCancelled,
+    /// `wgpu::Device::poll` returned an error before the readback completed.
+    PollFailed(wgpu::PollError),
+    /// `wgpu::BufferSlice::map_async` returned an error.
+    BufferAsync(wgpu::BufferAsyncError),
+    /// `wgpu::BufferSlice::get_mapped_range` returned an error.
+    MapRange(wgpu::MapRangeError),
+    /// The staging buffer size does not match `count * size_of::<T>()`.
+    SizeMismatch { expected_bytes: usize, actual_bytes: usize },
+}
+
+impl std::fmt::Display for SunTimeBakeGpuError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::MapCancelled => f.write_str("static sun readback map_async channel closed"),
+            Self::PollFailed(err) => write!(f, "static sun readback device.poll failed: {err}"),
+            Self::BufferAsync(err) => write!(f, "static sun readback map_async failed: {err}"),
+            Self::MapRange(err) => write!(f, "static sun readback get_mapped_range failed: {err}"),
+            Self::SizeMismatch { expected_bytes, actual_bytes } => write!(
+                f,
+                "static sun readback size mismatch: expected {expected_bytes} B, got {actual_bytes} B"
+            ),
+        }
+    }
+}
+
+impl std::error::Error for SunTimeBakeGpuError {}
+
+/// Alignment-safe, wgpu-30 Idle-safe staging buffer readback into `out`.
+///
+/// Calls `staging.unmap()` strictly on the `Ok(Ok(()))` path so failed or cancelled maps never
+/// trigger wgpu 30's "Buffer is not mapped" panic.
+pub(crate) fn map_readback_pod_into<T: bytemuck::Pod>(
+    device: &wgpu::Device,
+    staging: &wgpu::Buffer,
+    count: usize,
+    out: &mut Vec<T>,
+) -> Result<(), SunTimeBakeGpuError> {
+    let expected_bytes = count * std::mem::size_of::<T>();
+    let actual_bytes = staging.size() as usize;
+    if actual_bytes < expected_bytes {
+        return Err(SunTimeBakeGpuError::SizeMismatch { expected_bytes, actual_bytes });
+    }
+    let slice = staging.slice(0..expected_bytes as u64);
+    let (tx, rx) = std::sync::mpsc::channel();
+    slice.map_async(wgpu::MapMode::Read, move |res| {
+        let _ = tx.send(res);
+    });
+    if let Err(poll_err) = device.poll(wgpu::PollType::wait_indefinitely()) {
+        // Non-blocking drain: if the map actually completed before the poll error, unmap cleanly.
+        if matches!(rx.try_recv(), Ok(Ok(()))) {
+            staging.unmap();
+        }
+        return Err(SunTimeBakeGpuError::PollFailed(poll_err));
+    }
+    match rx.recv() {
+        Ok(Ok(())) => {
+            let res = match slice.get_mapped_range() {
+                Ok(mapped) => {
+                    out.resize(count, T::zeroed());
+                    bytemuck::cast_slice_mut::<T, u8>(out).copy_from_slice(&mapped);
+                    drop(mapped);
+                    Ok(())
+                }
+                Err(err) => Err(SunTimeBakeGpuError::MapRange(err)),
+            };
+            staging.unmap();
+            res
+        }
+        Ok(Err(err)) => Err(SunTimeBakeGpuError::BufferAsync(err)),
+        Err(_) => Err(SunTimeBakeGpuError::MapCancelled),
+    }
+}
+
 // ---------------------------------------------------------------------------------------------
 // GPU side of the tier, owned by `RayPipeline`.
 
@@ -572,6 +880,13 @@ struct StaticSunUniforms {
     sun: [f32; 4],
 }
 
+#[derive(Debug)]
+struct StaticSunGpuPipelines {
+    bgl: wgpu::BindGroupLayout,
+    pipe_f32: wgpu::ComputePipeline,
+    pipe_f16: Option<wgpu::ComputePipeline>,
+}
+
 /// Live static-sun tier state inside the ray pipeline.
 #[derive(Debug, Default)]
 pub(crate) struct StaticSunTier {
@@ -580,10 +895,33 @@ pub(crate) struct StaticSunTier {
     hour: f32,
     far_dist: f32,
     table_dirty: bool,
-    gpu: Option<(wgpu::BindGroupLayout, wgpu::ComputePipeline)>,
+    /// Opt-in override for the native `enable f16;` kernel (`None` = default policy).
+    f16_override: Option<bool>,
+    use_f16: bool,
+    gpu: Option<StaticSunGpuPipelines>,
 }
 
 impl StaticSunTier {
+    /// Whether the native `enable f16;` pre-pass pipeline was compiled on this device.
+    #[allow(dead_code)]
+    pub(crate) fn has_native_f16(&self) -> bool {
+        self.gpu.as_ref().is_some_and(|g| g.pipe_f16.is_some())
+    }
+
+    /// Whether the native `enable f16;` pre-pass pipeline is currently selected for dispatch.
+    #[allow(dead_code)]
+    pub(crate) fn is_f16_enabled(&self) -> bool {
+        self.has_native_f16() && self.use_f16
+    }
+
+    /// Enable or disable the native `enable f16;` pre-pass path (takes effect only when the
+    /// active `wgpu::Device` exposes `wgpu::Features::SHADER_F16`).
+    #[allow(dead_code)]
+    pub(crate) fn set_f16_enabled(&mut self, enabled: bool) {
+        self.f16_override = Some(enabled);
+        self.use_f16 = enabled && self.has_native_f16();
+    }
+
     pub(crate) fn set(&mut self, grid: StaticSunGrid, dec: f32, hour: f32, far_dist: f32) {
         self.grid = Some(grid);
         self.dec = dec;
@@ -633,17 +971,17 @@ impl StaticSunTier {
                 "rh_sun_bgl",
                 &[CB::Uniform, CB::StorageRo, CB::StorageRo, CB::StorageRw],
             );
-            let sun_wgsl = static_sun_prepass_packed_wgsl();
-            let sm = device.create_shader_module(wgpu::ShaderModuleDescriptor {
-                label: Some("rh_static_sun_prepass"),
-                source: wgpu::ShaderSource::Wgsl(sun_wgsl.into()),
-            });
             let pl = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
                 label: Some("rh_static_sun_prepass"),
                 bind_group_layouts: &[Some(&bgl)],
                 immediate_size: 0,
             });
-            let pipe = device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
+            let sun_wgsl = static_sun_prepass_packed_wgsl();
+            let sm = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+                label: Some("rh_static_sun_prepass"),
+                source: wgpu::ShaderSource::Wgsl(sun_wgsl.into()),
+            });
+            let pipe_f32 = device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
                 label: Some("rh_static_sun_prepass"),
                 layout: Some(&pl),
                 module: &sm,
@@ -651,7 +989,27 @@ impl StaticSunTier {
                 compilation_options: Default::default(),
                 cache: None,
             });
-            self.gpu = Some((bgl, pipe));
+            let pipe_f16 = if device.features().contains(wgpu::Features::SHADER_F16) {
+                let sun_f16_wgsl = static_sun_prepass_packed_f16_wgsl();
+                let sm_f16 = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+                    label: Some("rh_static_sun_prepass_f16"),
+                    source: wgpu::ShaderSource::Wgsl(sun_f16_wgsl.into()),
+                });
+                Some(device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
+                    label: Some("rh_static_sun_prepass_f16"),
+                    layout: Some(&pl),
+                    module: &sm_f16,
+                    entry_point: Some("main"),
+                    compilation_options: Default::default(),
+                    cache: None,
+                }))
+            } else {
+                None
+            };
+            let has_f16 = pipe_f16.is_some();
+            self.gpu = Some(StaticSunGpuPipelines { bgl, pipe_f32, pipe_f16 });
+            // Default-off until benchmark confirms > 1.05x M5 Metal speedup; opt-in via `set_f16_enabled(true)`.
+            self.use_f16 = has_f16 && self.f16_override.unwrap_or(false);
         }
         if self.table_dirty {
             pool.write_slice(device, queue, "rh_sun_table", &grid.table, wgpu::BufferUsages::STORAGE);
@@ -665,11 +1023,11 @@ impl StaticSunTier {
             sun: [s.x, s.y, s.z, 0.0],
         };
         pool.write_pod(device, queue, "rh_sun_u", &u, wgpu::BufferUsages::UNIFORM);
-        let (bgl, _) = self.gpu.as_ref().expect("sun gpu");
+        let gpu = self.gpu.as_ref().expect("sun gpu");
         let _ = pool.ensure_buffer_bind_group(
             device,
             "bg_rh_sun",
-            bgl,
+            &gpu.bgl,
             &["rh_sun_u", "rh_trace_surf", "rh_sun_table", "rh_denoiser_in"],
         );
     }
@@ -682,8 +1040,13 @@ impl StaticSunTier {
         tw: u32,
         th: u32,
     ) -> bool {
-        let (Some(_), Some((_, pipe))) = (&self.grid, &self.gpu) else {
+        let (Some(_), Some(gpu)) = (&self.grid, &self.gpu) else {
             return false;
+        };
+        let pipe = if self.use_f16 {
+            gpu.pipe_f16.as_ref().unwrap_or(&gpu.pipe_f32)
+        } else {
+            &gpu.pipe_f32
         };
         let (wx, wy) = super::backend::compute_image_dispatch_dims(tw, th);
         pass.set_pipeline(pipe);
@@ -1152,6 +1515,17 @@ mod tests {
     fn static_sun_prepass_packed_wgsl_validates_in_naga() {
         use wgpu::naga::valid::{Capabilities, ValidationFlags, Validator};
 
+        assert_eq!(STATIC_SUN_PREPASS_STORAGE_BUFFERS, 3);
+        assert!(STATIC_SUN_PREPASS_STORAGE_BUFFERS <= 8);
+
+        // Raw f32 kernel validates under WebGPU core Capabilities::empty().
+        let raw_mod = wgpu::naga::front::wgsl::parse_str(WGSL_STATIC_SUN_PREPASS)
+            .expect("raw WGSL_STATIC_SUN_PREPASS parse");
+        Validator::new(ValidationFlags::all(), Capabilities::empty())
+            .validate(&raw_mod)
+            .expect("raw WGSL_STATIC_SUN_PREPASS must validate under Capabilities::empty()");
+
+        // Packed f32 kernel uses unpack2x16float (Capabilities::SHADER_FLOAT16_IN_FLOAT32).
         let src = static_sun_prepass_packed_wgsl();
         let module = wgpu::naga::front::wgsl::parse_str(&src)
             .unwrap_or_else(|err| panic!("Naga parse failed:\n{}", err.emit_to_string(&src)));
@@ -1161,5 +1535,376 @@ mod tests {
         )
         .validate(&module)
         .expect("static_sun_prepass_packed_wgsl must validate in Naga");
+
+        // Native enable f16; kernels validate ONLY with Capabilities::SHADER_FLOAT16.
+        let raw_f16_mod = wgpu::naga::front::wgsl::parse_str(WGSL_STATIC_SUN_PREPASS_F16)
+            .expect("raw WGSL_STATIC_SUN_PREPASS_F16 parse");
+        Validator::new(ValidationFlags::all(), Capabilities::SHADER_FLOAT16)
+            .validate(&raw_f16_mod)
+            .expect("raw WGSL_STATIC_SUN_PREPASS_F16 must validate under SHADER_FLOAT16");
+        assert!(
+            Validator::new(ValidationFlags::all(), Capabilities::empty())
+                .validate(&raw_f16_mod)
+                .is_err(),
+            "native f16 kernel must be rejected without SHADER_FLOAT16"
+        );
+
+        let packed_f16 = static_sun_prepass_packed_f16_wgsl();
+        let packed_f16_mod = wgpu::naga::front::wgsl::parse_str(&packed_f16)
+            .unwrap_or_else(|err| panic!("Naga f16 parse failed:\n{}", err.emit_to_string(&packed_f16)));
+        Validator::new(
+            ValidationFlags::all(),
+            Capabilities::SHADER_FLOAT16 | Capabilities::SHADER_FLOAT16_IN_FLOAT32,
+        )
+        .validate(&packed_f16_mod)
+        .expect("static_sun_prepass_packed_f16_wgsl must validate under SHADER_FLOAT16");
+        assert!(
+            Validator::new(ValidationFlags::all(), Capabilities::SHADER_FLOAT16_IN_FLOAT32)
+                .validate(&packed_f16_mod)
+                .is_err(),
+            "packed native f16 kernel must be rejected without SHADER_FLOAT16"
+        );
+    }
+
+    #[test]
+    fn static_sun_grid_cpu_rejects_non_finite_and_zero_normal() {
+        let tris = triangles_from_draw_items(&sun_scene());
+        let grid = StaticSunGrid::bake(
+            &tris,
+            0.25,
+            StaticSunBakeParams { sky_rays: 4, ..Default::default() },
+        );
+        let valid = grid
+            .visibility(Vec3::new(1.5, 0.0, 1.5), Vec3::Y, SUN_DEC, SUN_HOUR)
+            .expect("valid floor point must hit baked grid");
+        assert!(valid.is_finite() && (0.0..=1.0).contains(&valid));
+
+        // Non-finite positions, normals, dec, hour, and zero normal must cleanly return None.
+        assert!(grid.visibility(Vec3::new(f32::NAN, 0.0, 1.5), Vec3::Y, SUN_DEC, SUN_HOUR).is_none());
+        assert!(grid.visibility(Vec3::new(f32::INFINITY, 0.0, 1.5), Vec3::Y, SUN_DEC, SUN_HOUR).is_none());
+        assert!(grid.visibility(Vec3::new(1.5, 0.0, 1.5), Vec3::ZERO, SUN_DEC, SUN_HOUR).is_none());
+        assert!(grid.visibility(Vec3::new(1.5, 0.0, 1.5), Vec3::new(f32::NAN, 1.0, 0.0), SUN_DEC, SUN_HOUR).is_none());
+        assert!(grid.visibility(Vec3::new(1.5, 0.0, 1.5), Vec3::Y, f32::NAN, SUN_HOUR).is_none());
+        assert!(grid.visibility(Vec3::new(1.5, 0.0, 1.5), Vec3::Y, SUN_DEC, f32::INFINITY).is_none());
+    }
+
+    fn request_strict_default_device() -> Option<(wgpu::Device, wgpu::Queue)> {
+        let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle());
+        let adapter = pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
+            power_preference: wgpu::PowerPreference::HighPerformance,
+            compatible_surface: None,
+            force_fallback_adapter: false,
+            ..Default::default()
+        }))
+        .ok()?;
+        let limits = wgpu::Limits::default();
+        assert_eq!(limits.max_storage_buffers_per_shader_stage, 8);
+        pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor {
+            label: Some("sun_time_bake_strict_default"),
+            required_features: wgpu::Features::empty(),
+            required_limits: limits,
+            ..Default::default()
+        }))
+        .ok()
+    }
+
+    fn request_hardware_f16_device() -> Option<(wgpu::Device, wgpu::Queue, wgpu::AdapterInfo)> {
+        let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle());
+        let adapter = pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
+            power_preference: wgpu::PowerPreference::HighPerformance,
+            compatible_surface: None,
+            force_fallback_adapter: false,
+            ..Default::default()
+        }))
+        .ok()?;
+        let info = adapter.get_info();
+        if info.device_type == wgpu::DeviceType::Cpu
+            || !adapter.features().contains(wgpu::Features::SHADER_F16)
+        {
+            return None;
+        }
+        let (device, queue) = pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor {
+            label: Some("sun_time_bake_hw_f16"),
+            required_features: wgpu::Features::SHADER_F16,
+            required_limits: wgpu::Limits::default(),
+            ..Default::default()
+        }))
+        .ok()?;
+        Some((device, queue, info))
+    }
+
+    #[repr(C)]
+    #[derive(Clone, Copy, Debug, Default, bytemuck::Pod, bytemuck::Zeroable)]
+    struct TestDenoiserPixelInput {
+        diffuse_rgb_refl_dist: [f32; 4],
+        specular_rgb_reactive: [f32; 4],
+        emissive_pad: [f32; 4],
+    }
+
+    #[test]
+    fn static_sun_tier_strict_default_limits_and_non_finite_gpu_guard() {
+        use crate::gpu_scratch::GpuBufferPool;
+        use crate::rays_house::packed_surface::PackedRaysHouseSurface;
+        use crate::rays_house::RaysHouseSurface;
+
+        let Some((device, queue)) = request_strict_default_device() else {
+            return;
+        };
+        let tris = triangles_from_draw_items(&sun_scene());
+        let grid = StaticSunGrid::bake(
+            &tris,
+            0.25,
+            StaticSunBakeParams { sky_rays: 4, ..Default::default() },
+        );
+
+        let (tw, th) = (8u32, 8u32);
+        let n_px = (tw * th) as usize;
+        let mut surfaces = Vec::with_capacity(n_px);
+        for i in 0..n_px {
+            let x = -2.8 + 5.6 * ((i % tw as usize) as f32 + 0.5) / tw as f32;
+            let z = -2.8 + 5.6 * ((i / tw as usize) as f32 + 0.5) / th as f32;
+            surfaces.push(PackedRaysHouseSurface::from_surface(&RaysHouseSurface {
+                pos_depth: [x, 0.0, z, 5.0],
+                normal_roughness: [0.0, 1.0, 0.0, 0.8],
+                albedo_metallic: [0.8, 0.8, 0.8, 0.0],
+                motion_flags_id: [0.0, 0.0, 0.0, 1.0],
+            }));
+        }
+        // Inject poisoned inputs directly into PackedRaysHouseSurface:
+        // pixel 0: NaN world pos
+        surfaces[0].pos = [f32::NAN, 0.0, 0.0];
+        // pixel 1: +Inf world pos
+        surfaces[1].pos = [f32::INFINITY, 0.0, 0.0];
+        // pixel 2: +Inf f16 depth (0x7C00 in low 16 bits)
+        surfaces[2].depth_f16_instance_u16 = 0x0000_7C00;
+        // pixel 3: NaN f16 depth (0x7E00 in low 16 bits)
+        surfaces[3].depth_f16_instance_u16 = 0x0000_7E00;
+
+        let init_den = vec![
+            TestDenoiserPixelInput {
+                diffuse_rgb_refl_dist: [0.0, 0.0, 0.0, 0.0],
+                specular_rgb_reactive: [0.0, 0.0, 0.0, f32::NAN],
+                emissive_pad: [0.0; 4],
+            };
+            n_px
+        ];
+        let mut pool = GpuBufferPool::new();
+        pool.write_slice(&device, &queue, "rh_trace_surf", &surfaces, wgpu::BufferUsages::STORAGE);
+        pool.write_slice(
+            &device,
+            &queue,
+            "rh_denoiser_in",
+            &init_den,
+            wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_SRC,
+        );
+
+        let mut tier = StaticSunTier::default();
+        tier.set(grid.clone(), SUN_DEC, SUN_HOUR, 0.0);
+        tier.prepare_frame(&device, &queue, &mut pool, tw, th, Vec3::new(0.0, 8.0, 6.0));
+        assert!(!tier.has_native_f16(), "Features::empty() must not compile native f16 pipeline");
+        assert!(!tier.is_f16_enabled());
+        tier.set_f16_enabled(true);
+        assert!(!tier.is_f16_enabled(), "set_f16_enabled(true) must remain off without SHADER_F16");
+
+        let byte_len = (n_px * std::mem::size_of::<TestDenoiserPixelInput>()) as u64;
+        let staging = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("sun_strict_readback"),
+            size: byte_len,
+            usage: wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        let mut enc = device.create_command_encoder(&Default::default());
+        tier.encode(&mut enc, &pool, tw, th);
+        enc.copy_buffer_to_buffer(pool.buffer("rh_denoiser_in"), 0, &staging, 0, byte_len);
+        queue.submit(Some(enc.finish()));
+
+        // Verify size mismatch guard first (no unmap panic).
+        let mut too_big = Vec::<TestDenoiserPixelInput>::new();
+        assert!(matches!(
+            map_readback_pod_into(&device, &staging, n_px + 1, &mut too_big),
+            Err(SunTimeBakeGpuError::SizeMismatch { .. })
+        ));
+
+        let mut out: Vec<TestDenoiserPixelInput> = Vec::new();
+        map_readback_pod_into(&device, &staging, n_px, &mut out).expect("readback");
+        assert_eq!(out.len(), n_px);
+
+        // Zero non-finite outputs anywhere.
+        let mut non_finite = 0usize;
+        for px in &out {
+            for v in px
+                .diffuse_rgb_refl_dist
+                .iter()
+                .chain(&px.specular_rgb_reactive)
+                .chain(&px.emissive_pad)
+            {
+                if !v.is_finite() {
+                    non_finite += 1;
+                }
+            }
+        }
+        assert_eq!(non_finite, 0, "GPU static-sun prepass leaked non-finite values");
+
+        // Poisoned pixels 0..=3 must NOT receive the -2.0 baked marker.
+        for idx in 0..4 {
+            assert_eq!(
+                out[idx].specular_rgb_reactive[3], 0.0,
+                "poisoned pixel {idx} must fall back to rays (marker 0.0)"
+            );
+        }
+
+        // Valid floor pixels must match CPU visibility.
+        let mut matched = 0usize;
+        let mut max_err = 0.0f32;
+        for i in 4..n_px {
+            let x = -2.8 + 5.6 * ((i % tw as usize) as f32 + 0.5) / tw as f32;
+            let z = -2.8 + 5.6 * ((i / tw as usize) as f32 + 0.5) / th as f32;
+            if let Some(cpu_v) = grid.visibility(Vec3::new(x, 0.0, z), Vec3::Y, SUN_DEC, SUN_HOUR) {
+                assert_eq!(out[i].specular_rgb_reactive[3], -2.0);
+                let gpu_v = out[i].diffuse_rgb_refl_dist[3];
+                max_err = max_err.max((gpu_v - cpu_v).abs());
+                matched += 1;
+            }
+        }
+        assert!(matched >= 32, "expected >= 32 floor pixels matched, got {matched}");
+        assert!(max_err <= 2e-3, "GPU vs CPU visibility max_err={max_err}");
+    }
+
+    #[test]
+    fn static_sun_tier_live_f16_parity_and_m5_benchmark() {
+        use crate::gpu_scratch::GpuBufferPool;
+        use crate::rays_house::packed_surface::PackedRaysHouseSurface;
+        use crate::rays_house::RaysHouseSurface;
+
+        let Some((device, queue, info)) = request_hardware_f16_device() else {
+            return;
+        };
+        let tris = triangles_from_draw_items(&sun_scene());
+        let grid = StaticSunGrid::bake(
+            &tris,
+            0.25,
+            StaticSunBakeParams { sky_rays: 4, ..Default::default() },
+        );
+
+        let (tw, th) = (1920u32, 1080u32);
+        let n_px = (tw * th) as usize;
+        let mut surfaces = Vec::with_capacity(n_px);
+        for iy in 0..th {
+            let z = -3.4 + 6.8 * (iy as f32 + 0.5) / th as f32;
+            for ix in 0..tw {
+                let x = -3.4 + 6.8 * (ix as f32 + 0.5) / tw as f32;
+                surfaces.push(PackedRaysHouseSurface::from_surface(&RaysHouseSurface {
+                    pos_depth: [x, 0.0, z, 6.0],
+                    normal_roughness: [0.0, 1.0, 0.0, 0.8],
+                    albedo_metallic: [0.8, 0.8, 0.8, 0.0],
+                    motion_flags_id: [0.0, 0.0, 0.0, 1.0],
+                }));
+            }
+        }
+        let init_den = vec![TestDenoiserPixelInput::default(); n_px];
+        let mut pool = GpuBufferPool::new();
+        pool.write_slice(&device, &queue, "rh_trace_surf", &surfaces, wgpu::BufferUsages::STORAGE);
+        pool.write_slice(
+            &device,
+            &queue,
+            "rh_denoiser_in",
+            &init_den,
+            wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_SRC,
+        );
+
+        let mut tier = StaticSunTier::default();
+        tier.set(grid, SUN_DEC, SUN_HOUR, 0.0);
+        tier.prepare_frame(&device, &queue, &mut pool, tw, th, Vec3::new(0.0, 8.0, 6.0));
+        assert!(tier.has_native_f16(), "SHADER_F16 device must compile native f16 pipeline");
+
+        let byte_len = (n_px * std::mem::size_of::<TestDenoiserPixelInput>()) as u64;
+        let staging = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("sun_f16_parity_readback"),
+            size: byte_len,
+            usage: wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+
+        let run_once = |tier: &mut StaticSunTier, use_f16: bool, dst: &mut Vec<TestDenoiserPixelInput>| {
+            tier.set_f16_enabled(use_f16);
+            assert_eq!(tier.is_f16_enabled(), use_f16);
+            let mut enc = device.create_command_encoder(&Default::default());
+            tier.encode(&mut enc, &pool, tw, th);
+            enc.copy_buffer_to_buffer(pool.buffer("rh_denoiser_in"), 0, &staging, 0, byte_len);
+            queue.submit(Some(enc.finish()));
+            map_readback_pod_into(&device, &staging, n_px, dst).expect("readback");
+        };
+
+        let mut out_f32 = Vec::new();
+        let mut out_f16 = Vec::new();
+        run_once(&mut tier, false, &mut out_f32);
+        run_once(&mut tier, true, &mut out_f16);
+
+        let mut max_err = 0.0f32;
+        let mut non_finite = 0usize;
+        let mut marker_mismatches = 0usize;
+        let mut covered = 0usize;
+        for (a, b) in out_f32.iter().zip(&out_f16) {
+            if !a.diffuse_rgb_refl_dist[3].is_finite()
+                || !b.diffuse_rgb_refl_dist[3].is_finite()
+                || !a.specular_rgb_reactive[3].is_finite()
+                || !b.specular_rgb_reactive[3].is_finite()
+            {
+                non_finite += 1;
+            }
+            if a.specular_rgb_reactive[3] != b.specular_rgb_reactive[3] {
+                marker_mismatches += 1;
+            }
+            if a.specular_rgb_reactive[3] == -2.0 {
+                covered += 1;
+                max_err = max_err.max((a.diffuse_rgb_refl_dist[3] - b.diffuse_rgb_refl_dist[3]).abs());
+            }
+        }
+        assert_eq!(non_finite, 0, "non-finite outputs in f32/f16 static-sun prepass");
+        assert_eq!(marker_mismatches, 0, "f16 marker mismatch count: {marker_mismatches}");
+        assert!(covered > n_px / 2, "expected >50% 1080p pixels covered, got {covered}");
+        assert!(max_err <= 2e-3, "f16 vs f32 max_abs_err={max_err} > 2e-3");
+
+        // Honest batched p50 GPU timing (8 dispatches/submit x 11 runs after 2 warmups).
+        const BATCH: usize = 8;
+        const RUNS: usize = 11;
+        let bench = |tier: &mut StaticSunTier, use_f16: bool| -> f64 {
+            tier.set_f16_enabled(use_f16);
+            for _ in 0..2 {
+                let mut enc = device.create_command_encoder(&Default::default());
+                {
+                    let mut pass = enc.begin_compute_pass(&Default::default());
+                    for _ in 0..BATCH {
+                        let _ = tier.encode_into_pass(&mut pass, &pool, tw, th);
+                    }
+                }
+                queue.submit(Some(enc.finish()));
+                let _ = device.poll(wgpu::PollType::wait_indefinitely());
+            }
+            let mut samples = Vec::with_capacity(RUNS);
+            for _ in 0..RUNS {
+                let t0 = std::time::Instant::now();
+                let mut enc = device.create_command_encoder(&Default::default());
+                {
+                    let mut pass = enc.begin_compute_pass(&Default::default());
+                    for _ in 0..BATCH {
+                        let _ = tier.encode_into_pass(&mut pass, &pool, tw, th);
+                    }
+                }
+                queue.submit(Some(enc.finish()));
+                let _ = device.poll(wgpu::PollType::wait_indefinitely());
+                samples.push(t0.elapsed().as_secs_f64() * 1e3 / BATCH as f64);
+            }
+            samples.sort_by(|a, b| a.total_cmp(b));
+            samples[RUNS / 2]
+        };
+
+        let p50_f32 = bench(&mut tier, false);
+        let p50_f16 = bench(&mut tier, true);
+        let speedup = p50_f32 / p50_f16.max(1e-9);
+        eprintln!(
+            "[SunTimeBake-F16] adapter={} ({:?}) 1080p ({covered}/{n_px} covered) | f32={p50_f32:.3} ms vs f16={p50_f16:.3} ms ({speedup:.2}x) | max_abs_err={max_err:.6} | non_finite={non_finite}",
+            info.name, info.backend,
+        );
     }
 }
