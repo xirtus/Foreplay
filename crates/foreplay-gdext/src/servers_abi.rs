@@ -669,6 +669,18 @@ impl GdExtNavigationServer3DState {
 // 4. Shared Server Registry & Concise C-ABI Trampolines (39 Server Hooks)
 // ---------------------------------------------------------------------------
 
+/// Maximum polygon vertex count accepted across the C-ABI navigation boundary
+/// (prevents unbounded allocations / OOM bombs from hostile or corrupted callers).
+pub const MAX_NAVMESH_POLYGON_VERTICES: usize = 65_536;
+
+/// Maximum navigation path points copied across the C-ABI boundary per query.
+pub const MAX_NAV_PATH_POINTS: usize = 65_536;
+
+#[inline]
+fn ffi_guard<R>(fallback: R, f: impl FnOnce() -> R) -> R {
+    std::panic::catch_unwind(std::panic::AssertUnwindSafe(f)).unwrap_or(fallback)
+}
+
 #[derive(Debug, Default)]
 pub struct GdExtEngineServers {
     pub rendering: GdExtRenderingServerState,
@@ -692,7 +704,7 @@ macro_rules! cabi_create {
             /// # Safety
             /// Standard C-ABI entrypoint.
             pub unsafe extern "C" fn $fn_name() -> u64 {
-                access_servers(|s| s.$field.$method())
+                ffi_guard(0, || access_servers(|s| s.$field.$method()))
             }
         )*
     };
@@ -704,7 +716,7 @@ macro_rules! cabi_free {
             /// # Safety
             /// Standard C-ABI entrypoint.
             pub unsafe extern "C" fn $fn_name(rid: u64) -> GDExtensionBool {
-                u8::from(access_servers(|s| s.$field.free_rid(rid)))
+                ffi_guard(0, || u8::from(access_servers(|s| s.$field.free_rid(rid))))
             }
         )*
     };
@@ -716,7 +728,9 @@ macro_rules! cabi_setter {
             /// # Safety
             /// Standard C-ABI entrypoint.
             pub unsafe extern "C" fn $fn_name($($arg: $ty),+) {
-                access_servers(|$srv| $body);
+                ffi_guard((), || {
+                    access_servers(|$srv| $body);
+                });
             }
         )*
     };
@@ -726,14 +740,17 @@ macro_rules! cabi_pod_setter {
     ($($fn_name:ident($rid:ident: u64, $ptr:ident: *const $pod:ty) => |$srv:ident, $val:ident| $body:expr),* $(,)?) => {
         $(
             /// # Safety
-            /// Pointer argument must be null or valid for reading `pod`.
+            /// Pointer argument must be null or valid for reading `size_of::<$pod>()` bytes (alignment not required).
             pub unsafe extern "C" fn $fn_name($rid: u64, $ptr: *const $pod) {
                 if $ptr.is_null() {
                     return;
                 }
-                // SAFETY: Non-null caller-supplied POD pointer verified above.
-                let $val = unsafe { *$ptr };
-                access_servers(|$srv| $body);
+                ffi_guard((), || {
+                    // SAFETY: `$ptr` was checked non-null; `read_unaligned` safely reads POD bytes
+                    // without assuming caller alignment across the C-ABI boundary.
+                    let $val = unsafe { core::ptr::read_unaligned($ptr) };
+                    access_servers(|$srv| $body);
+                });
             }
         )*
     };
@@ -743,18 +760,21 @@ macro_rules! cabi_pod_getter {
     ($($fn_name:ident($rid:ident: u64, $out:ident: *mut $pod:ty) => |$srv:ident| $lookup:expr),* $(,)?) => {
         $(
             /// # Safety
-            /// Output pointer must be null or valid for writing `pod`.
+            /// Output pointer must be null or valid for writing `size_of::<$pod>()` bytes (alignment not required).
             pub unsafe extern "C" fn $fn_name($rid: u64, $out: *mut $pod) -> GDExtensionBool {
                 if $out.is_null() {
                     return 0;
                 }
-                if let Some(val) = access_servers(|$srv| $lookup) {
-                    // SAFETY: Output pointer verified non-null for writing POD value.
-                    unsafe { *$out = val };
-                    1
-                } else {
-                    0
-                }
+                ffi_guard(0, || {
+                    if let Some(val) = access_servers(|$srv| $lookup) {
+                        // SAFETY: `$out` was checked non-null; `write_unaligned` safely writes POD bytes
+                        // without assuming caller alignment across the C-ABI boundary.
+                        unsafe { core::ptr::write_unaligned($out, val) };
+                        1
+                    } else {
+                        0
+                    }
+                })
             }
         )*
     };
@@ -888,26 +908,31 @@ cabi_pod_getter! {
 /// # Safety
 /// Standard C-ABI entrypoint.
 pub unsafe extern "C" fn gdext_physics_server_3d_sphere_shape_create(radius: f32) -> u64 {
-    access_servers(|s| s.physics3d.sphere_shape_create(radius))
+    ffi_guard(0, || {
+        access_servers(|s| s.physics3d.sphere_shape_create(radius))
+    })
 }
 
 /// # Safety
-/// `half_extents` must be null or point to valid `[f32; 3]`.
+/// `half_extents` must be null or point to readable `[f32; 3]` bytes (alignment not required).
 pub unsafe extern "C" fn gdext_physics_server_3d_box_shape_create(
     half_extents: *const [f32; 3],
 ) -> u64 {
-    let he = if half_extents.is_null() {
-        [0.5; 3]
-    } else {
-        // SAFETY: `half_extents` was checked non-null; caller guarantees it is properly aligned
-        // and points to an initialized `[f32; 3]` valid for the duration of this call.
-        unsafe { *half_extents }
-    };
-    access_servers(|s| s.physics3d.box_shape_create(he))
+    ffi_guard(0, || {
+        let he = if half_extents.is_null() {
+            [0.5; 3]
+        } else {
+            // SAFETY: `half_extents` was checked non-null; `read_unaligned` safely reads
+            // `[f32; 3]` bytes without requiring caller pointer alignment.
+            unsafe { core::ptr::read_unaligned(half_extents) }
+        };
+        access_servers(|s| s.physics3d.box_shape_create(he))
+    })
 }
 
 /// # Safety
-/// `from`, `to`, `r_hit_pos`, `r_hit_normal`, and `r_hit_body` must be valid writable/readable pointers.
+/// Non-null `from`, `to`, `r_hit_pos`, `r_hit_normal`, and `r_hit_body` must point to readable/writable
+/// bytes of their respective POD types (alignment not required).
 pub unsafe extern "C" fn gdext_physics_server_3d_space_intersect_ray(
     space_rid: u64,
     from: *const [f32; 3],
@@ -920,31 +945,34 @@ pub unsafe extern "C" fn gdext_physics_server_3d_space_intersect_ray(
     if from.is_null() || to.is_null() {
         return 0;
     }
-    // SAFETY: Verified non-null origin and destination pointers.
-    let (a, b) = unsafe { (*from, *to) };
-    if let Some((body_rid, hit_pos, hit_normal)) =
-        access_servers(|s| s.physics3d.intersect_ray(space_rid, a, b, mask))
-    {
-        if !r_hit_pos.is_null() {
-            // SAFETY: Output hit position pointer verified non-null.
-            unsafe { *r_hit_pos = hit_pos };
+    ffi_guard(0, || {
+        // SAFETY: Both `from` and `to` were checked non-null; `read_unaligned` avoids alignment UB.
+        let (a, b) = unsafe { (core::ptr::read_unaligned(from), core::ptr::read_unaligned(to)) };
+        if let Some((body_rid, hit_pos, hit_normal)) =
+            access_servers(|s| s.physics3d.intersect_ray(space_rid, a, b, mask))
+        {
+            if !r_hit_pos.is_null() {
+                // SAFETY: `r_hit_pos` verified non-null; `write_unaligned` avoids alignment UB.
+                unsafe { core::ptr::write_unaligned(r_hit_pos, hit_pos) };
+            }
+            if !r_hit_normal.is_null() {
+                // SAFETY: `r_hit_normal` verified non-null; `write_unaligned` avoids alignment UB.
+                unsafe { core::ptr::write_unaligned(r_hit_normal, hit_normal) };
+            }
+            if !r_hit_body.is_null() {
+                // SAFETY: `r_hit_body` verified non-null; `write_unaligned` avoids alignment UB.
+                unsafe { core::ptr::write_unaligned(r_hit_body, body_rid) };
+            }
+            1
+        } else {
+            0
         }
-        if !r_hit_normal.is_null() {
-            // SAFETY: Output hit normal pointer verified non-null.
-            unsafe { *r_hit_normal = hit_normal };
-        }
-        if !r_hit_body.is_null() {
-            // SAFETY: Output body RID pointer verified non-null.
-            unsafe { *r_hit_body = body_rid };
-        }
-        1
-    } else {
-        0
-    }
+    })
 }
 
 /// # Safety
-/// `vertices` must point to at least `vertex_count` valid `[f32; 3]` items when `vertex_count > 0`.
+/// `vertices` must point to at least `vertex_count` readable `[f32; 3]` items when
+/// `3 <= vertex_count <= MAX_NAVMESH_POLYGON_VERTICES` (alignment not required).
 pub unsafe extern "C" fn gdext_navigation_server_3d_region_add_polygon(
     region_rid: u64,
     vertices: *const [f32; 3],
@@ -953,17 +981,29 @@ pub unsafe extern "C" fn gdext_navigation_server_3d_region_add_polygon(
     if vertices.is_null() || vertex_count < 3 {
         return -1;
     }
-    // SAFETY: Caller guarantees vertices slice length >= vertex_count.
-    let slice = unsafe { std::slice::from_raw_parts(vertices, vertex_count as usize) };
-    access_servers(|s| {
-        s.navigation3d
-            .region_add_polygon(region_rid, slice.to_vec())
-            .map_or(-1, |idx| idx as i32)
+    let count = vertex_count as usize;
+    if count > MAX_NAVMESH_POLYGON_VERTICES {
+        return -1;
+    }
+    ffi_guard(-1, || {
+        let mut verts = Vec::with_capacity(count);
+        for i in 0..count {
+            // SAFETY: `vertices` is non-null, `count <= MAX_NAVMESH_POLYGON_VERTICES` prevents
+            // OOM/offset overflow, caller guarantees `count` readable `[f32; 3]` items, and
+            // `read_unaligned` avoids alignment UB on packed FFI buffers.
+            verts.push(unsafe { core::ptr::read_unaligned(vertices.add(i)) });
+        }
+        access_servers(|s| {
+            s.navigation3d
+                .region_add_polygon(region_rid, verts)
+                .map_or(-1, |idx| i32::try_from(idx).unwrap_or(-1))
+        })
     })
 }
 
 /// # Safety
-/// `origin` and `dest` must be non-null; `r_points` must have capacity >= `max_points` when non-null.
+/// `origin` and `dest` must be non-null; `r_points` must have capacity for at least
+/// `min(max_points, MAX_NAV_PATH_POINTS)` `[f32; 3]` items when non-null (alignment not required).
 pub unsafe extern "C" fn gdext_navigation_server_3d_map_get_path(
     map_rid: u64,
     origin: *const [f32; 3],
@@ -974,20 +1014,31 @@ pub unsafe extern "C" fn gdext_navigation_server_3d_map_get_path(
     if origin.is_null() || dest.is_null() {
         return 0;
     }
-    // SAFETY: Origin and destination pointers verified non-null.
-    let (a, b) = unsafe { (*origin, *dest) };
-    let pts = access_servers(|s| s.navigation3d.map_get_path(map_rid, a, b));
-    let total = pts.len() as i32;
-    if !r_points.is_null() && max_points > 0 {
-        let count = pts.len().min(max_points as usize);
-        // SAFETY: Output buffer capacity >= max_points guaranteed by caller.
-        unsafe { core::ptr::copy_nonoverlapping(pts.as_ptr(), r_points, count) };
-    }
-    total
+    ffi_guard(0, || {
+        // SAFETY: `origin` and `dest` verified non-null; `read_unaligned` avoids alignment UB.
+        let (a, b) = unsafe {
+            (
+                core::ptr::read_unaligned(origin),
+                core::ptr::read_unaligned(dest),
+            )
+        };
+        let pts = access_servers(|s| s.navigation3d.map_get_path(map_rid, a, b));
+        let total = i32::try_from(pts.len()).unwrap_or(i32::MAX);
+        if !r_points.is_null() && max_points > 0 {
+            let cap = (max_points as usize).min(MAX_NAV_PATH_POINTS);
+            let count = pts.len().min(cap);
+            for (i, &pt) in pts.iter().take(count).enumerate() {
+                // SAFETY: `r_points` verified non-null with caller capacity >= `count <= MAX_NAV_PATH_POINTS`;
+                // `write_unaligned` avoids alignment UB on packed FFI output buffers.
+                unsafe { core::ptr::write_unaligned(r_points.add(i), pt) };
+            }
+        }
+        total
+    })
 }
 
 /// # Safety
-/// `point` and `r_closest` must be valid pointers.
+/// `point` and `r_closest` must be valid readable/writable `[f32; 3]` pointers (alignment not required).
 pub unsafe extern "C" fn gdext_navigation_server_3d_map_get_closest_point(
     map_rid: u64,
     point: *const [f32; 3],
@@ -996,15 +1047,18 @@ pub unsafe extern "C" fn gdext_navigation_server_3d_map_get_closest_point(
     if point.is_null() || r_closest.is_null() {
         return 0;
     }
-    // SAFETY: Input point verified non-null.
-    let p = unsafe { *point };
-    if let Some(closest) = access_servers(|s| s.navigation3d.map_get_closest_point(map_rid, p)) {
-        // SAFETY: Output closest point verified non-null.
-        unsafe { *r_closest = closest };
-        1
-    } else {
-        0
-    }
+    ffi_guard(0, || {
+        // SAFETY: `point` verified non-null; `read_unaligned` avoids alignment UB.
+        let p = unsafe { core::ptr::read_unaligned(point) };
+        if let Some(closest) = access_servers(|s| s.navigation3d.map_get_closest_point(map_rid, p))
+        {
+            // SAFETY: `r_closest` verified non-null; `write_unaligned` avoids alignment UB.
+            unsafe { core::ptr::write_unaligned(r_closest, closest) };
+            1
+        } else {
+            0
+        }
+    })
 }
 
 // ---------------------------------------------------------------------------
@@ -1117,4 +1171,167 @@ fn ray_aabb(
         }
     }
     Some((tmin, normal))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn region_add_polygon_rejects_oom_bomb_and_invalid_vertex_counts() {
+        // SAFETY: Pure C-ABI handle lifecycle calls.
+        let reg = unsafe { gdext_navigation_server_3d_region_create() };
+        let tri = [[0.0_f32, 0.0, 0.0], [1.0, 0.0, 0.0], [0.0, 0.0, 1.0]];
+
+        // SAFETY: Checking boundary rejection of adversarial/invalid lengths; oversized counts
+        // return -1 before dereferencing `vertices`.
+        unsafe {
+            assert_eq!(
+                gdext_navigation_server_3d_region_add_polygon(reg, core::ptr::null(), 3),
+                -1
+            );
+            assert_eq!(
+                gdext_navigation_server_3d_region_add_polygon(reg, tri.as_ptr(), -10),
+                -1
+            );
+            assert_eq!(
+                gdext_navigation_server_3d_region_add_polygon(reg, tri.as_ptr(), 2),
+                -1
+            );
+            assert_eq!(
+                gdext_navigation_server_3d_region_add_polygon(
+                    reg,
+                    tri.as_ptr(),
+                    (MAX_NAVMESH_POLYGON_VERTICES as i32) + 1
+                ),
+                -1
+            );
+            // 25.7 GB OOM bomb (`i32::MAX * 12` bytes) must be rejected instantaneously.
+            assert_eq!(
+                gdext_navigation_server_3d_region_add_polygon(reg, tri.as_ptr(), i32::MAX),
+                -1
+            );
+            // Valid triangle still succeeds.
+            assert_eq!(
+                gdext_navigation_server_3d_region_add_polygon(reg, tri.as_ptr(), 3),
+                0
+            );
+            assert_eq!(gdext_navigation_server_3d_free_rid(reg), 1);
+        }
+    }
+
+    #[test]
+    fn ffi_pod_entrypoints_handle_unaligned_and_null_pointers_safely() {
+        // SAFETY: Test exercises unaligned byte buffers with exact byte sizes matching the POD types.
+        unsafe {
+            let space = gdext_physics_server_3d_space_create();
+            let body = gdext_physics_server_3d_body_create();
+            let mut he_buf = [0_u8; 32];
+            let he_ptr = he_buf.as_mut_ptr().add(1) as *mut [f32; 3];
+            assert_ne!((he_ptr as usize) % core::mem::align_of::<f32>(), 0);
+            core::ptr::write_unaligned(he_ptr, [1.0_f32, 1.0, 1.0]);
+            let shape = gdext_physics_server_3d_box_shape_create(he_ptr);
+            gdext_physics_server_3d_body_set_space(body, space);
+            gdext_physics_server_3d_body_add_shape(body, shape);
+
+            // Set & get position via unaligned pointers.
+            let mut pos_buf = [0_u8; 32];
+            let pos_in = pos_buf.as_mut_ptr().add(1) as *mut [f32; 3];
+            core::ptr::write_unaligned(pos_in, [0.0_f32, 0.0, 5.0]);
+            gdext_physics_server_3d_body_set_position(body, pos_in);
+
+            let mut out_buf = [0_u8; 32];
+            let pos_out = out_buf.as_mut_ptr().add(3) as *mut [f32; 3];
+            assert_eq!(gdext_physics_server_3d_body_get_position(body, pos_out), 1);
+            assert_eq!(core::ptr::read_unaligned(pos_out), [0.0, 0.0, 5.0]);
+
+            // Raycast with unaligned inputs and unaligned outputs.
+            let mut ray_buf = [0_u8; 96];
+            let from_p = ray_buf.as_mut_ptr().add(1) as *mut [f32; 3];
+            let to_p = ray_buf.as_mut_ptr().add(17) as *mut [f32; 3];
+            let hit_pos_p = ray_buf.as_mut_ptr().add(33) as *mut [f32; 3];
+            let hit_n_p = ray_buf.as_mut_ptr().add(49) as *mut [f32; 3];
+            let hit_body_p = ray_buf.as_mut_ptr().add(65) as *mut u64;
+            core::ptr::write_unaligned(from_p, [0.0, 0.0, 0.0]);
+            core::ptr::write_unaligned(to_p, [0.0, 0.0, 10.0]);
+            assert_eq!(
+                gdext_physics_server_3d_space_intersect_ray(
+                    space,
+                    from_p,
+                    to_p,
+                    u32::MAX,
+                    hit_pos_p,
+                    hit_n_p,
+                    hit_body_p,
+                ),
+                1
+            );
+            assert_eq!(core::ptr::read_unaligned(hit_body_p), body);
+            let hit_pos = core::ptr::read_unaligned(hit_pos_p);
+            assert!((hit_pos[2] - 4.0).abs() < 1e-4, "hit_pos={hit_pos:?}");
+
+            // Unaligned navmesh polygon + path + closest point.
+            let map = gdext_navigation_server_3d_map_create();
+            let reg = gdext_navigation_server_3d_region_create();
+            gdext_navigation_server_3d_region_set_map(reg, map);
+            let mut poly_buf = [0_u8; 64];
+            let poly_ptr = poly_buf.as_mut_ptr().add(1) as *mut [f32; 3];
+            let tri = [[0.0_f32, 0.0, 0.0], [4.0, 0.0, 0.0], [0.0, 0.0, 4.0]];
+            for (i, v) in tri.into_iter().enumerate() {
+                core::ptr::write_unaligned(poly_ptr.add(i), v);
+            }
+            assert_eq!(gdext_navigation_server_3d_region_add_polygon(reg, poly_ptr, 3), 0);
+
+            let mut nav_buf = [0_u8; 96];
+            let o_ptr = nav_buf.as_mut_ptr().add(1) as *mut [f32; 3];
+            let d_ptr = nav_buf.as_mut_ptr().add(17) as *mut [f32; 3];
+            let out_pts = nav_buf.as_mut_ptr().add(33) as *mut [f32; 3];
+            core::ptr::write_unaligned(o_ptr, [0.5, 0.0, 0.5]);
+            core::ptr::write_unaligned(d_ptr, [2.0, 0.0, 0.5]);
+            let n_pts = gdext_navigation_server_3d_map_get_path(map, o_ptr, d_ptr, out_pts, 4);
+            assert!(n_pts >= 1);
+            assert_eq!(
+                gdext_navigation_server_3d_map_get_closest_point(map, o_ptr, out_pts),
+                1
+            );
+
+            // Null pointers return safe fallbacks cleanly.
+            assert_eq!(
+                gdext_physics_server_3d_body_get_position(body, core::ptr::null_mut()),
+                0
+            );
+            assert_eq!(
+                gdext_navigation_server_3d_map_get_path(
+                    map,
+                    core::ptr::null(),
+                    d_ptr,
+                    core::ptr::null_mut(),
+                    -1
+                ),
+                0
+            );
+            assert_eq!(
+                gdext_navigation_server_3d_map_get_closest_point(
+                    map,
+                    core::ptr::null(),
+                    core::ptr::null_mut()
+                ),
+                0
+            );
+
+            let _ = gdext_physics_server_3d_free_rid(shape);
+            let _ = gdext_physics_server_3d_free_rid(body);
+            let _ = gdext_physics_server_3d_free_rid(space);
+            let _ = gdext_navigation_server_3d_free_rid(reg);
+            let _ = gdext_navigation_server_3d_free_rid(map);
+        }
+    }
+
+    #[test]
+    fn ffi_guard_traps_panics_without_unwinding() {
+        let out = ffi_guard(-1_i32, || {
+            panic!("simulated FFI boundary panic");
+        });
+        assert_eq!(out, -1);
+    }
 }

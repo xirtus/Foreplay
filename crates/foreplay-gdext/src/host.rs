@@ -107,6 +107,36 @@ impl Drop for GdExtensionHost {
             return;
         }
         let own_keys: Vec<usize> = self.plugin_library_keys.drain().map(|(_, k)| k).collect();
+        // Destroy live instances belonging to this host's classes BEFORE unregistering those classes
+        // from the global registry so `free_instance_func` resolves and runs without leaking.
+        let owned_classes: Vec<String> = access_registry(|reg| {
+            reg.classes
+                .iter()
+                .filter_map(|(cname, cls)| {
+                    if own_keys.contains(&cls.library_key) {
+                        Some(cname.clone())
+                    } else {
+                        None
+                    }
+                })
+                .collect()
+        });
+        let mut ids_to_free: Vec<u64> = self
+            .instances
+            .iter()
+            .filter_map(|(&id, inst)| {
+                if owned_classes.contains(&inst.class_name) {
+                    Some(id)
+                } else {
+                    None
+                }
+            })
+            .collect();
+        ids_to_free.sort_unstable_by(|a, b| b.cmp(a));
+        for id in ids_to_free {
+            let _ = self.free_instance(id);
+        }
+
         access_registry(|reg| {
             for key in &own_keys {
                 reg.library_paths.remove(key);
@@ -172,13 +202,50 @@ impl GdExtensionHost {
         Ok(())
     }
 
-    /// Unloads a plugin, running its reverse deinitialization sequence and removing registered classes.
+    /// Unloads a plugin by destroying all live instances of its classes first, then running
+    /// reverse deinitialization callbacks, and finally unregistering its classes and library path.
     pub fn unload_plugin(&mut self, name: &str) -> Result<(), GdExtError> {
         let plugin = self
             .plugins
             .remove(name)
             .ok_or_else(|| GdExtError::ClassNotFound(name.to_string()))?;
+        let lib_key = self.plugin_library_keys.remove(name);
 
+        // 1. Reclaim every live instance belonging to this plugin's classes BEFORE running
+        //    plugin deinitialization or unregistering classes from the registry, so each
+        //    instance's `free_instance_func` resolves and runs against live class/plugin state.
+        if let Some(lib_key) = lib_key {
+            let owned_classes: Vec<String> = access_registry(|reg| {
+                reg.classes
+                    .iter()
+                    .filter_map(|(cname, cls)| {
+                        if cls.library_key == lib_key {
+                            Some(cname.clone())
+                        } else {
+                            None
+                        }
+                    })
+                    .collect()
+            });
+            let mut ids_to_free: Vec<u64> = self
+                .instances
+                .iter()
+                .filter_map(|(&id, inst)| {
+                    if owned_classes.contains(&inst.class_name) {
+                        Some(id)
+                    } else {
+                        None
+                    }
+                })
+                .collect();
+            // Deterministic LIFO teardown order.
+            ids_to_free.sort_unstable_by(|a, b| b.cmp(a));
+            for id in ids_to_free {
+                let _ = self.free_instance(id);
+            }
+        }
+
+        // 2. Run reverse deinitialization sequence once no live instances remain.
         for level in [
             GDExtensionInitializationLevel::Editor,
             GDExtensionInitializationLevel::Scene,
@@ -195,39 +262,12 @@ impl GdExtensionHost {
             }
         }
 
-        if let Some(lib_key) = self.plugin_library_keys.remove(name) {
-            let removed_classes: Vec<String> = access_registry(|reg| {
+        // 3. Remove the plugin's classes and library metadata from the global registry.
+        if let Some(lib_key) = lib_key {
+            access_registry(|reg| {
                 reg.library_paths.remove(&lib_key);
-                let classes: Vec<String> = reg
-                    .classes
-                    .iter()
-                    .filter_map(|(cname, cls)| {
-                        if cls.library_key == lib_key {
-                            Some(cname.clone())
-                        } else {
-                            None
-                        }
-                    })
-                    .collect();
-                for cname in &classes {
-                    reg.classes.remove(cname);
-                }
-                classes
+                reg.classes.retain(|_, cls| cls.library_key != lib_key);
             });
-            let ids_to_free: Vec<u64> = self
-                .instances
-                .iter()
-                .filter_map(|(&id, inst)| {
-                    if removed_classes.contains(&inst.class_name) {
-                        Some(id)
-                    } else {
-                        None
-                    }
-                })
-                .collect();
-            for id in ids_to_free {
-                let _ = self.free_instance(id);
-            }
         }
 
         Ok(())
@@ -1041,5 +1081,189 @@ mod tests {
             assert!(!reg.library_paths.contains_key(&key_b));
             assert!(!reg.classes.contains_key(class_b));
         });
+    }
+
+    #[test]
+    fn unload_plugin_destroys_live_instances_before_deinit_and_class_removal() {
+        use std::sync::{Arc, Mutex};
+
+        struct TeardownPluginData {
+            library_key: usize,
+            class_name: &'static str,
+            events: Arc<Mutex<Vec<String>>>,
+        }
+
+        const TEST_CLASS: &str = "TeardownOrderRegressionClass";
+        const OTHER_CLASS: &str = "TeardownOrderSurvivorClass";
+
+        unsafe extern "C" fn test_create_instance(
+            class_userdata: *mut c_void,
+        ) -> GDExtensionObjectPtr {
+            let events = if class_userdata.is_null() {
+                None
+            } else {
+                // SAFETY: `class_userdata` is an `Arc::into_raw` pointer owned by the test until cleanup.
+                let arc = unsafe { Arc::<Mutex<Vec<String>>>::from_raw(class_userdata as *const _) };
+                let cloned = Arc::clone(&arc);
+                let _ = Arc::into_raw(arc);
+                Some(cloned)
+            };
+            let inst = Box::new(events);
+            Box::into_raw(inst) as GDExtensionObjectPtr
+        }
+
+        unsafe extern "C" fn test_free_instance(
+            _class_userdata: *mut c_void,
+            p_instance: GDExtensionClassInstancePtr,
+        ) {
+            if p_instance.is_null() {
+                return;
+            }
+            // SAFETY: `p_instance` was allocated via `Box::into_raw` in `test_create_instance`.
+            let inst = unsafe { Box::from_raw(p_instance as *mut Option<Arc<Mutex<Vec<String>>>>) };
+            let class_still_registered =
+                access_registry(|reg| reg.classes.contains_key(TEST_CLASS));
+            if let Some(events) = *inst {
+                events.lock().unwrap().push(format!(
+                    "free_instance:class_registered={class_still_registered}"
+                ));
+            }
+        }
+
+        unsafe extern "C" fn test_deinitialize(
+            userdata: *mut c_void,
+            level: GDExtensionInitializationLevel,
+        ) {
+            if level == GDExtensionInitializationLevel::Scene && !userdata.is_null() {
+                // SAFETY: `userdata` was allocated via `Box::into_raw` in `test_entry`.
+                let data = unsafe { Box::from_raw(userdata as *mut TeardownPluginData) };
+                let class_still_registered =
+                    access_registry(|reg| reg.classes.contains_key(data.class_name));
+                data.events.lock().unwrap().push(format!(
+                    "deinit_scene:lib={}:class_registered={class_still_registered}",
+                    data.library_key
+                ));
+            }
+        }
+
+        static TEST_EVENTS: std::sync::Mutex<Option<Arc<Mutex<Vec<String>>>>> =
+            std::sync::Mutex::new(None);
+
+        unsafe extern "C" fn test_entry(
+            _p_get_proc_address: GDExtensionInterfaceGetProcAddress,
+            p_library: GDExtensionClassLibraryPtr,
+            r_initialization: *mut GDExtensionInitialization,
+        ) -> GDExtensionBool {
+            let events = TEST_EVENTS.lock().unwrap().clone().unwrap();
+            let data = Box::new(TeardownPluginData {
+                library_key: p_library as usize,
+                class_name: TEST_CLASS,
+                events,
+            });
+            // SAFETY: `r_initialization` is provided by `GdExtensionHost::load_plugin_from_entry_with_path`.
+            unsafe {
+                (*r_initialization).minimum_initialization_level =
+                    GDExtensionInitializationLevel::Scene;
+                (*r_initialization).userdata = Box::into_raw(data) as *mut c_void;
+                (*r_initialization).initialize = None;
+                (*r_initialization).deinitialize = Some(test_deinitialize);
+            }
+            1
+        }
+
+        let events = Arc::new(Mutex::new(Vec::<String>::new()));
+        *TEST_EVENTS.lock().unwrap() = Some(Arc::clone(&events));
+        let class_ud = Arc::into_raw(Arc::clone(&events)) as *mut c_void;
+
+        let mut host = GdExtensionHost::new();
+        host.load_plugin_from_entry_with_path(
+            "teardown_order_plugin",
+            "res://addons/teardown_order/lib.dylib",
+            test_entry,
+        )
+        .expect("teardown plugin load must succeed");
+        host.load_plugin_from_entry_with_path(
+            "survivor_plugin",
+            "res://addons/survivor/lib.dylib",
+            sample_rust_gdextension_entry,
+        )
+        .expect("survivor plugin load must succeed");
+
+        let key = *host.plugin_library_keys.get("teardown_order_plugin").unwrap();
+        let survivor_key = *host.plugin_library_keys.get("survivor_plugin").unwrap();
+
+        access_registry(|reg| {
+            reg.classes.insert(
+                TEST_CLASS.to_string(),
+                RegisteredExtensionClass {
+                    name: TEST_CLASS.to_string(),
+                    library_key: key,
+                    creation_info: GDExtensionClassCreationInfo3 {
+                        class_userdata: class_ud,
+                        create_instance_func: Some(test_create_instance),
+                        free_instance_func: Some(test_free_instance),
+                        ..Default::default()
+                    },
+                    ..Default::default()
+                },
+            );
+            reg.classes.insert(
+                OTHER_CLASS.to_string(),
+                RegisteredExtensionClass {
+                    name: OTHER_CLASS.to_string(),
+                    library_key: survivor_key,
+                    creation_info: GDExtensionClassCreationInfo3 {
+                        create_instance_func: Some(sample_create_instance),
+                        free_instance_func: Some(sample_free_instance),
+                        ..Default::default()
+                    },
+                    ..Default::default()
+                },
+            );
+        });
+
+        let id1 = host.instantiate_class(TEST_CLASS).unwrap();
+        let id2 = host.instantiate_class(TEST_CLASS).unwrap();
+        let survivor_id = host.instantiate_class(OTHER_CLASS).unwrap();
+        assert_eq!(host.instances.len(), 3);
+
+        host.unload_plugin("teardown_order_plugin")
+            .expect("unload_plugin must succeed");
+
+        let log = events.lock().unwrap().clone();
+        assert_eq!(
+            log.len(),
+            3,
+            "both live instances must be freed and deinit must run once: {log:?}"
+        );
+        assert_eq!(log[0], "free_instance:class_registered=true");
+        assert_eq!(log[1], "free_instance:class_registered=true");
+        assert!(
+            log[2].starts_with("deinit_scene:"),
+            "deinit must run strictly AFTER all instances are freed: {log:?}"
+        );
+
+        assert!(!host.instances.contains_key(&id1));
+        assert!(!host.instances.contains_key(&id2));
+        assert!(
+            host.instances.contains_key(&survivor_id),
+            "unrelated plugin instances must survive"
+        );
+        access_registry(|reg| {
+            assert!(!reg.classes.contains_key(TEST_CLASS));
+            assert!(!reg.library_paths.contains_key(&key));
+            assert!(reg.classes.contains_key(OTHER_CLASS));
+        });
+
+        host.unload_plugin("survivor_plugin")
+            .expect("survivor unload must succeed");
+        assert!(host.instances.is_empty());
+
+        // Reclaim the extra Arc reference handed to `class_userdata`.
+        // SAFETY: `class_ud` was created via `Arc::into_raw` above and is no longer referenced.
+        unsafe {
+            let _ = Arc::from_raw(class_ud as *const Mutex<Vec<String>>);
+        }
+        *TEST_EVENTS.lock().unwrap() = None;
     }
 }

@@ -187,7 +187,11 @@ impl GarmentDrapeSolver {
     /// Sets an extra per-particle collision radius margin (meters).
     pub fn set_particle_margin(&mut self, index: usize, margin: f32) {
         if index < self.particle_margins.len() {
-            self.particle_margins[index] = margin.max(0.0);
+            self.particle_margins[index] = if margin.is_finite() {
+                margin.max(0.0)
+            } else {
+                0.0
+            };
         }
     }
 
@@ -229,13 +233,21 @@ impl GarmentDrapeSolver {
         gravity: Vec3,
         schedule: &GraphColorSchedule,
     ) {
-        if dt <= 0.0 || self.particles.is_empty() {
+        if !dt.is_finite() || dt <= 0.0 || !gravity.is_finite() || self.particles.is_empty() {
             return;
         }
         let steps = substeps.max(1);
         let sub_dt = dt / steps as f32;
-        let inv_dt2 = 1.0 / (sub_dt * sub_dt);
+        let sub_dt2 = sub_dt * sub_dt;
+        if !sub_dt2.is_finite() || sub_dt2 <= 0.0 {
+            return;
+        }
+        let inv_dt2 = 1.0 / sub_dt2;
+        if !inv_dt2.is_finite() {
+            return;
+        }
         let damping = 0.992_f32;
+        let prepared = PreparedCapsules::new(body_capsules, &self.particle_margins);
 
         for _ in 0..steps {
             for i in 0..self.particles.len() {
@@ -245,7 +257,7 @@ impl GarmentDrapeSolver {
                 }
                 let vel = (self.particles[i] - self.prev_particles[i]) * damping;
                 self.prev_particles[i] = self.particles[i];
-                self.particles[i] += vel + gravity * (sub_dt * sub_dt);
+                self.particles[i] += vel + gravity * sub_dt2;
             }
 
             for batch in &schedule.batches {
@@ -264,11 +276,10 @@ impl GarmentDrapeSolver {
                 }
             }
 
-            project_capsules(
+            prepared.project(
                 &mut self.particles,
                 &self.inv_mass,
                 &self.particle_margins,
-                body_capsules,
             );
         }
     }
@@ -301,13 +312,21 @@ impl GarmentDrapeSolver {
         body_capsules: &[(Vec3, Vec3, f32)],
         gravity: Vec3,
     ) {
-        if dt <= 0.0 || self.particles.is_empty() {
+        if !dt.is_finite() || dt <= 0.0 || !gravity.is_finite() || self.particles.is_empty() {
             return;
         }
         let steps = substeps.max(1);
         let sub_dt = dt / steps as f32;
-        let inv_dt2 = 1.0 / (sub_dt * sub_dt);
+        let sub_dt2 = sub_dt * sub_dt;
+        if !sub_dt2.is_finite() || sub_dt2 <= 0.0 {
+            return;
+        }
+        let inv_dt2 = 1.0 / sub_dt2;
+        if !inv_dt2.is_finite() {
+            return;
+        }
         let damping = 0.992_f32;
+        let prepared = PreparedCapsules::new(body_capsules, &self.particle_margins);
 
         for _ in 0..steps {
             // 1. Semi-implicit prediction.
@@ -318,7 +337,7 @@ impl GarmentDrapeSolver {
                 }
                 let vel = (self.particles[i] - self.prev_particles[i]) * damping;
                 self.prev_particles[i] = self.particles[i];
-                self.particles[i] += vel + gravity * (sub_dt * sub_dt);
+                self.particles[i] += vel + gravity * sub_dt2;
             }
 
             // 2. Solve stretch, seam, and bend constraints.
@@ -341,12 +360,11 @@ impl GarmentDrapeSolver {
                 inv_dt2,
             );
 
-            // 3. Capsule collision projection.
-            project_capsules(
+            // 3. Capsule collision projection with precomputed AABB pre-cull.
+            prepared.project(
                 &mut self.particles,
                 &self.inv_mass,
                 &self.particle_margins,
-                body_capsules,
             );
         }
     }
@@ -987,7 +1005,169 @@ fn solve_distance_constraints(
     }
 }
 
-fn project_capsules(
+#[derive(Debug, Clone, Copy)]
+struct PreparedCapsule {
+    a: Vec3,
+    ab: Vec3,
+    inv_len_sq: f32,
+    radius: f32,
+    min: Vec3,
+    max: Vec3,
+}
+
+impl PreparedCapsule {
+    const EMPTY: Self = Self {
+        a: Vec3::ZERO,
+        ab: Vec3::ZERO,
+        inv_len_sq: 0.0,
+        radius: 0.0,
+        min: Vec3::ZERO,
+        max: Vec3::ZERO,
+    };
+
+    #[inline]
+    fn from_raw(cap_a: Vec3, cap_b: Vec3, radius: f32, max_margin: f32) -> Option<Self> {
+        if !cap_a.is_finite() || !cap_b.is_finite() || !radius.is_finite() || radius < 0.0 {
+            return None;
+        }
+        let ab = cap_b - cap_a;
+        let len_sq = ab.length_squared();
+        let inv_len_sq = if len_sq > 1e-8 { 1.0 / len_sq } else { 0.0 };
+        let pad = Vec3::splat(radius + max_margin);
+        Some(Self {
+            a: cap_a,
+            ab,
+            inv_len_sq,
+            radius,
+            min: cap_a.min(cap_b) - pad,
+            max: cap_a.max(cap_b) + pad,
+        })
+    }
+}
+
+const INLINE_CAPSULE_CAP: usize = 32;
+
+/// Pre-validated capsules with inflated AABBs for fast zero-alloc broadphase pre-culling.
+struct PreparedCapsules {
+    inline: [PreparedCapsule; INLINE_CAPSULE_CAP],
+    inline_len: usize,
+    overflow: Vec<PreparedCapsule>,
+    all_min: Vec3,
+    all_max: Vec3,
+}
+
+impl PreparedCapsules {
+    fn new(body_capsules: &[(Vec3, Vec3, f32)], margins: &[f32]) -> Self {
+        let mut max_margin = 0.0_f32;
+        for &m in margins {
+            if m.is_finite() && m > max_margin {
+                max_margin = m;
+            }
+        }
+        let mut inline = [PreparedCapsule::EMPTY; INLINE_CAPSULE_CAP];
+        let mut inline_len = 0_usize;
+        let mut overflow = Vec::new();
+        let mut all_min = Vec3::splat(f32::INFINITY);
+        let mut all_max = Vec3::splat(f32::NEG_INFINITY);
+
+        for &(cap_a, cap_b, radius) in body_capsules {
+            let Some(prep) = PreparedCapsule::from_raw(cap_a, cap_b, radius, max_margin) else {
+                continue;
+            };
+            all_min = all_min.min(prep.min);
+            all_max = all_max.max(prep.max);
+            if inline_len < INLINE_CAPSULE_CAP && overflow.is_empty() {
+                inline[inline_len] = prep;
+                inline_len += 1;
+            } else {
+                if overflow.is_empty() {
+                    overflow.reserve(body_capsules.len());
+                    overflow.extend_from_slice(&inline[..inline_len]);
+                    inline_len = 0;
+                }
+                overflow.push(prep);
+            }
+        }
+
+        Self {
+            inline,
+            inline_len,
+            overflow,
+            all_min,
+            all_max,
+        }
+    }
+
+    #[inline]
+    fn as_slice(&self) -> &[PreparedCapsule] {
+        if self.overflow.is_empty() {
+            &self.inline[..self.inline_len]
+        } else {
+            &self.overflow
+        }
+    }
+
+    fn project(&self, particles: &mut [Vec3], inv_mass: &[f32], margins: &[f32]) {
+        let capsules = self.as_slice();
+        if capsules.is_empty() {
+            return;
+        }
+        let all_min = self.all_min;
+        let all_max = self.all_max;
+
+        for (i, pos) in particles.iter_mut().enumerate() {
+            if inv_mass[i] <= 0.0 {
+                continue;
+            }
+            let p = *pos;
+            if p.x < all_min.x
+                || p.x > all_max.x
+                || p.y < all_min.y
+                || p.y > all_max.y
+                || p.z < all_min.z
+                || p.z > all_max.z
+            {
+                continue;
+            }
+            let raw_extra = margins.get(i).copied().unwrap_or(0.0);
+            let extra = if raw_extra.is_finite() {
+                raw_extra.max(0.0)
+            } else {
+                0.0
+            };
+            let mut cur = p;
+            for cap in capsules {
+                if cur.x < cap.min.x
+                    || cur.x > cap.max.x
+                    || cur.y < cap.min.y
+                    || cur.y > cap.max.y
+                    || cur.z < cap.min.z
+                    || cur.z > cap.max.z
+                {
+                    continue;
+                }
+                let eff_r = cap.radius + extra;
+                let t = if cap.inv_len_sq > 0.0 {
+                    ((cur - cap.a).dot(cap.ab) * cap.inv_len_sq).clamp(0.0, 1.0)
+                } else {
+                    0.0
+                };
+                let closest = cap.a + cap.ab * t;
+                let delta = cur - closest;
+                let dist_sq = delta.length_squared();
+                if dist_sq < eff_r * eff_r {
+                    let dist = dist_sq.sqrt();
+                    let normal = if dist > 1e-6 { delta / dist } else { Vec3::Y };
+                    cur = closest + normal * eff_r;
+                }
+            }
+            *pos = cur;
+        }
+    }
+}
+
+#[cfg(test)]
+fn project_capsules_legacy_naive(
     particles: &mut [Vec3],
     inv_mass: &[f32],
     margins: &[f32],
@@ -1012,6 +1192,7 @@ fn project_capsules(
     }
 }
 
+#[cfg(test)]
 fn closest_point_on_segment(p: Vec3, a: Vec3, b: Vec3) -> Vec3 {
     let ab = b - a;
     let len_sq = ab.length_squared();
@@ -1830,5 +2011,137 @@ mod tests {
         let base_hem_w = bodice.vertices_2d[2].x - bodice.vertices_2d[3].x;
         let graded_hem_w = graded_waist[0].vertices_2d[2].x - graded_waist[0].vertices_2d[3].x;
         assert!((graded_hem_w / base_hem_w - 1.3).abs() < 1e-4);
+    }
+
+    #[test]
+    fn step_xpbd_and_colored_reject_non_finite_dt_gravity_and_capsules() {
+        let panel = make_quad_panel("nan_guard_bodice");
+        let mut solver = GarmentDrapeSolver::from_patterns(&[panel], &[]);
+        let schedule = solver.build_graph_colored_batches();
+        let baseline = solver.particles.clone();
+
+        let valid_cap = (Vec3::new(0.0, 0.9, 0.0), Vec3::new(0.0, 1.5, 0.0), 0.14);
+        let poison_caps = [
+            (Vec3::NAN, Vec3::ZERO, 0.2),
+            (Vec3::ZERO, Vec3::splat(f32::INFINITY), 0.2),
+            (Vec3::ZERO, Vec3::Y, f32::NAN),
+            (Vec3::ZERO, Vec3::Y, -0.5),
+            valid_cap,
+        ];
+
+        // Non-finite / non-positive dt and non-finite gravity must be complete no-ops.
+        for bad_dt in [f32::NAN, f32::INFINITY, f32::NEG_INFINITY, 0.0, -0.016, 1e-30] {
+            solver.step_xpbd(bad_dt, 4, &[valid_cap], Vec3::new(0.0, -9.81, 0.0));
+            assert_eq!(solver.particles, baseline, "step_xpbd mutated on bad_dt={bad_dt}");
+            solver.step_xpbd_colored(bad_dt, 4, &[valid_cap], Vec3::new(0.0, -9.81, 0.0), &schedule);
+            assert_eq!(
+                solver.particles, baseline,
+                "step_xpbd_colored mutated on bad_dt={bad_dt}"
+            );
+        }
+        for bad_g in [
+            Vec3::new(f32::NAN, -9.81, 0.0),
+            Vec3::new(0.0, f32::NEG_INFINITY, 0.0),
+        ] {
+            solver.step_xpbd(1.0 / 60.0, 4, &[valid_cap], bad_g);
+            assert_eq!(solver.particles, baseline);
+            solver.step_xpbd_colored(1.0 / 60.0, 4, &[valid_cap], bad_g, &schedule);
+            assert_eq!(solver.particles, baseline);
+        }
+
+        // Poison capsules must be skipped while the valid capsule still resolves cleanly.
+        solver.step_xpbd(1.0 / 60.0, 4, &poison_caps, Vec3::new(0.0, -9.81, 0.0));
+        assert!(solver.particles.iter().all(|p| p.is_finite()));
+        solver.step_xpbd_colored(
+            1.0 / 60.0,
+            4,
+            &poison_caps,
+            Vec3::new(0.0, -9.81, 0.0),
+            &schedule,
+        );
+        assert!(solver.particles.iter().all(|p| p.is_finite()));
+
+        // Verify AABB pre-cull projection matches legacy naive projection to 1e-6.
+        let mut p_fast = solver.particles.clone();
+        let mut p_ref = solver.particles.clone();
+        let capsules = ParametricPatternGrader::capsules_as_tuples(
+            &ParametricPatternGrader::synthesize_capsules(&BodyMeasurements::default()),
+        );
+        let prepared = PreparedCapsules::new(&capsules, &solver.particle_margins);
+        prepared.project(&mut p_fast, &solver.inv_mass, &solver.particle_margins);
+        project_capsules_legacy_naive(&mut p_ref, &solver.inv_mass, &solver.particle_margins, &capsules);
+        for (a, b) in p_fast.iter().zip(p_ref.iter()) {
+            assert!(a.distance(*b) < 1e-6, "fast={a:?} ref={b:?}");
+        }
+    }
+
+    #[test]
+    #[ignore = "W14A moonshot --release microbenchmark"]
+    fn bench_w14a_garment_cloth_capsule_collision() {
+        use std::hint::black_box;
+        use std::time::Instant;
+
+        // Synthesize realistic 4,096-vertex garment mesh + full 14-capsule body collider.
+        let n_verts = 4_096_usize;
+        let base_particles: Vec<Vec3> = (0..n_verts)
+            .map(|i| {
+                let u = (i % 64) as f32 / 63.0;
+                let v = (i / 64) as f32 / 63.0;
+                let theta = u * std::f32::consts::TAU;
+                let radius = 0.14 + 0.16 * (v * std::f32::consts::PI).sin();
+                Vec3::new(radius * theta.cos(), 0.2 + v * 1.45, radius * theta.sin())
+            })
+            .collect();
+        let inv_mass = vec![1.0_f32; n_verts];
+        let margins = vec![0.005_f32; n_verts];
+        let capsules = ParametricPatternGrader::capsules_as_tuples(
+            &ParametricPatternGrader::synthesize_capsules(&BodyMeasurements::default()),
+        );
+        let rounds = 400_usize;
+
+        let mut p_before = base_particles.clone();
+        let t0 = Instant::now();
+        for _ in 0..rounds {
+            p_before.copy_from_slice(&base_particles);
+            project_capsules_legacy_naive(
+                black_box(&mut p_before),
+                black_box(&inv_mass),
+                black_box(&margins),
+                black_box(&capsules),
+            );
+            black_box(p_before[0]);
+        }
+        let before_ns = t0.elapsed().as_nanos() as f64 / rounds as f64;
+
+        let mut p_after = base_particles.clone();
+        let t1 = Instant::now();
+        let prepared = PreparedCapsules::new(&capsules, &margins);
+        for _ in 0..rounds {
+            p_after.copy_from_slice(&base_particles);
+            prepared.project(
+                black_box(&mut p_after),
+                black_box(&inv_mass),
+                black_box(&margins),
+            );
+            black_box(p_after[0]);
+        }
+        let after_ns = t1.elapsed().as_nanos() as f64 / rounds as f64;
+
+        let max_err = p_before
+            .iter()
+            .zip(p_after.iter())
+            .map(|(a, b)| a.distance(*b))
+            .fold(0.0_f32, f32::max);
+        assert!(max_err < 1e-6, "collision drift max_err={max_err}");
+
+        println!(
+            "bench_w14a_garment_cloth_capsule_collision ({} verts x {} caps): BEFORE={:.1} us/pass, AFTER={:.1} us/pass, speedup={:.2}x, max_err={:.2e}",
+            n_verts,
+            capsules.len(),
+            before_ns / 1_000.0,
+            after_ns / 1_000.0,
+            before_ns / after_ns.max(1.0),
+            max_err,
+        );
     }
 }
