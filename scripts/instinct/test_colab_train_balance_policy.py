@@ -289,12 +289,13 @@ class BalancePolicyFormatTests(unittest.TestCase):
         expected_reach_x = (xi_x + dir_x * overshoot - ctb.STANCE_HALF_WIDTH_M) - (-ctb.STANCE_HALF_WIDTH_M)
         self.assertAlmostEqual(fwd_0[0], expected_reach_x, places=6)
 
-        # Pure lateral shove (lateral > 0.55 * (lateral + forward)): NO stance-lane offset.
+        # Pure lateral shove (lateral > 0.55 * (lateral + forward)): NO stance-lane offset,
+        # and swings the fall-side foot (+X -> left foot at +0.12 m), matching runtime.
         lat_0 = _capture_reach_x(ctb._evaluate_discrete, 1.8, 0.0, res_dx=0.0)
         self.assertEqual(len(lat_0), 1)
         xi_x_lat = 1.8 / omega0
         overshoot_lat = ctb.STEP_OVERSHOOT_BASE_M + 1.8 * ctb.STEP_OVERSHOOT_VEL_GAIN_S
-        expected_lat_reach_x = (xi_x_lat + overshoot_lat) - (-ctb.STANCE_HALF_WIDTH_M)
+        expected_lat_reach_x = (xi_x_lat + overshoot_lat) - ctb.STANCE_HALF_WIDTH_M
         self.assertAlmostEqual(lat_0[0], expected_lat_reach_x, places=6)
 
         # Differentiable rollout applies the matching soft lateral stance-lane offset.
@@ -312,12 +313,192 @@ class BalancePolicyFormatTests(unittest.TestCase):
 
         diff_lat_0 = _capture_reach_x(ctb._rollout_differentiable, 1.8, 0.0, res_dx=0.0)
         self.assertEqual(len(diff_lat_0), 1)
-        dl_sq_l = (ctb.STANCE_HALF_WIDTH_M - xi_x_lat) ** 2
-        dr_sq_l = (-ctb.STANCE_HALF_WIDTH_M - xi_x_lat) ** 2
-        w_left_l = 1.0 / (1.0 + math.exp(-(dl_sq_l - dr_sq_l) / 0.02))
-        cand_start_x_l = w_left_l * ctb.STANCE_HALF_WIDTH_M + (1.0 - w_left_l) * (-ctb.STANCE_HALF_WIDTH_M)
-        expected_diff_lat = (xi_x_lat + overshoot_lat) - cand_start_x_l
+        expected_diff_lat = (xi_x_lat + overshoot_lat) - ctb.STANCE_HALF_WIDTH_M
         self.assertAlmostEqual(diff_lat_0[0], expected_diff_lat, places=6)
+
+    def test_lateral_swing_foot_selection_matches_runtime(self) -> None:
+        class _Scalar:
+            def __init__(self, val):
+                self.val = val
+                self.shape = (1,)
+                self.device = "cpu"
+                self.dtype = type(val)
+
+            def _v(self, other):
+                return other.val if isinstance(other, _Scalar) else other
+
+            def __add__(self, o): return _Scalar(self.val + self._v(o))
+            def __radd__(self, o): return _Scalar(self._v(o) + self.val)
+            def __sub__(self, o): return _Scalar(self.val - self._v(o))
+            def __rsub__(self, o): return _Scalar(self._v(o) - self.val)
+            def __mul__(self, o): return _Scalar(self.val * self._v(o))
+            def __rmul__(self, o): return _Scalar(self._v(o) * self.val)
+            def __truediv__(self, o): return _Scalar(self.val / self._v(o))
+            def __rtruediv__(self, o): return _Scalar(self._v(o) / self.val)
+            def __pow__(self, o): return _Scalar(self.val ** self._v(o))
+            def __neg__(self): return _Scalar(-self.val)
+            def __lt__(self, o): return _Scalar(self.val < self._v(o))
+            def __le__(self, o): return _Scalar(self.val <= self._v(o))
+            def __gt__(self, o): return _Scalar(self.val > self._v(o))
+            def __ge__(self, o): return _Scalar(self.val >= self._v(o))
+            def __eq__(self, o): return _Scalar(self.val == self._v(o))
+            def __ne__(self, o): return _Scalar(self.val != self._v(o))
+            def __and__(self, o): return _Scalar(bool(self.val) and bool(self._v(o)))
+            def __or__(self, o): return _Scalar(bool(self.val) or bool(self._v(o)))
+            def __invert__(self): return _Scalar(not bool(self.val))
+            def __getitem__(self, idx): return _Scalar(self.val[idx] if isinstance(self.val, list) else self.val)
+            def __bool__(self): return bool(self.val)
+            def clone(self): return _Scalar(self.val)
+            def to(self, dtype): return _Scalar(float(self.val) if dtype is float else self.val)
+            def any(self): return _Scalar(bool(self.val))
+            def float(self): return _Scalar(float(self.val))
+            def mean(self): return _Scalar(float(self.val))
+            def item(self): return self.val
+
+        class _NoGrad:
+            def __enter__(self): return None
+            def __exit__(self, *args): return False
+
+        class _FakeTorch:
+            int64 = int
+            bool = bool
+            @staticmethod
+            def no_grad(): return _NoGrad()
+            @staticmethod
+            def zeros(n, dtype=float, device=None): return _Scalar(0.0 if n == () else (False if dtype is bool else 0.0))
+            @staticmethod
+            def ones(n, dtype=float, device=None): return _Scalar(True if dtype is bool else 1.0)
+            @staticmethod
+            def full(shape, val, dtype=float, device=None): return _Scalar(val)
+            @staticmethod
+            def zeros_like(x): return _Scalar(0 if isinstance(x.val, int) and not isinstance(x.val, bool) else 0.0)
+            @staticmethod
+            def ones_like(x): return _Scalar(1.0)
+            @staticmethod
+            def full_like(x, val): return _Scalar(val)
+            @staticmethod
+            def clamp(x, min=None, max=None):
+                v = x.val
+                lo = min.val if isinstance(min, _Scalar) else min
+                hi = max.val if isinstance(max, _Scalar) else max
+                if lo is not None and v < lo: v = lo
+                if hi is not None and v > hi: v = hi
+                return _Scalar(v)
+            @staticmethod
+            def sqrt(x): return _Scalar(math.sqrt(x.val))
+            @staticmethod
+            def sin(x): return _Scalar(math.sin(x.val))
+            @staticmethod
+            def abs(x): return _Scalar(abs(x.val))
+            @staticmethod
+            def minimum(a, b): return _Scalar(min(a.val, b.val))
+            @staticmethod
+            def maximum(a, b): return _Scalar(max(a.val, b.val))
+            @staticmethod
+            def where(cond, a, b): return _Scalar(a.val if cond.val else b.val)
+            @staticmethod
+            def sigmoid(x): return _Scalar(1.0 / (1.0 + math.exp(-max(-60.0, min(60.0, x.val)))))
+            @staticmethod
+            def relu(x): return _Scalar(max(0.0, x.val))
+            @staticmethod
+            def stack(xs, dim=1): return _Scalar([t.val for t in xs])
+
+        self.assertAlmostEqual(ctb.MAX_LATERAL_LEAD_FRAC, 0.65, places=6)
+        max_lead = ctb.MAX_LATERAL_LEAD_FRAC * ctb.MAX_STEP_REACH_M
+
+        cases = [
+            # (name, lx, rx, xi_x, dir_x, dir_z, expect_left, expect_lateral)
+            ("default_feet_xi_pos_0.4", 0.12, -0.12, 0.4, 1.0, 0.0, True, True),
+            ("default_feet_xi_neg_0.4", 0.12, -0.12, -0.4, -1.0, 0.0, False, True),
+            ("overextended_left_fall_pos_x", 0.60, -0.12, 0.8, 1.0, 0.0, False, True),
+            ("overextended_right_fall_neg_x", 0.12, -0.60, -0.8, -1.0, 0.0, True, True),
+            ("exact_max_lead_pos_x", max_lead, 0.0, 0.8, 1.0, 0.0, True, True),
+            ("exact_max_lead_neg_x", 0.0, -max_lead, -0.8, -1.0, 0.0, False, True),
+            ("forward_shove_picks_farthest", 0.12, -0.12, 0.05, 0.05 / math.hypot(0.05, 1.0), 1.0 / math.hypot(0.05, 1.0), False, False),
+        ]
+        for soft_forward in (False, True):
+            for name, lx, rx, xi_x, dir_x, dir_z, expect_left, expect_lateral in cases:
+                got_left, got_lat = ctb._select_swing_foot(
+                    _FakeTorch,
+                    _Scalar(lx), _Scalar(0.0),
+                    _Scalar(rx), _Scalar(0.0),
+                    _Scalar(xi_x), _Scalar(0.0 if expect_lateral else 1.0),
+                    _Scalar(dir_x), _Scalar(dir_z),
+                    soft_forward=soft_forward,
+                )
+                self.assertEqual(bool(got_lat.val), expect_lateral, msg=f"{name} soft={soft_forward}")
+                if expect_lateral:
+                    expected_val = float(expect_left) if soft_forward else expect_left
+                    self.assertEqual(got_left.val, expected_val, msg=f"{name} soft={soft_forward}")
+                elif soft_forward:
+                    self.assertLess(got_left.val, 0.5, msg=f"{name} soft={soft_forward}")
+                else:
+                    self.assertEqual(got_left.val, expect_left, msg=f"{name} soft={soft_forward}")
+
+        # End-to-end check on both rollouts for the exact review example:
+        # default feet X=+/-0.12 m, capture point X=+0.4 m (vz0=0.0) swings LEFT (+0.12 m).
+        omega0 = math.sqrt(ctb.GRAVITY / ctb.COM_HEIGHT_M)
+        vx0 = 0.4 * omega0
+        overshoot = ctb.STEP_OVERSHOOT_BASE_M + vx0 * ctb.STEP_OVERSHOOT_VEL_GAIN_S
+        expected_left_reach = (0.4 + overshoot) - ctb.STANCE_HALF_WIDTH_M
+        sc = {
+            "mu": _Scalar(0.85),
+            "slope_x": _Scalar(0.0),
+            "slope_z": _Scalar(0.0),
+            "step_h": _Scalar(0.0),
+            "vx0": _Scalar(vx0),
+            "vz0": _Scalar(0.0),
+            "ang_vx0": _Scalar(0.0),
+            "ang_vz0": _Scalar(0.0),
+        }
+        for rollout_fn in (ctb._evaluate_discrete, ctb._rollout_differentiable):
+            captured: list[float] = []
+            real_clamp_vec2 = ctb._clamp_vec2_norm
+
+            def _spy_clamp(torch_mod, dx, dz, max_norm):
+                if isinstance(max_norm, (int, float)) and abs(max_norm - ctb.MAX_STEP_REACH_M) < 1e-9:
+                    captured.append(dx.val)
+                return real_clamp_vec2(torch_mod, dx, dz, max_norm)
+
+            ctb._clamp_vec2_norm = _spy_clamp
+            try:
+                rollout_fn(_FakeTorch, sc, None, _Scalar(0.0), _Scalar(1.0), steps=1)
+            finally:
+                ctb._clamp_vec2_norm = real_clamp_vec2
+            self.assertEqual(len(captured), 1, msg=rollout_fn.__name__)
+            self.assertAlmostEqual(captured[0], expected_left_reach, places=6, msg=rollout_fn.__name__)
+
+        # End-to-end 2-step check: large +X lateral shove steps LEFT first, overextending
+        # lx - rx > 0.65 * max_step_reach_m; the next lateral step pulls the trailing RIGHT foot.
+        step_picks: list[bool] = []
+        real_select = ctb._select_swing_foot
+
+        def _spy_select(torch_mod, lx, lz, rx, rz, xi_x, xi_z, dir_x, dir_z, **kwargs):
+            pick, is_lat = real_select(torch_mod, lx, lz, rx, rz, xi_x, xi_z, dir_x, dir_z, **kwargs)
+            if bool(is_lat.val):
+                step_picks.append((lx.val - rx.val, bool(pick.val)))
+            return pick, is_lat
+
+        sc_two = {
+            "mu": _Scalar(0.85),
+            "slope_x": _Scalar(0.0),
+            "slope_z": _Scalar(0.0),
+            "step_h": _Scalar(0.0),
+            "vx0": _Scalar(2.6),
+            "vz0": _Scalar(0.0),
+            "ang_vx0": _Scalar(0.0),
+            "ang_vz0": _Scalar(0.0),
+        }
+        ctb._select_swing_foot = _spy_select
+        try:
+            ctb._evaluate_discrete(_FakeTorch, sc_two, None, _Scalar(0.0), _Scalar(1.0), steps=40)
+        finally:
+            ctb._select_swing_foot = real_select
+        self.assertGreaterEqual(len(step_picks), 2)
+        self.assertLessEqual(step_picks[0][0], max_lead)
+        self.assertTrue(step_picks[0][1])
+        self.assertGreater(step_picks[1][0], max_lead)
+        self.assertFalse(step_picks[1][1])
 
     def test_support_polygon_matches_runtime_convex_hull(self) -> None:
         class _Scalar:

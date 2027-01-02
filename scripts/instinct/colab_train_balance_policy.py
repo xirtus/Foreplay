@@ -79,6 +79,7 @@ FOOT_HALF_LENGTH_M = 0.13
 FOOT_HALF_WIDTH_M = 0.055
 STANCE_HALF_WIDTH_M = 0.12
 STANCE_LANE_LATERAL_RATIO = 0.55
+MAX_LATERAL_LEAD_FRAC = 0.65
 MIN_FOOT_SEPARATION_M = 0.14
 MAX_STEP_REACH_M = 0.72
 BRACE_MARGIN_M = 0.04
@@ -660,6 +661,56 @@ def _clamp_vec2_norm(torch: Any, vx: Any, vz: Any, max_norm: Any) -> tuple[Any, 
     return vx * scale, vz * scale
 
 
+def _select_swing_foot(
+    torch: Any,
+    lx: Any,
+    lz: Any,
+    rx: Any,
+    rz: Any,
+    xi_x: Any,
+    xi_z: Any,
+    dir_x: Any,
+    dir_z: Any,
+    *,
+    soft_forward: bool,
+    max_step_reach_m: float = MAX_STEP_REACH_M,
+) -> tuple[Any, Any]:
+    """Select swing foot matching ``CaptureBalanceController::start_recovery_step``.
+
+    Returns ``(swing_left, is_lateral)`` where:
+    - For lateral steps (``|dir_x| > 0.55 * (|dir_x| + |dir_z|)``), swings the
+      fall-side foot unless it already leads the stance foot by more than
+      ``0.65 * max_step_reach_m`` along the fall direction, in which case the
+      trailing foot is pulled up.
+    - For forward/backward steps, swings the trailing foot farther from ``xi``
+      (smooth sigmoid when ``soft_forward=True`` for differentiable training,
+      exact ``dl_sq >= dr_sq`` comparison when ``soft_forward=False``).
+    """
+    lateral = torch.abs(dir_x)
+    forward = torch.abs(dir_z)
+    is_lateral = lateral > STANCE_LANE_LATERAL_RATIO * (lateral + forward)
+
+    max_lead = MAX_LATERAL_LEAD_FRAC * max_step_reach_m
+    left_lead = lx - rx
+    right_lead = (-rx) - (-lx)
+    lat_swing_left = torch.where(dir_x > 0.0, left_lead <= max_lead, right_lead > max_lead)
+
+    dl_sq = (lx - xi_x) ** 2 + (lz - xi_z) ** 2
+    dr_sq = (rx - xi_x) ** 2 + (rz - xi_z) ** 2
+    if soft_forward:
+        fwd_swing_left = torch.sigmoid((dl_sq - dr_sq) / 0.02)
+        lat_swing_left_w = torch.where(
+            lat_swing_left,
+            torch.ones_like(fwd_swing_left),
+            torch.zeros_like(fwd_swing_left),
+        )
+        swing_left = torch.where(is_lateral, lat_swing_left_w, fwd_swing_left)
+    else:
+        fwd_swing_left = dl_sq >= dr_sq
+        swing_left = torch.where(is_lateral, lat_swing_left, fwd_swing_left)
+    return swing_left, is_lateral
+
+
 def _build_features(
     torch: Any,
     com_x: Any,
@@ -809,9 +860,9 @@ def _rollout_differentiable(
         dir_x = to_xi_x / dist_xi
         dir_z = to_xi_z / dist_xi
 
-        dl_sq = (lx - xi_x) ** 2 + (lz - xi_z) ** 2
-        dr_sq = (rx - xi_x) ** 2 + (rz - xi_z) ** 2
-        new_swing_left = torch.sigmoid((dl_sq - dr_sq) / 0.02)
+        new_swing_left, is_lateral = _select_swing_foot(
+            torch, lx, lz, rx, rz, xi_x, xi_z, dir_x, dir_z, soft_forward=True
+        )
 
         slip_extra = torch.clamp(STEP_OVERSHOOT_FRICTION_REF - mu, min=0.0) * STEP_OVERSHOOT_SLIP_GAIN_M
         vel_proj = torch.clamp(vx * dir_x + vz * dir_z, min=0.0)
@@ -822,11 +873,8 @@ def _rollout_differentiable(
         # Keep a natural lateral foot lane on mostly forward/backward steps
         # (matching crates/foreplay-motion/src/capture_balance.rs) to avoid a
         # 12 cm sim-to-runtime shift.
-        lateral = torch.abs(dir_x)
-        forward = torch.abs(dir_z)
-        is_forward_step = (lateral <= STANCE_LANE_LATERAL_RATIO * (lateral + forward)).to(desired_x.dtype)
         side = 2.0 * new_swing_left - 1.0  # +1 left, -1 right
-        desired_x = desired_x + is_forward_step * side * STANCE_HALF_WIDTH_M
+        desired_x = torch.where(is_lateral, desired_x, desired_x + side * STANCE_HALF_WIDTH_M)
 
         cand_start_x = new_swing_left * lx + (1.0 - new_swing_left) * rx
         cand_start_z = new_swing_left * lz + (1.0 - new_swing_left) * rz
@@ -1085,9 +1133,9 @@ def _evaluate_discrete(
                 dir_x = torch.where(dist_xi > 1e-4, to_xi_x / dist_xi, vx / torch.clamp(speed, min=1e-4))
                 dir_z = torch.where(dist_xi > 1e-4, to_xi_z / dist_xi, vz / torch.clamp(speed, min=1e-4))
 
-                dl_sq = (lx - xi_x) ** 2 + (lz - xi_z) ** 2
-                dr_sq = (rx - xi_x) ** 2 + (rz - xi_z) ** 2
-                pick_left = dl_sq >= dr_sq
+                pick_left, is_lateral = _select_swing_foot(
+                    torch, lx, lz, rx, rz, xi_x, xi_z, dir_x, dir_z, soft_forward=False
+                )
                 sx = torch.where(pick_left, lx, rx)
                 sz = torch.where(pick_left, lz, rz)
                 stx = torch.where(pick_left, rx, lx)
@@ -1103,10 +1151,7 @@ def _evaluate_discrete(
                 # (matching crates/foreplay-motion/src/capture_balance.rs) to avoid a
                 # 12 cm sim-to-runtime shift.
                 side = torch.where(pick_left, torch.ones_like(des_x), -torch.ones_like(des_x))
-                lateral = torch.abs(dir_x)
-                forward = torch.abs(dir_z)
-                is_forward_step = lateral <= STANCE_LANE_LATERAL_RATIO * (lateral + forward)
-                des_x = torch.where(is_forward_step, des_x + side * STANCE_HALF_WIDTH_M, des_x)
+                des_x = torch.where(is_lateral, des_x, des_x + side * STANCE_HALF_WIDTH_M)
 
                 # Minimum foot separation check.
                 sep_x = des_x - stx
