@@ -353,6 +353,55 @@ impl InstinctSlot {
         self.last_aux
     }
 
+    /// Configured blend weight in `[0.0, 1.0]`.
+    #[inline]
+    #[must_use]
+    pub const fn blend_weight(&self) -> f32 {
+        self.blend_weight
+    }
+
+    /// Configured [`StyleVector`].
+    #[inline]
+    #[must_use]
+    pub const fn style(&self) -> StyleVector {
+        self.style
+    }
+
+    /// Configured leg length (meters).
+    #[inline]
+    #[must_use]
+    pub const fn leg_len(&self) -> f32 {
+        self.leg_len
+    }
+
+    /// Validated hips/pelvis bone index on the currently bound skeleton.
+    #[inline]
+    #[must_use]
+    pub const fn hips_index(&self) -> usize {
+        self.hips_index
+    }
+
+    /// Rebind this slot to a different skeleton in place without cloning or
+    /// re-reading the runtime weights.
+    ///
+    /// Validates `joint_names` before mutating `self`, preserving
+    /// `blend_weight`, `style`, and `leg_len`, and resets causal state and FK
+    /// scratch buffers for the new body.
+    pub fn rebind_for_skeleton<S: AsRef<str>>(&mut self, joint_names: &[S]) -> Result<(), String> {
+        let bone_map = RigBoneMap::from_joint_names(joint_names)
+            .map_err(|e| format!("failed to map Instinct joints onto actor skeleton: {e}"))?;
+        let hips_index = find_hips_index(joint_names)?;
+        self.bone_map = bone_map;
+        self.hips_index = hips_index;
+        if self.fk_world.len() != joint_names.len() {
+            self.fk_world.resize(joint_names.len(), Mat4::IDENTITY);
+        } else {
+            self.fk_world.fill(Mat4::IDENTITY);
+        }
+        self.reset();
+        Ok(())
+    }
+
     /// Set the blend weight in `[0.0, 1.0]` applied over the baseline pose.
     #[inline]
     pub fn set_blend_weight(&mut self, weight: f32) {
@@ -634,13 +683,7 @@ impl InstinctLaunchConfig {
         })?;
         let bone_map = RigBoneMap::from_joint_names(joint_names)
             .map_err(|e| format!("failed to map Instinct joints onto actor skeleton: {e}"))?;
-        let hips_index = joint_names
-            .iter()
-            .position(|name| {
-                let s = name.as_ref();
-                s.eq_ignore_ascii_case("pelvis") || s.eq_ignore_ascii_case("hips")
-            })
-            .ok_or_else(|| "missing hips/pelvis bone for Instinct slot".to_owned())?;
+        let hips_index = find_hips_index(joint_names)?;
         let mut slot = InstinctSlot::new(
             runtime,
             bone_map,
@@ -653,6 +696,37 @@ impl InstinctLaunchConfig {
         slot.set_blend_weight(self.blend);
         Ok(slot)
     }
+}
+
+fn find_hips_index<S: AsRef<str>>(joint_names: &[S]) -> Result<usize, String> {
+    joint_names
+        .iter()
+        .position(|name| {
+            let s = name.as_ref();
+            s.eq_ignore_ascii_case("pelvis") || s.eq_ignore_ascii_case("hips")
+        })
+        .ok_or_else(|| "missing hips/pelvis bone for Instinct slot".to_owned())
+}
+
+/// Move an optional [`InstinctSlot`] from `source` to `target`, rebinding it to
+/// `target_joint_names` without re-reading or cloning the runtime weights.
+///
+/// Atomic on error: if `target_joint_names` is incompatible, `source` retains
+/// its slot and `target` is left untouched.
+pub fn transfer_instinct_slot<S: AsRef<str>>(
+    source: &mut Option<InstinctSlot>,
+    target: &mut Option<InstinctSlot>,
+    target_joint_names: &[S],
+) -> Result<(), String> {
+    let Some(mut slot) = source.take() else {
+        return Ok(());
+    };
+    if let Err(err) = slot.rebind_for_skeleton(target_joint_names) {
+        *source = Some(slot);
+        return Err(err);
+    }
+    *target = Some(slot);
+    Ok(())
 }
 
 fn parse_style_csv(raw: &str) -> Result<StyleVector, String> {
@@ -1248,6 +1322,79 @@ mod tests {
                         "unnormalized quat at bone {idx} in {artifact} tick {tick}: {q:?}"
                     );
                 }
+            }
+        }
+    }
+
+    #[test]
+    fn instinct_slot_transfer_rebinds_across_reordered_body_and_preserves_settings() {
+        let (names_a, _) = mannequin_skeleton();
+        let bytes = build_synthetic_fpinst10(
+            FPINST08_IN,
+            16,
+            2,
+            &[FPINST08_IN, 24, 24, FPINST04_POSE_OUT],
+            true,
+        );
+        let runtime = FpinstRuntime::from_bytes(&bytes).expect("parse synthetic FPINST10");
+        let bone_map_a = RigBoneMap::from_joint_names(&names_a).expect("map A");
+        let mut style_arr = [0.0f32; StyleVector::DIM];
+        style_arr[0] = 0.25;
+        style_arr[5] = 0.8;
+        let custom_style = StyleVector::from_array(style_arr);
+        let mut slot = InstinctSlot::new(runtime, bone_map_a, 0, names_a.len(), 0.84, custom_style)
+            .expect("slot A");
+        slot.set_blend_weight(0.65);
+
+        let mut source = Some(slot);
+        let mut target: Option<InstinctSlot> = None;
+
+        // Incompatible skeleton fails without dropping source or mutating target.
+        let bad_names = ["pelvis", "spine_01"];
+        assert!(transfer_instinct_slot(&mut source, &mut target, &bad_names).is_err());
+        assert!(source.is_some());
+        assert!(target.is_none());
+
+        // Second body with extra root/helper bones, shifted pelvis, and reversed
+        // mannequin joint ordering (keeping topological parent order pi < i).
+        let mut names_b = vec!["root", "helper_twist", "pelvis"];
+        for &n in names_a[1..].iter().rev() {
+            names_b.push(n);
+        }
+        let mut parents_b = vec![-1i32; names_b.len()];
+        let pelvis_b = 2usize;
+        parents_b[1] = 0;
+        parents_b[pelvis_b] = 0;
+        for i in (pelvis_b + 1)..names_b.len() {
+            parents_b[i] = pelvis_b as i32;
+        }
+        let expected_map_b = RigBoneMap::from_joint_names(&names_b).expect("map B");
+        assert_ne!(expected_map_b.indices(), bone_map_a.indices());
+
+        transfer_instinct_slot(&mut source, &mut target, &names_b).expect("transfer to body B");
+        assert!(source.is_none());
+        let rebound = target.as_mut().expect("target must hold rebound slot");
+        assert!((rebound.blend_weight() - 0.65).abs() < 1e-6);
+        assert_eq!(rebound.style(), custom_style);
+        assert_eq!(rebound.leg_len(), 0.84);
+        assert_eq!(rebound.hips_index(), pelvis_b);
+        assert_eq!(rebound.bone_map().indices(), expected_map_b.indices());
+
+        let mut pose_b = identity_pose(names_b.len());
+        pose_b[pelvis_b].translation = Vec3::new(0.0, 0.92, 0.0);
+        for tick in 0..3 {
+            let aux = rebound
+                .step_from_local_pose(&parents_b, 1.0 / 60.0, tick == 0, &mut pose_b)
+                .expect("step rebound slot");
+            assert!(
+                aux.sin_phase.is_finite()
+                    && aux.cos_phase.is_finite()
+                    && aux.left_foot_contact.is_finite()
+                    && aux.right_foot_contact.is_finite()
+            );
+            for &idx in rebound.bone_map().indices() {
+                let q = pose_b[idx].rotation;
+                assert!(q.is_finite() && q.is_normalized());
             }
         }
     }
