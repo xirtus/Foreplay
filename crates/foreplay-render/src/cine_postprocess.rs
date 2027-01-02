@@ -5178,10 +5178,13 @@ pub struct FusedPixSomaCineGpuRunner {
     ds_bgl: wgpu::BindGroupLayout,
     ds_pipeline: wgpu::ComputePipeline,
     ds_bind_group: Option<wgpu::BindGroup>,
+    blur_h_bgl: wgpu::BindGroupLayout,
     blur_h_pipeline: wgpu::ComputePipeline,
-    blur_h_bind_group: wgpu::BindGroup,
+    blur_h_bind_group: Option<wgpu::BindGroup>,
+    blur_v_bgl: wgpu::BindGroupLayout,
     blur_v_pipeline: wgpu::ComputePipeline,
-    blur_v_bind_group: wgpu::BindGroup,
+    blur_v_bind_group: Option<wgpu::BindGroup>,
+    blur_pingpong_allocated: bool,
     fused_bgl: wgpu::BindGroupLayout,
     fused_pipeline: wgpu::ComputePipeline,
     fused_bind_group: Option<wgpu::BindGroup>,
@@ -5405,17 +5408,11 @@ impl FusedPixSomaCineGpuRunner {
             })
         };
         let glare_a = mk_aux("fused_cine_glare_a");
-        let glare_b = mk_aux("fused_cine_glare_b");
         let hal_a = mk_aux("fused_cine_hal_a");
-        let hal_in_b = mk_aux("fused_cine_hal_in_b");
-        let hal_out_b = mk_aux("fused_cine_hal_out_b");
         let dir_q = mk_aux("fused_cine_dir_q");
 
         let glare_a_view = glare_a.create_view(&wgpu::TextureViewDescriptor::default());
-        let glare_b_view = glare_b.create_view(&wgpu::TextureViewDescriptor::default());
         let hal_a_view = hal_a.create_view(&wgpu::TextureViewDescriptor::default());
-        let hal_in_b_view = hal_in_b.create_view(&wgpu::TextureViewDescriptor::default());
-        let hal_out_b_view = hal_out_b.create_view(&wgpu::TextureViewDescriptor::default());
         let dir_q_view = dir_q.create_view(&wgpu::TextureViewDescriptor::default());
 
         let linear_sampler = device.create_sampler(&wgpu::SamplerDescriptor {
@@ -5582,83 +5579,6 @@ impl FusedPixSomaCineGpuRunner {
             &fused_bgl,
         );
 
-        let blur_h_bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
-            label: Some("fused_cine_blur_h_bg"),
-            layout: &blur_h_bgl,
-            entries: &[
-                wgpu::BindGroupEntry {
-                    binding: 0,
-                    resource: params_buf.as_entire_binding(),
-                },
-                wgpu::BindGroupEntry {
-                    binding: 3,
-                    resource: wgpu::BindingResource::TextureView(&glare_b_view),
-                },
-                wgpu::BindGroupEntry {
-                    binding: 4,
-                    resource: wgpu::BindingResource::TextureView(&hal_in_b_view),
-                },
-                wgpu::BindGroupEntry {
-                    binding: 7,
-                    resource: wgpu::BindingResource::TextureView(&glare_a_view),
-                },
-                wgpu::BindGroupEntry {
-                    binding: 8,
-                    resource: wgpu::BindingResource::TextureView(&hal_a_view),
-                },
-                wgpu::BindGroupEntry {
-                    binding: 9,
-                    resource: wgpu::BindingResource::Sampler(&linear_sampler),
-                },
-                wgpu::BindGroupEntry {
-                    binding: 11,
-                    resource: wgpu::BindingResource::TextureView(&hal_out_b_view),
-                },
-                wgpu::BindGroupEntry {
-                    binding: 15,
-                    resource: clob_v2_buf.as_entire_binding(),
-                },
-            ],
-        });
-        let blur_v_bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
-            label: Some("fused_cine_blur_v_bg"),
-            layout: &blur_v_bgl,
-            entries: &[
-                wgpu::BindGroupEntry {
-                    binding: 0,
-                    resource: params_buf.as_entire_binding(),
-                },
-                wgpu::BindGroupEntry {
-                    binding: 3,
-                    resource: wgpu::BindingResource::TextureView(&glare_a_view),
-                },
-                wgpu::BindGroupEntry {
-                    binding: 4,
-                    resource: wgpu::BindingResource::TextureView(&hal_a_view),
-                },
-                wgpu::BindGroupEntry {
-                    binding: 7,
-                    resource: wgpu::BindingResource::TextureView(&glare_b_view),
-                },
-                wgpu::BindGroupEntry {
-                    binding: 8,
-                    resource: wgpu::BindingResource::TextureView(&hal_in_b_view),
-                },
-                wgpu::BindGroupEntry {
-                    binding: 9,
-                    resource: wgpu::BindingResource::Sampler(&linear_sampler),
-                },
-                wgpu::BindGroupEntry {
-                    binding: 12,
-                    resource: wgpu::BindingResource::TextureView(&hal_out_b_view),
-                },
-                wgpu::BindGroupEntry {
-                    binding: 15,
-                    resource: clob_v2_buf.as_entire_binding(),
-                },
-            ],
-        });
-
         let has_ts = device.features().contains(wgpu::Features::TIMESTAMP_QUERY);
         let (timing_queries, timing_resolve, timing_staging) = if has_ts {
             let qs = device.create_query_set(&wgpu::QuerySetDescriptor {
@@ -5726,10 +5646,13 @@ impl FusedPixSomaCineGpuRunner {
             ds_bgl,
             ds_pipeline,
             ds_bind_group: None,
+            blur_h_bgl,
             blur_h_pipeline,
-            blur_h_bind_group,
+            blur_h_bind_group: None,
+            blur_v_bgl,
             blur_v_pipeline,
-            blur_v_bind_group,
+            blur_v_bind_group: None,
+            blur_pingpong_allocated: false,
             fused_bgl,
             fused_pipeline,
             fused_bind_group: None,
@@ -5810,6 +5733,12 @@ impl FusedPixSomaCineGpuRunner {
         } else {
             0
         };
+        let aux_bytes = q_px * 8 * 3
+            + if self.blur_pingpong_allocated {
+                q_px * 8 * 3
+            } else {
+                0
+            };
         std::mem::size_of::<CinemaGpuParams>() as u64
             + std::mem::size_of::<ClobV2GpuParams>() as u64
             + (COLOR_GRADE_LUT_LEN * 4) as u64
@@ -5817,7 +5746,7 @@ impl FusedPixSomaCineGpuRunner {
             + mask_bytes
             + px * 4
             + readback_bytes
-            + q_px * 8 * 6
+            + aux_bytes
             + timing_bytes
     }
 
@@ -6130,8 +6059,121 @@ impl FusedPixSomaCineGpuRunner {
         }));
     }
 
+    fn ensure_blur_pingpong(&mut self) {
+        if self.blur_pingpong_allocated || self.passes_active() < 4 {
+            return;
+        }
+        let mk_aux = |label: &str| {
+            self.device.create_texture(&wgpu::TextureDescriptor {
+                label: Some(label),
+                size: wgpu::Extent3d {
+                    width: self.q_w,
+                    height: self.q_h,
+                    depth_or_array_layers: 1,
+                },
+                mip_level_count: 1,
+                sample_count: 1,
+                dimension: wgpu::TextureDimension::D2,
+                format: wgpu::TextureFormat::Rgba16Float,
+                usage: wgpu::TextureUsages::STORAGE_BINDING | wgpu::TextureUsages::TEXTURE_BINDING,
+                view_formats: &[],
+            })
+        };
+        let glare_b = mk_aux("fused_cine_glare_b");
+        let hal_in_b = mk_aux("fused_cine_hal_in_b");
+        let hal_out_b = mk_aux("fused_cine_hal_out_b");
+        let glare_b_view = glare_b.create_view(&wgpu::TextureViewDescriptor::default());
+        let hal_in_b_view = hal_in_b.create_view(&wgpu::TextureViewDescriptor::default());
+        let hal_out_b_view = hal_out_b.create_view(&wgpu::TextureViewDescriptor::default());
+
+        self.blur_h_bind_group = Some(self.device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("fused_cine_blur_h_bg"),
+            layout: &self.blur_h_bgl,
+            entries: &[
+                wgpu::BindGroupEntry {
+                    binding: 0,
+                    resource: self.params_buf.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 3,
+                    resource: wgpu::BindingResource::TextureView(&glare_b_view),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 4,
+                    resource: wgpu::BindingResource::TextureView(&hal_in_b_view),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 7,
+                    resource: wgpu::BindingResource::TextureView(&self.glare_a_view),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 8,
+                    resource: wgpu::BindingResource::TextureView(&self.hal_a_view),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 9,
+                    resource: wgpu::BindingResource::Sampler(&self.linear_sampler),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 11,
+                    resource: wgpu::BindingResource::TextureView(&hal_out_b_view),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 15,
+                    resource: self.clob_v2_buf.as_entire_binding(),
+                },
+            ],
+        }));
+        self.blur_v_bind_group = Some(self.device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("fused_cine_blur_v_bg"),
+            layout: &self.blur_v_bgl,
+            entries: &[
+                wgpu::BindGroupEntry {
+                    binding: 0,
+                    resource: self.params_buf.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 3,
+                    resource: wgpu::BindingResource::TextureView(&self.glare_a_view),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 4,
+                    resource: wgpu::BindingResource::TextureView(&self.hal_a_view),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 7,
+                    resource: wgpu::BindingResource::TextureView(&glare_b_view),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 8,
+                    resource: wgpu::BindingResource::TextureView(&hal_in_b_view),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 9,
+                    resource: wgpu::BindingResource::Sampler(&self.linear_sampler),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 12,
+                    resource: wgpu::BindingResource::TextureView(&hal_out_b_view),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 15,
+                    resource: self.clob_v2_buf.as_entire_binding(),
+                },
+            ],
+        }));
+        self.blur_pingpong_allocated = true;
+    }
+
+    /// True when the 3 quarter-res separable blur ping-pong textures (`2.97 MiB` @ 1080p)
+    /// have been lazily allocated for glare/halation/Moffat passes.
+    #[must_use]
+    pub fn has_blur_pingpong_allocated(&self) -> bool {
+        self.blur_pingpong_allocated
+    }
+
     /// Hot-swap the active [`CinemaStockCartridge`] (`12,432 B`), [`FilmPostConfig`], and
-    /// optional [`GaussianGlareProfile`] with zero allocations and zero bind-group rebuilds.
+    /// optional [`GaussianGlareProfile`] with zero steady-state allocations.
     pub fn set_cartridge(
         &mut self,
         queue: &wgpu::Queue,
@@ -6152,6 +6194,7 @@ impl FusedPixSomaCineGpuRunner {
             &self.lut_tex,
             queue,
         );
+        self.ensure_blur_pingpong();
         self.ui_mask_flag_dirty = false;
         queue.write_buffer(&self.params_buf, 0, bytemuck::bytes_of(&self.params));
     }
@@ -6203,6 +6246,7 @@ impl FusedPixSomaCineGpuRunner {
                 self.params.frame_flags[2] &= !CINEMA_GPU_FLAG_CLOB_V2;
             }
         }
+        self.ensure_blur_pingpong();
         self.ui_mask_flag_dirty = false;
         queue.write_buffer(&self.clob_v2_buf, 0, bytemuck::bytes_of(&self.clob_v2));
         queue.write_buffer(
@@ -6422,13 +6466,21 @@ impl FusedPixSomaCineGpuRunner {
             p.dispatch_workgroups(q_wgx, q_wgy, 1);
         }
         if use_blur {
+            let blur_h_bg = self
+                .blur_h_bind_group
+                .as_ref()
+                .expect("blur_h_bind_group allocated whenever blur passes are active");
+            let blur_v_bg = self
+                .blur_v_bind_group
+                .as_ref()
+                .expect("blur_v_bind_group allocated whenever blur passes are active");
             {
                 let mut p = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
                     label: Some("fused_cine_blur_h"),
                     timestamp_writes: ts(4, 5),
                 });
                 p.set_pipeline(&self.blur_h_pipeline);
-                p.set_bind_group(0, &self.blur_h_bind_group, &[]);
+                p.set_bind_group(0, blur_h_bg, &[]);
                 p.dispatch_workgroups(q_wgx, q_wgy, 1);
             }
             {
@@ -6437,7 +6489,7 @@ impl FusedPixSomaCineGpuRunner {
                     timestamp_writes: ts(6, 7),
                 });
                 p.set_pipeline(&self.blur_v_pipeline);
-                p.set_bind_group(0, &self.blur_v_bind_group, &[]);
+                p.set_bind_group(0, blur_v_bg, &[]);
                 p.dispatch_workgroups(q_wgx, q_wgy, 1);
             }
         }
@@ -8021,6 +8073,7 @@ fn rv_f32_to_snorm8(v: f32) -> u8 {
 /// optional `TIMESTAMP_QUERY` query sets once in [`Self::new`] so steady-state frames execute
 /// with **zero per-frame allocations**.
 pub struct RealVideoCameraGpuRunner {
+    device: wgpu::Device,
     width: u32,
     height: u32,
     q_w: u32,
@@ -8030,10 +8083,14 @@ pub struct RealVideoCameraGpuRunner {
     config: RealVideoCameraConfig,
     config_buf: wgpu::Buffer,
     hdr_in_tex: wgpu::Texture,
+    hdr_in_fullres: bool,
     depth_tex: wgpu::Texture,
+    depth_fullres: bool,
     guide_tex: wgpu::Texture,
+    guide_fullres: bool,
     hdr_out_tex: wgpu::Texture,
-    readback_buf: wgpu::Buffer,
+    hdr_out_fullres: bool,
+    readback_buf: std::sync::OnceLock<wgpu::Buffer>,
     readback_bytes_per_row: u32,
     hdr_staging: Vec<u16>,
     depth_staging: Vec<u16>,
@@ -8095,6 +8152,116 @@ impl RealVideoCameraGpuRunner {
         height: u32,
         prefer_f16: bool,
     ) -> Self {
+        Self::new_with_mode(device, queue, width, height, prefer_f16, true)
+    }
+
+    /// Allocate a VRAM-lean resident runner for zero-readback GPU-resident pipelines, skipping
+    /// full-res internal `hdr_in_tex` (`15.82 MiB`), `depth_tex` (`3.96 MiB`), `guide_tex`
+    /// (`7.91 MiB`), `hdr_out_tex` (`15.82 MiB`), `readback_buf` (`15.82 MiB`), and CPU staging
+    /// arrays (`27.69 MiB`) — saving `43.51 MiB` of internal GPU textures (`59.33 MiB` incl.
+    /// readback staging) at `1080p`.
+    ///
+    /// Call [`Self::bind_external_inputs`] before dispatching [`Self::encode_resident`]. Passing
+    /// `None` for any optional external view or calling [`Self::upload_frame`] /
+    /// [`Self::readback_hdr`] lazily upgrades ONLY the needed internal resource on demand.
+    #[must_use]
+    pub fn new_external(
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        width: u32,
+        height: u32,
+        prefer_f16: bool,
+    ) -> Self {
+        Self::new_with_mode(device, queue, width, height, prefer_f16, false)
+    }
+
+    fn create_hdr_in_tex(device: &wgpu::Device, width: u32, height: u32) -> wgpu::Texture {
+        device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("rv1_hdr_in"),
+            size: wgpu::Extent3d {
+                width,
+                height,
+                depth_or_array_layers: 1,
+            },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: wgpu::TextureFormat::Rgba16Float,
+            usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+            view_formats: &[],
+        })
+    }
+
+    fn create_depth_tex(device: &wgpu::Device, width: u32, height: u32) -> wgpu::Texture {
+        device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("rv1_depth_r16f"),
+            size: wgpu::Extent3d {
+                width,
+                height,
+                depth_or_array_layers: 1,
+            },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: wgpu::TextureFormat::R16Float,
+            usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+            view_formats: &[],
+        })
+    }
+
+    fn create_guide_tex(device: &wgpu::Device, width: u32, height: u32) -> wgpu::Texture {
+        device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("rv1_guide_snorm8"),
+            size: wgpu::Extent3d {
+                width,
+                height,
+                depth_or_array_layers: 1,
+            },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: wgpu::TextureFormat::Rgba8Snorm,
+            usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+            view_formats: &[],
+        })
+    }
+
+    fn create_hdr_out_tex(device: &wgpu::Device, width: u32, height: u32) -> wgpu::Texture {
+        device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("rv1_hdr_out"),
+            size: wgpu::Extent3d {
+                width,
+                height,
+                depth_or_array_layers: 1,
+            },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: wgpu::TextureFormat::Rgba16Float,
+            usage: wgpu::TextureUsages::STORAGE_BINDING
+                | wgpu::TextureUsages::TEXTURE_BINDING
+                | wgpu::TextureUsages::COPY_SRC,
+            view_formats: &[],
+        })
+    }
+
+    fn create_readback_buf(device: &wgpu::Device, bpr: u32, height: u32) -> wgpu::Buffer {
+        device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("rv1_hdr_readback"),
+            size: u64::from(bpr) * u64::from(height),
+            usage: wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        })
+    }
+
+    fn new_with_mode(
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        width: u32,
+        height: u32,
+        prefer_f16: bool,
+        allocate_internal_io: bool,
+    ) -> Self {
         let w = width.max(1);
         let h = height.max(1);
         let q_w = w.div_ceil(4);
@@ -8105,7 +8272,6 @@ impl RealVideoCameraGpuRunner {
         let unpadded_bpr = w * 8;
         let align = wgpu::COPY_BYTES_PER_ROW_ALIGNMENT;
         let readback_bytes_per_row = unpadded_bpr.div_ceil(align) * align;
-        let readback_size = u64::from(readback_bytes_per_row) * u64::from(h);
 
         let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("rv1_real_video_camera_wgsl"),
@@ -8123,53 +8289,11 @@ impl RealVideoCameraGpuRunner {
         });
         queue.write_buffer(&config_buf, 0, bytemuck::bytes_of(&config));
 
-        let extent = wgpu::Extent3d {
-            width: w,
-            height: h,
-            depth_or_array_layers: 1,
-        };
-        let hdr_in_tex = device.create_texture(&wgpu::TextureDescriptor {
-            label: Some("rv1_hdr_in"),
-            size: extent,
-            mip_level_count: 1,
-            sample_count: 1,
-            dimension: wgpu::TextureDimension::D2,
-            format: wgpu::TextureFormat::Rgba16Float,
-            usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
-            view_formats: &[],
-        });
-        let depth_tex = device.create_texture(&wgpu::TextureDescriptor {
-            label: Some("rv1_depth_r16f"),
-            size: extent,
-            mip_level_count: 1,
-            sample_count: 1,
-            dimension: wgpu::TextureDimension::D2,
-            format: wgpu::TextureFormat::R16Float,
-            usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
-            view_formats: &[],
-        });
-        let guide_tex = device.create_texture(&wgpu::TextureDescriptor {
-            label: Some("rv1_guide_snorm8"),
-            size: extent,
-            mip_level_count: 1,
-            sample_count: 1,
-            dimension: wgpu::TextureDimension::D2,
-            format: wgpu::TextureFormat::Rgba8Snorm,
-            usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
-            view_formats: &[],
-        });
-        let hdr_out_tex = device.create_texture(&wgpu::TextureDescriptor {
-            label: Some("rv1_hdr_out"),
-            size: extent,
-            mip_level_count: 1,
-            sample_count: 1,
-            dimension: wgpu::TextureDimension::D2,
-            format: wgpu::TextureFormat::Rgba16Float,
-            usage: wgpu::TextureUsages::STORAGE_BINDING
-                | wgpu::TextureUsages::TEXTURE_BINDING
-                | wgpu::TextureUsages::COPY_SRC,
-            view_formats: &[],
-        });
+        let (io_w, io_h) = if allocate_internal_io { (w, h) } else { (1, 1) };
+        let hdr_in_tex = Self::create_hdr_in_tex(device, io_w, io_h);
+        let depth_tex = Self::create_depth_tex(device, io_w, io_h);
+        let guide_tex = Self::create_guide_tex(device, io_w, io_h);
+        let hdr_out_tex = Self::create_hdr_out_tex(device, io_w, io_h);
         let linear_sampler = device.create_sampler(&wgpu::SamplerDescriptor {
             label: Some("rv1_mask_linear_clamp"),
             address_mode_u: wgpu::AddressMode::ClampToEdge,
@@ -8198,12 +8322,13 @@ impl RealVideoCameraGpuRunner {
         };
         let bright_mask_a = mk_mask_tex("rv1_starburst_bright_mask_q", q_w, q_h);
         let bright_mask_b = mk_mask_tex("rv1_starburst_bright_mask_d", mask_w, mask_h);
-        let readback_buf = device.create_buffer(&wgpu::BufferDescriptor {
-            label: Some("rv1_hdr_readback"),
-            size: readback_size,
-            usage: wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST,
-            mapped_at_creation: false,
-        });
+        let readback_buf = if allocate_internal_io {
+            let lock = std::sync::OnceLock::new();
+            let _ = lock.set(Self::create_readback_buf(device, readback_bytes_per_row, h));
+            lock
+        } else {
+            std::sync::OnceLock::new()
+        };
 
         let uniform_entry = wgpu::BindGroupLayoutEntry {
             binding: 0,
@@ -8476,6 +8601,7 @@ impl RealVideoCameraGpuRunner {
         };
 
         Self {
+            device: device.clone(),
             width: w,
             height: h,
             q_w,
@@ -8485,15 +8611,35 @@ impl RealVideoCameraGpuRunner {
             config,
             config_buf,
             hdr_in_tex,
+            hdr_in_fullres: allocate_internal_io,
             depth_tex,
+            depth_fullres: allocate_internal_io,
             guide_tex,
+            guide_fullres: allocate_internal_io,
             hdr_out_tex,
+            hdr_out_fullres: allocate_internal_io,
             readback_buf,
             readback_bytes_per_row,
-            hdr_staging: vec![0u16; pixels * 4],
-            depth_staging: vec![rv_f32_to_f16_ieee(6.0); pixels],
-            guide_staging: vec![0u8; pixels * 4],
-            hdr_readback_scratch: vec![[0.0_f32; 4]; pixels],
+            hdr_staging: if allocate_internal_io {
+                vec![0u16; pixels * 4]
+            } else {
+                Vec::new()
+            },
+            depth_staging: if allocate_internal_io {
+                vec![rv_f32_to_f16_ieee(6.0); pixels]
+            } else {
+                Vec::new()
+            },
+            guide_staging: if allocate_internal_io {
+                vec![0u8; pixels * 4]
+            } else {
+                Vec::new()
+            },
+            hdr_readback_scratch: if allocate_internal_io {
+                vec![[0.0_f32; 4]; pixels]
+            } else {
+                Vec::new()
+            },
             mask_bgl,
             bgl,
             mask_a_view,
@@ -8533,14 +8679,28 @@ impl RealVideoCameraGpuRunner {
         self.timing_queries.is_some()
     }
 
-    /// Resident GPU VRAM bytes for all textures + uniform buffer (zero ping-pong targets).
+    /// Resident GPU VRAM bytes for all currently allocated textures + uniform buffer.
     #[must_use]
     pub fn resident_vram_bytes(&self) -> u64 {
         let px = u64::from(self.width) * u64::from(self.height);
         let q_px = u64::from(self.q_w) * u64::from(self.q_h);
         let mask_px = u64::from(self.mask_w) * u64::from(self.mask_h);
-        // hdr_in (8B) + hdr_out (8B) + depth R16F (2B) + guide Rgba8Snorm (4B) = 22 B/px + mask (4 B/texel)
-        px * 22 + (q_px + mask_px) * 4 + std::mem::size_of::<RealVideoCameraConfig>() as u64
+        let hdr_in_b = if self.hdr_in_fullres { px * 8 } else { 8 };
+        let hdr_out_b = if self.hdr_out_fullres { px * 8 } else { 8 };
+        let depth_b = if self.depth_fullres { px * 2 } else { 2 };
+        let guide_b = if self.guide_fullres { px * 4 } else { 4 };
+        hdr_in_b
+            + hdr_out_b
+            + depth_b
+            + guide_b
+            + (q_px + mask_px) * 4
+            + std::mem::size_of::<RealVideoCameraConfig>() as u64
+    }
+
+    /// True if the optional CPU `readback_buf` staging buffer is currently allocated.
+    #[must_use]
+    pub fn has_readback_buffer(&self) -> bool {
+        self.readback_buf.get().is_some()
     }
 
     /// Zero-readback resident `Rgba16Float` output texture ready for downstream tonemap/cartridge passes.
@@ -8576,6 +8736,40 @@ impl RealVideoCameraGpuRunner {
     ) {
         let pixels = (self.width as usize) * (self.height as usize);
         debug_assert!(hdr_rgb.len() >= pixels && guide.len() >= pixels);
+        let mut need_rebind = false;
+        if !self.hdr_in_fullres {
+            self.hdr_in_tex = Self::create_hdr_in_tex(&self.device, self.width, self.height);
+            self.hdr_in_fullres = true;
+            need_rebind = true;
+        }
+        if !self.depth_fullres {
+            self.depth_tex = Self::create_depth_tex(&self.device, self.width, self.height);
+            self.depth_fullres = true;
+            need_rebind = true;
+        }
+        if !self.guide_fullres {
+            self.guide_tex = Self::create_guide_tex(&self.device, self.width, self.height);
+            self.guide_fullres = true;
+            need_rebind = true;
+        }
+        if !self.hdr_out_fullres {
+            self.hdr_out_tex = Self::create_hdr_out_tex(&self.device, self.width, self.height);
+            self.hdr_out_fullres = true;
+            need_rebind = true;
+        }
+        if self.hdr_staging.len() != pixels * 4 {
+            self.hdr_staging.resize(pixels * 4, 0);
+        }
+        if self.depth_staging.len() != pixels {
+            self.depth_staging.resize(pixels, rv_f32_to_f16_ieee(6.0));
+        }
+        if self.guide_staging.len() != pixels * 4 {
+            self.guide_staging.resize(pixels * 4, 0);
+        }
+        if need_rebind {
+            let device = self.device.clone();
+            self.rebind_internal_inputs(&device);
+        }
 
         let ui_sentinel_f16 = rv_f32_to_f16_ieee(-65_000.0);
         let clamp_finite_hdr = |c: f32| {
@@ -8710,6 +8904,18 @@ impl RealVideoCameraGpuRunner {
         external_guide_view: Option<&wgpu::TextureView>,
         external_hdr_out_view: Option<&wgpu::TextureView>,
     ) {
+        if external_depth_view.is_none() && !self.depth_fullres {
+            self.depth_tex = Self::create_depth_tex(device, self.width, self.height);
+            self.depth_fullres = true;
+        }
+        if external_guide_view.is_none() && !self.guide_fullres {
+            self.guide_tex = Self::create_guide_tex(device, self.width, self.height);
+            self.guide_fullres = true;
+        }
+        if external_hdr_out_view.is_none() && !self.hdr_out_fullres {
+            self.hdr_out_tex = Self::create_hdr_out_tex(device, self.width, self.height);
+            self.hdr_out_fullres = true;
+        }
         let internal_depth = self
             .depth_tex
             .create_view(&wgpu::TextureViewDescriptor::default());
@@ -8776,6 +8982,10 @@ impl RealVideoCameraGpuRunner {
     /// Restore the resident compute bind groups back to this runner's internal textures after
     /// a prior [`Self::bind_external_inputs`] call.
     pub fn rebind_internal_inputs(&mut self, device: &wgpu::Device) {
+        if !self.hdr_in_fullres {
+            self.hdr_in_tex = Self::create_hdr_in_tex(device, self.width, self.height);
+            self.hdr_in_fullres = true;
+        }
         let internal_in = self
             .hdr_in_tex
             .create_view(&wgpu::TextureViewDescriptor::default());
@@ -8989,9 +9199,17 @@ impl RealVideoCameraGpuRunner {
         queue: &wgpu::Queue,
         out: &mut Vec<[f32; 4]>,
     ) -> Result<(), wgpu::BufferAsyncError> {
+        assert!(
+            self.hdr_out_fullres,
+            "RealVideoCameraGpuRunner::readback_hdr requires full-res internal hdr_out_tex; \
+             bind external_hdr_out_view=None or use new()"
+        );
         let w = self.width as usize;
         let h = self.height as usize;
         out.resize(w * h, [0.0; 4]);
+        let readback_buf = self
+            .readback_buf
+            .get_or_init(|| Self::create_readback_buf(device, self.readback_bytes_per_row, self.height));
 
         let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
             label: Some("rv1_hdr_readback_enc"),
@@ -9004,7 +9222,7 @@ impl RealVideoCameraGpuRunner {
                 aspect: wgpu::TextureAspect::All,
             },
             wgpu::TexelCopyBufferInfo {
-                buffer: &self.readback_buf,
+                buffer: readback_buf,
                 layout: wgpu::TexelCopyBufferLayout {
                     offset: 0,
                     bytes_per_row: Some(self.readback_bytes_per_row),
@@ -9019,14 +9237,23 @@ impl RealVideoCameraGpuRunner {
         );
         queue.submit(std::iter::once(encoder.finish()));
 
-        let slice = self.readback_buf.slice(..);
+        let slice = readback_buf.slice(..);
         let (tx, rx) = std::sync::mpsc::channel();
         slice.map_async(wgpu::MapMode::Read, move |res| {
             let _ = tx.send(res);
         });
-        let _ = device.poll(wgpu::PollType::wait_indefinitely());
-        rx.recv().expect("rv1 readback channel")?;
-        let data = slice.get_mapped_range().expect("rv1 mapped readback");
+        if device.poll(wgpu::PollType::wait_indefinitely()).is_err() {
+            readback_buf.unmap();
+            return Err(wgpu::BufferAsyncError);
+        }
+        rx.recv().map_err(|_| wgpu::BufferAsyncError)??;
+        let data = match slice.get_mapped_range() {
+            Ok(data) => data,
+            Err(_) => {
+                readback_buf.unmap();
+                return Err(wgpu::BufferAsyncError);
+            }
+        };
         let bpr = self.readback_bytes_per_row as usize;
         for y in 0..h {
             let row_bytes = &data[y * bpr..y * bpr + w * 8];
@@ -9042,7 +9269,7 @@ impl RealVideoCameraGpuRunner {
             }
         }
         drop(data);
-        self.readback_buf.unmap();
+        readback_buf.unmap();
         Ok(())
     }
 
@@ -9891,6 +10118,7 @@ fn cs_temporal_cinema_taa(@builtin(global_invocation_id) gid: vec3<u32>) {
 /// steady-state frames execute with **zero per-frame heap allocations** and **zero GPU->CPU
 /// readbacks**.
 pub struct TemporalCinemaStabilizerGpuRunner {
+    device: wgpu::Device,
     width: u32,
     height: u32,
     config: TemporalCinemaConfig,
@@ -9898,7 +10126,9 @@ pub struct TemporalCinemaStabilizerGpuRunner {
     flag_zero_buf: wgpu::Buffer,
     flag_one_buf: wgpu::Buffer,
     hdr_in_tex: wgpu::Texture,
+    hdr_in_fullres: bool,
     motion_tex: wgpu::Texture,
+    motion_fullres: bool,
     history_tex: [wgpu::Texture; 2],
     _dummy_cold_tex: wgpu::Texture,
     curr_ui_tiles_buf: wgpu::Buffer,
@@ -9911,7 +10141,7 @@ pub struct TemporalCinemaStabilizerGpuRunner {
     hist_buf: wgpu::Buffer,
     exposure_state_buf: wgpu::Buffer,
     exposure_readback_buf: wgpu::Buffer,
-    readback_buf: wgpu::Buffer,
+    readback_buf: std::sync::OnceLock<wgpu::Buffer>,
     readback_bytes_per_row: u32,
     hdr_staging: Vec<u16>,
     motion_staging: Vec<u16>,
@@ -9953,13 +10183,83 @@ impl TemporalCinemaStabilizerGpuRunner {
     /// Allocate all resident textures, storage buffers, pipelines, and ping-pong bind groups once.
     #[must_use]
     pub fn new(device: &wgpu::Device, queue: &wgpu::Queue, width: u32, height: u32) -> Self {
+        Self::new_with_mode(device, queue, width, height, true)
+    }
+
+    /// Allocate a VRAM-lean resident runner for zero-readback external GPU pipelines, skipping
+    /// full-res internal `hdr_in_tex` (`15.82 MiB`), `motion_tex` (`7.91 MiB`), `readback_buf`
+    /// (`15.82 MiB`), and CPU staging arrays (`23.73 MiB`) — saving `23.73 MiB` of internal GPU
+    /// textures (`39.55 MiB` incl. readback staging) at `1080p`.
+    ///
+    /// Call [`Self::bind_external_inputs`] before dispatching [`Self::encode_resident`]. Calling
+    /// [`Self::upload_frame`] or [`Self::readback_hdr`] lazily upgrades the needed internal
+    /// resources on demand.
+    #[must_use]
+    pub fn new_external(
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        width: u32,
+        height: u32,
+    ) -> Self {
+        Self::new_with_mode(device, queue, width, height, false)
+    }
+
+    fn create_hdr_in_tex(device: &wgpu::Device, width: u32, height: u32) -> wgpu::Texture {
+        device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("w2c_hdr_in"),
+            size: wgpu::Extent3d {
+                width,
+                height,
+                depth_or_array_layers: 1,
+            },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: wgpu::TextureFormat::Rgba16Float,
+            usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+            view_formats: &[],
+        })
+    }
+
+    fn create_motion_tex(device: &wgpu::Device, width: u32, height: u32) -> wgpu::Texture {
+        device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("w2c_motion_rg16f"),
+            size: wgpu::Extent3d {
+                width,
+                height,
+                depth_or_array_layers: 1,
+            },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: wgpu::TextureFormat::Rg16Float,
+            usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+            view_formats: &[],
+        })
+    }
+
+    fn create_readback_buf(device: &wgpu::Device, bpr: u32, height: u32) -> wgpu::Buffer {
+        device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("w2c_hdr_readback"),
+            size: u64::from(bpr) * u64::from(height),
+            usage: wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        })
+    }
+
+    fn new_with_mode(
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        width: u32,
+        height: u32,
+        allocate_internal_io: bool,
+    ) -> Self {
         let w = width.max(1);
         let h = height.max(1);
         let pixels = (w as usize) * (h as usize);
         let unpadded_bpr = w * 8;
         let align = wgpu::COPY_BYTES_PER_ROW_ALIGNMENT;
         let readback_bytes_per_row = unpadded_bpr.div_ceil(align) * align;
-        let readback_size = u64::from(readback_bytes_per_row) * u64::from(h);
 
         let hist_shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("w2c_auto_exposure_histogram_wgsl"),
@@ -10037,26 +10337,9 @@ impl TemporalCinemaStabilizerGpuRunner {
             height: h,
             depth_or_array_layers: 1,
         };
-        let hdr_in_tex = device.create_texture(&wgpu::TextureDescriptor {
-            label: Some("w2c_hdr_in"),
-            size: extent,
-            mip_level_count: 1,
-            sample_count: 1,
-            dimension: wgpu::TextureDimension::D2,
-            format: wgpu::TextureFormat::Rgba16Float,
-            usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
-            view_formats: &[],
-        });
-        let motion_tex = device.create_texture(&wgpu::TextureDescriptor {
-            label: Some("w2c_motion_rg16f"),
-            size: extent,
-            mip_level_count: 1,
-            sample_count: 1,
-            dimension: wgpu::TextureDimension::D2,
-            format: wgpu::TextureFormat::Rg16Float,
-            usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
-            view_formats: &[],
-        });
+        let (io_w, io_h) = if allocate_internal_io { (w, h) } else { (1, 1) };
+        let hdr_in_tex = Self::create_hdr_in_tex(device, io_w, io_h);
+        let motion_tex = Self::create_motion_tex(device, io_w, io_h);
         let mk_hist_tex = |label: &str| {
             device.create_texture(&wgpu::TextureDescriptor {
                 label: Some(label),
@@ -10118,12 +10401,13 @@ impl TemporalCinemaStabilizerGpuRunner {
             ..Default::default()
         });
 
-        let readback_buf = device.create_buffer(&wgpu::BufferDescriptor {
-            label: Some("w2c_hdr_readback"),
-            size: readback_size,
-            usage: wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST,
-            mapped_at_creation: false,
-        });
+        let readback_buf = if allocate_internal_io {
+            let lock = std::sync::OnceLock::new();
+            let _ = lock.set(Self::create_readback_buf(device, readback_bytes_per_row, h));
+            lock
+        } else {
+            std::sync::OnceLock::new()
+        };
 
         let tiles_x = w.div_ceil(8);
         let tiles_y = h.div_ceil(8);
@@ -10474,6 +10758,7 @@ impl TemporalCinemaStabilizerGpuRunner {
         };
 
         Self {
+            device: device.clone(),
             width: w,
             height: h,
             config,
@@ -10481,7 +10766,9 @@ impl TemporalCinemaStabilizerGpuRunner {
             flag_zero_buf,
             flag_one_buf,
             hdr_in_tex,
+            hdr_in_fullres: allocate_internal_io,
             motion_tex,
+            motion_fullres: allocate_internal_io,
             history_tex,
             _dummy_cold_tex: dummy_cold_tex,
             curr_ui_tiles_buf,
@@ -10496,9 +10783,21 @@ impl TemporalCinemaStabilizerGpuRunner {
             exposure_readback_buf,
             readback_buf,
             readback_bytes_per_row,
-            hdr_staging: vec![0u16; pixels * 4],
-            motion_staging: vec![0u16; pixels * 2],
-            hdr_readback_scratch: vec![[0.0_f32; 4]; pixels],
+            hdr_staging: if allocate_internal_io {
+                vec![0u16; pixels * 4]
+            } else {
+                Vec::new()
+            },
+            motion_staging: if allocate_internal_io {
+                vec![0u16; pixels * 2]
+            } else {
+                Vec::new()
+            },
+            hdr_readback_scratch: if allocate_internal_io {
+                vec![[0.0_f32; 4]; pixels]
+            } else {
+                Vec::new()
+            },
             hist_bgl,
             taa_bgl,
             linear_sampler,
@@ -10539,16 +10838,26 @@ impl TemporalCinemaStabilizerGpuRunner {
         self.timing_queries.is_some()
     }
 
-    /// Resident GPU VRAM bytes for `hdr_in` + `motion` + ping-pong `history[2]` + uniform/state buffers.
+    /// Resident GPU VRAM bytes for currently allocated `hdr_in` + `motion` + ping-pong
+    /// `history[2]` + uniform/state buffers.
     #[must_use]
     pub fn resident_vram_bytes(&self) -> u64 {
         let px = u64::from(self.width) * u64::from(self.height);
-        // hdr_in (8B) + motion Rg16F (4B) + history[2] (16B) = 28 B/px + buffers (144 B)
-        px * 28
+        let hdr_in_b = if self.hdr_in_fullres { px * 8 } else { 8 };
+        let motion_b = if self.motion_fullres { px * 4 } else { 4 };
+        hdr_in_b
+            + motion_b
+            + px * 16
             + self.ui_tiles_bytes * 4
             + std::mem::size_of::<TemporalCinemaConfig>() as u64
             + std::mem::size_of::<TemporalExposureState>() as u64
             + 64
+    }
+
+    /// True if the optional CPU `readback_buf` staging buffer is currently allocated.
+    #[must_use]
+    pub fn has_readback_buffer(&self) -> bool {
+        self.readback_buf.get().is_some()
     }
 
     /// Zero-readback resident `Rgba16Float` output texture (`TEXTURE_BINDING | STORAGE_BINDING | COPY_SRC`)
@@ -10619,6 +10928,27 @@ impl TemporalCinemaStabilizerGpuRunner {
     ) {
         let pixels = (self.width as usize) * (self.height as usize);
         debug_assert!(hdr_rgb.len() >= pixels && guide.len() >= pixels);
+        let mut need_rebind = false;
+        if !self.hdr_in_fullres {
+            self.hdr_in_tex = Self::create_hdr_in_tex(&self.device, self.width, self.height);
+            self.hdr_in_fullres = true;
+            need_rebind = true;
+        }
+        if !self.motion_fullres {
+            self.motion_tex = Self::create_motion_tex(&self.device, self.width, self.height);
+            self.motion_fullres = true;
+            need_rebind = true;
+        }
+        if self.hdr_staging.len() != pixels * 4 {
+            self.hdr_staging.resize(pixels * 4, 0);
+        }
+        if self.motion_staging.len() != pixels * 2 {
+            self.motion_staging.resize(pixels * 2, 0);
+        }
+        if need_rebind {
+            let device = self.device.clone();
+            self.rebind_internal_inputs(&device);
+        }
 
         let ui_sentinel_f16 = rv_f32_to_f16_ieee(-65_000.0);
         let clamp_finite_hdr = |c: f32| {
@@ -10853,6 +11183,14 @@ impl TemporalCinemaStabilizerGpuRunner {
     /// Restore the resident compute bind groups back to this runner's internal textures and tile
     /// bitsets after a prior [`Self::bind_external_inputs`] call.
     pub fn rebind_internal_inputs(&mut self, device: &wgpu::Device) {
+        if !self.hdr_in_fullres {
+            self.hdr_in_tex = Self::create_hdr_in_tex(device, self.width, self.height);
+            self.hdr_in_fullres = true;
+        }
+        if !self.motion_fullres {
+            self.motion_tex = Self::create_motion_tex(device, self.width, self.height);
+            self.motion_fullres = true;
+        }
         let hdr_in_view = self
             .hdr_in_tex
             .create_view(&wgpu::TextureViewDescriptor::default());
@@ -11155,6 +11493,9 @@ impl TemporalCinemaStabilizerGpuRunner {
         let w = self.width as usize;
         let h = self.height as usize;
         out.resize(w * h, [0.0; 4]);
+        let readback_buf = self
+            .readback_buf
+            .get_or_init(|| Self::create_readback_buf(device, self.readback_bytes_per_row, self.height));
 
         let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
             label: Some("w2c_hdr_readback_enc"),
@@ -11167,7 +11508,7 @@ impl TemporalCinemaStabilizerGpuRunner {
                 aspect: wgpu::TextureAspect::All,
             },
             wgpu::TexelCopyBufferInfo {
-                buffer: &self.readback_buf,
+                buffer: readback_buf,
                 layout: wgpu::TexelCopyBufferLayout {
                     offset: 0,
                     bytes_per_row: Some(self.readback_bytes_per_row),
@@ -11182,17 +11523,20 @@ impl TemporalCinemaStabilizerGpuRunner {
         );
         queue.submit(std::iter::once(encoder.finish()));
 
-        let slice = self.readback_buf.slice(..);
+        let slice = readback_buf.slice(..);
         let (tx, rx) = std::sync::mpsc::channel();
         slice.map_async(wgpu::MapMode::Read, move |res| {
             let _ = tx.send(res);
         });
-        let _ = device.poll(wgpu::PollType::wait_indefinitely());
+        if device.poll(wgpu::PollType::wait_indefinitely()).is_err() {
+            readback_buf.unmap();
+            return Err(wgpu::BufferAsyncError);
+        }
         rx.recv().map_err(|_| wgpu::BufferAsyncError)??;
         let data = match slice.get_mapped_range() {
             Ok(data) => data,
             Err(_) => {
-                self.readback_buf.unmap();
+                readback_buf.unmap();
                 return Err(wgpu::BufferAsyncError);
             }
         };
@@ -11211,7 +11555,7 @@ impl TemporalCinemaStabilizerGpuRunner {
             }
         }
         drop(data);
-        self.readback_buf.unmap();
+        readback_buf.unmap();
         Ok(())
     }
 
@@ -18229,5 +18573,147 @@ fn cs_f16_parity_probe(@builtin(global_invocation_id) gid: vec3<u32>) {
                 out_f32[corner_idx]
             );
         }
+    }
+
+    #[test]
+    fn w10_e_cine_vram_collapse_and_external_seams_parity() {
+        let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle());
+        let Ok(adapter) = pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
+            power_preference: wgpu::PowerPreference::HighPerformance,
+            force_fallback_adapter: false,
+            compatible_surface: None,
+            ..Default::default()
+        })) else {
+            return;
+        };
+        let Ok((device, queue)) = pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor {
+            label: Some("w10_e_cine_vram_test_device"),
+            required_features: wgpu::Features::empty(),
+            required_limits: wgpu::Limits::default(),
+            memory_hints: wgpu::MemoryHints::Performance,
+            experimental_features: wgpu::ExperimentalFeatures::disabled(),
+            trace: wgpu::Trace::Off,
+        })) else {
+            return;
+        };
+
+        // 1. FusedPixSomaCineGpuRunner lazy quarter-res blur ping-pong (-2.97 MiB @ 1080p when blur off).
+        {
+            let mut fused_ext = FusedPixSomaCineGpuRunner::new_external(&device, &queue, 1920, 1080);
+            assert!(!fused_ext.has_blur_pingpong_allocated());
+            let vram_before_blur = fused_ext.resident_vram_bytes();
+            let (cart, cfg, glare) = (
+                CinemaStockCartridge::kodak_5254_willis(),
+                FilmPostConfig::default(),
+                GaussianGlareProfile::new([6.0, 6.0], 1.2, 0.20).expect("valid glare profile"),
+            );
+            fused_ext.set_cartridge(&queue, &cart, &cfg, Some(&glare));
+            assert!(fused_ext.has_blur_pingpong_allocated());
+            let blur_delta = fused_ext.resident_vram_bytes() - vram_before_blur;
+            let expected_blur_bytes: u64 = 480 * 270 * 8 * 3; // 3,110,400 B = 2.97 MiB
+            assert_eq!(blur_delta, expected_blur_bytes);
+            eprintln!(
+                "W10-E FusedPixSomaCine 1080p blur ping-pong: idle={:.2} MiB -> blur={:.2} MiB (saved {:.2} MiB / {} B)",
+                vram_before_blur as f64 / (1024.0 * 1024.0),
+                fused_ext.resident_vram_bytes() as f64 / (1024.0 * 1024.0),
+                blur_delta as f64 / (1024.0 * 1024.0),
+                blur_delta
+            );
+        }
+
+        // 2. RealVideoCameraGpuRunner::new_external 1080p VRAM savings (-43.51 MiB textures, lazy readback).
+        {
+            let rv_full = RealVideoCameraGpuRunner::new(&device, &queue, 1920, 1080);
+            let rv_ext = RealVideoCameraGpuRunner::new_external(&device, &queue, 1920, 1080, false);
+            assert!(rv_full.has_readback_buffer());
+            assert!(!rv_ext.has_readback_buffer());
+            let saved = rv_full.resident_vram_bytes() - rv_ext.resident_vram_bytes();
+            let expected: u64 = (1920 * 1080 * 22) - 22; // 45,619,178 B = 43.51 MiB
+            assert_eq!(saved, expected);
+            eprintln!(
+                "W10-E RealVideoCamera 1080p VRAM: full={:.2} MiB -> ext={:.2} MiB (saved {:.2} MiB textures + 15.82 MiB lazy readback)",
+                rv_full.resident_vram_bytes() as f64 / (1024.0 * 1024.0),
+                rv_ext.resident_vram_bytes() as f64 / (1024.0 * 1024.0),
+                saved as f64 / (1024.0 * 1024.0)
+            );
+        }
+
+        // 3. TemporalCinemaStabilizerGpuRunner::new_external 1080p VRAM savings (-23.73 MiB textures, lazy readback).
+        {
+            let taa_full = TemporalCinemaStabilizerGpuRunner::new(&device, &queue, 1920, 1080);
+            let taa_ext = TemporalCinemaStabilizerGpuRunner::new_external(&device, &queue, 1920, 1080);
+            assert!(taa_full.has_readback_buffer());
+            assert!(!taa_ext.has_readback_buffer());
+            let saved = taa_full.resident_vram_bytes() - taa_ext.resident_vram_bytes();
+            let expected: u64 = (1920 * 1080 * 12) - 12; // 24,883,188 B = 23.73 MiB
+            assert_eq!(saved, expected);
+            eprintln!(
+                "W10-E TemporalCinemaStabilizer 1080p VRAM: full={:.2} MiB -> ext={:.2} MiB (saved {:.2} MiB textures + 15.82 MiB lazy readback)",
+                taa_full.resident_vram_bytes() as f64 / (1024.0 * 1024.0),
+                taa_ext.resident_vram_bytes() as f64 / (1024.0 * 1024.0),
+                saved as f64 / (1024.0 * 1024.0)
+            );
+        }
+
+        // 4. Bit-exact parity (0 LSB locked-UI drift, non_finite == 0) across lazy-upgraded new_external vs new.
+        let (w, h) = (32_u32, 32_u32);
+        let n = (w * h) as usize;
+        let mut hdr = vec![[0.65_f32, 0.58, 0.50]; n];
+        let mut guide = vec![
+            RealVideoGuidePixel {
+                depth: 6.0,
+                normal: [0.0, 0.0, 1.0],
+                motion_px: [1.0, -0.5],
+                flags: 0,
+            };
+            n
+        ];
+        // Locked UI corner patch + super-white highlight.
+        for y in 2..8 {
+            for x in 2..10 {
+                let idx = (y * w + x) as usize;
+                hdr[idx] = [0.25, 0.75, 0.875];
+                guide[idx].flags = REAL_VIDEO_FLAG_LOCKED_TEXT_UI;
+            }
+        }
+        hdr[(16 * w + 16) as usize] = [6.0, 5.5, 4.8];
+
+        let mut rv_full = RealVideoCameraGpuRunner::new(&device, &queue, w, h);
+        let mut rv_ext = RealVideoCameraGpuRunner::new_external(&device, &queue, w, h, false);
+        // Calling rebind_internal_inputs directly before upload_frame must upgrade all internal textures to full-res.
+        let mut rv_rebind = RealVideoCameraGpuRunner::new_external(&device, &queue, w, h, false);
+        assert!(rv_rebind.resident_vram_bytes() < rv_full.resident_vram_bytes());
+        rv_rebind.rebind_internal_inputs(&device);
+        assert_eq!(rv_rebind.resident_vram_bytes(), rv_full.resident_vram_bytes());
+
+        rv_full.upload_frame(&queue, &hdr, &guide);
+        rv_ext.upload_frame(&queue, &hdr, &guide);
+        assert_eq!(rv_full.resident_vram_bytes(), rv_ext.resident_vram_bytes());
+        let _ = rv_full.dispatch_timed(&device, &queue);
+        let _ = rv_ext.dispatch_timed(&device, &queue);
+        let mut rv_o1 = Vec::new();
+        let mut rv_o2 = Vec::new();
+        rv_full.readback_hdr(&device, &queue, &mut rv_o1).unwrap();
+        rv_ext.readback_hdr(&device, &queue, &mut rv_o2).unwrap();
+        assert_eq!(rv_o1, rv_o2, "RealVideoCamera new_external lazy upgrade must be bit-exact");
+        assert!(rv_o2.iter().all(|px| px.iter().all(|v| v.is_finite())));
+
+        let mut taa_full = TemporalCinemaStabilizerGpuRunner::new(&device, &queue, w, h);
+        let mut taa_ext = TemporalCinemaStabilizerGpuRunner::new_external(&device, &queue, w, h);
+        let mut taa_rebind = TemporalCinemaStabilizerGpuRunner::new_external(&device, &queue, w, h);
+        assert!(taa_rebind.resident_vram_bytes() < taa_full.resident_vram_bytes());
+        taa_rebind.rebind_internal_inputs(&device);
+        assert_eq!(taa_rebind.resident_vram_bytes(), taa_full.resident_vram_bytes());
+        taa_full.upload_frame(&queue, &hdr, &guide);
+        taa_ext.upload_frame(&queue, &hdr, &guide);
+        assert_eq!(taa_full.resident_vram_bytes(), taa_ext.resident_vram_bytes());
+        let _ = taa_full.dispatch_timed(&device, &queue);
+        let _ = taa_ext.dispatch_timed(&device, &queue);
+        let mut taa_o1 = Vec::new();
+        let mut taa_o2 = Vec::new();
+        taa_full.readback_hdr(&device, &queue, &mut taa_o1).unwrap();
+        taa_ext.readback_hdr(&device, &queue, &mut taa_o2).unwrap();
+        assert_eq!(taa_o1, taa_o2, "TemporalCinemaStabilizer new_external lazy upgrade must be bit-exact");
+        assert!(taa_o2.iter().all(|px| px.iter().all(|v| v.is_finite())));
     }
 }
