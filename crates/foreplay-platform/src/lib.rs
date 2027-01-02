@@ -17,12 +17,13 @@ pub use gamepad_gilrs::{
     from_winit_keycode, from_winit_mouse_button, map_gilrs_axis, map_gilrs_button,
 };
 pub use input_map::{
-    ActionConfig, GamepadAxisId, GamepadButtonId, InputEvent, InputMap, InputServer, InputTrigger,
-    KeyCodeId, MouseButtonId,
+    ActionConfig, ActionId, GamepadAxisId, GamepadButtonId, InputEvent, InputMap, InputServer,
+    InputTrigger, KeyCodeId, MouseButtonId,
 };
 pub use ring_transport::{
-    DoorbellSubmitReceipt, HostSatinDoorbell, PACKET_RING_SLOT_BYTES, PacketRingStats, PacketSlot,
-    PreallocatedPacketRing, SatinDoorbellTransport, ZeroCopyPacketRing,
+    DoorbellSubmitReceipt, HostSatinDoorbell, MAX_RING_CAPACITY, PACKET_RING_SLOT_BYTES,
+    PacketRingStats, PacketSlot, PreallocatedPacketRing, SatinDoorbellTransport, TransportError,
+    TransportExecutionMode, ZeroCopyPacketRing,
 };
 pub use sexos_runtime::{
     CoreAssignment, CorePinningPlan, CoreRole, DirectStorageError, DirectStorageLendTransport,
@@ -337,13 +338,19 @@ impl DirtyRect {
         }
     }
 
-    /// Merge two rectangles into their minimal bounding union.
+    /// Merge two rectangles into their minimal bounding union without integer overflow.
     #[must_use]
     pub fn union(&self, other: &Self) -> Self {
         let x1 = self.x.min(other.x);
         let y1 = self.y.min(other.y);
-        let x2 = (self.x + self.width).max(other.x + other.width);
-        let y2 = (self.y + self.height).max(other.y + other.height);
+        let x2 = self
+            .x
+            .saturating_add(self.width)
+            .max(other.x.saturating_add(other.width));
+        let y2 = self
+            .y
+            .saturating_add(self.height)
+            .max(other.y.saturating_add(other.height));
         Self {
             x: x1,
             y: y1,
@@ -351,6 +358,58 @@ impl DirtyRect {
             height: y2.saturating_sub(y1),
         }
     }
+}
+
+/// Maximum scanout width or height accepted by [`SexOsScanoutSurface`] (16K pixels per axis).
+pub const MAX_SCANOUT_DIM: u32 = 16_384;
+
+/// Maximum RGBA8 scanout backing allocation (64 MiB = 16,777,216 pixels) preventing OOM DoS.
+pub const MAX_SCANOUT_BYTES: usize = 64 * 1024 * 1024;
+
+/// Errors returned by [`SexOsScanoutSurface::try_new`] when dimensions violate safety bounds.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, thiserror::Error)]
+pub enum ScanoutSurfaceError {
+    #[error("scanout dimensions {width}x{height} must be in 1..={MAX_SCANOUT_DIM}")]
+    DimensionOutOfBounds { width: u32, height: u32 },
+    #[error(
+        "scanout buffer for {width}x{height} ({bytes} bytes) exceeds cap of {MAX_SCANOUT_BYTES} bytes"
+    )]
+    ByteBudgetExceeded {
+        width: u32,
+        height: u32,
+        bytes: usize,
+    },
+    #[error("scanout byte-size calculation overflowed for {width}x{height}")]
+    SizeOverflow { width: u32, height: u32 },
+}
+
+fn checked_scanout_layout(width: u32, height: u32) -> Result<(u32, u32, usize, usize), ScanoutSurfaceError> {
+    if width == 0 || height == 0 || width > MAX_SCANOUT_DIM || height > MAX_SCANOUT_DIM {
+        return Err(ScanoutSurfaceError::DimensionOutOfBounds { width, height });
+    }
+    let pitch = (width as usize)
+        .checked_mul(4)
+        .ok_or(ScanoutSurfaceError::SizeOverflow { width, height })?;
+    let total_bytes = pitch
+        .checked_mul(height as usize)
+        .ok_or(ScanoutSurfaceError::SizeOverflow { width, height })?;
+    if total_bytes > MAX_SCANOUT_BYTES {
+        return Err(ScanoutSurfaceError::ByteBudgetExceeded {
+            width,
+            height,
+            bytes: total_bytes,
+        });
+    }
+    Ok((width, height, pitch, total_bytes))
+}
+
+fn clamp_scanout_layout(width: u32, height: u32) -> (u32, u32, usize, usize) {
+    let w = width.clamp(1, MAX_SCANOUT_DIM);
+    let pitch = (w as usize).checked_mul(4).unwrap_or(4);
+    let max_h_for_budget = (MAX_SCANOUT_BYTES / pitch).clamp(1, MAX_SCANOUT_DIM as usize) as u32;
+    let h = height.clamp(1, max_h_for_budget);
+    let total_bytes = pitch.checked_mul(h as usize).unwrap_or(pitch);
+    (w, h, pitch, total_bytes)
 }
 
 /// Silk desktop window resize handshake tracking.
@@ -386,13 +445,27 @@ pub struct SexOsScanoutSurface {
 }
 
 impl SexOsScanoutSurface {
+    /// Fallible constructor enforcing `1..=MAX_SCANOUT_DIM` and `MAX_SCANOUT_BYTES` with
+    /// checked arithmetic so `pixels.len() == pitch * height` holds unconditionally.
+    pub fn try_new(width: u32, height: u32) -> Result<Self, ScanoutSurfaceError> {
+        let (w, h, pitch, total_bytes) = checked_scanout_layout(width, height)?;
+        Ok(Self {
+            width: w,
+            height: h,
+            pitch,
+            pixels: vec![0; total_bytes],
+            dirty_rect: Some(DirtyRect::new(0, 0, w, h)),
+            handshake: SilkResizeHandshake::default(),
+        })
+    }
+
     /// Create a new scanout surface of given width and height (RGBA8: 4 bytes per pixel).
+    ///
+    /// Dimensions are clamped to `1..=MAX_SCANOUT_DIM` and the `MAX_SCANOUT_BYTES` budget using
+    /// overflow-checked arithmetic so `pixels.len() == pitch * height` is an unbreakable invariant.
     #[must_use]
     pub fn new(width: u32, height: u32) -> Self {
-        let w = width.max(1);
-        let h = height.max(1);
-        let pitch = (w as usize) * 4;
-        let total_bytes = pitch * (h as usize);
+        let (w, h, pitch, total_bytes) = clamp_scanout_layout(width, height);
         Self {
             width: w,
             height: h,
@@ -480,25 +553,35 @@ impl SexOsScanoutSurface {
     }
 
     /// Request a window resize from the Silk compositor.
+    ///
+    /// Pending dimensions are clamped to safe scanout bounds so `ack_silk_resize` can never
+    /// overflow or exceed `MAX_SCANOUT_BYTES`.
     pub fn request_silk_resize(&mut self, new_width: u32, new_height: u32) {
-        self.handshake.pending_width = new_width.max(1);
-        self.handshake.pending_height = new_height.max(1);
-        self.handshake.request_generation += 1;
+        let (w, h, _, _) = clamp_scanout_layout(new_width, new_height);
+        self.handshake.pending_width = w;
+        self.handshake.pending_height = h;
+        self.handshake.request_generation = self.handshake.request_generation.saturating_add(1);
     }
 
-    /// Acknowledge the pending resize request, reallocating the framebuffer.
+    /// Acknowledge the pending resize request, reallocating the framebuffer safely.
     pub fn ack_silk_resize(&mut self) {
         if !self.handshake.is_pending() {
             return;
         }
 
-        self.width = self.handshake.pending_width;
-        self.height = self.handshake.pending_height;
-        self.pitch = (self.width as usize) * 4;
-        let total_bytes = self.pitch * (self.height as usize);
-        self.pixels.resize(total_bytes, 0);
-        self.pixels.fill(0);
+        let (w, h, pitch, total_bytes) =
+            clamp_scanout_layout(self.handshake.pending_width, self.handshake.pending_height);
+        self.width = w;
+        self.height = h;
+        self.pitch = pitch;
+        if self.pixels.len() == total_bytes {
+            self.pixels.fill(0);
+        } else {
+            self.pixels = vec![0; total_bytes];
+        }
 
+        self.handshake.pending_width = w;
+        self.handshake.pending_height = h;
         self.handshake.acked_generation = self.handshake.request_generation;
         self.mark_all_dirty();
     }
@@ -509,8 +592,16 @@ impl SexOsScanoutSurface {
             return;
         }
 
-        let offset = (y as usize) * self.pitch + (x as usize) * 4;
-        self.pixels[offset..offset + 4].copy_from_slice(&rgba);
+        let Some(offset) = (y as usize)
+            .checked_mul(self.pitch)
+            .and_then(|row| (x as usize).checked_mul(4).and_then(|col| row.checked_add(col)))
+        else {
+            return;
+        };
+        let Some(dst) = self.pixels.get_mut(offset..offset + 4) else {
+            return;
+        };
+        dst.copy_from_slice(&rgba);
         self.mark_dirty(DirtyRect::new(x, y, 1, 1));
     }
 
@@ -521,9 +612,12 @@ impl SexOsScanoutSurface {
             return None;
         }
 
-        let offset = (y as usize) * self.pitch + (x as usize) * 4;
+        let offset = (y as usize)
+            .checked_mul(self.pitch)
+            .and_then(|row| (x as usize).checked_mul(4).and_then(|col| row.checked_add(col)))?;
+        let src = self.pixels.get(offset..offset + 4)?;
         let mut rgba = [0u8; 4];
-        rgba.copy_from_slice(&self.pixels[offset..offset + 4]);
+        rgba.copy_from_slice(src);
         Some(rgba)
     }
 
@@ -955,5 +1049,77 @@ mod tests {
         cursor.shape = CursorShape::Crosshair;
         assert_eq!(cursor.mode, CursorMode::Captured);
         assert_eq!(cursor.shape, CursorShape::Crosshair);
+    }
+
+    #[test]
+    fn scanout_surface_adversarial_dimensions_zero_panics_and_invariant() {
+        let edges: [u32; 5] = [0, 1, 65_536, 1 << 31, u32::MAX];
+        for &w in &edges {
+            for &h in &edges {
+                let mut surface = SexOsScanoutSurface::new(w, h);
+                assert!(surface.width() >= 1 && surface.width() <= MAX_SCANOUT_DIM);
+                assert!(surface.height() >= 1 && surface.height() <= MAX_SCANOUT_DIM);
+                assert_eq!(surface.pitch(), (surface.width() as usize) * 4);
+                assert_eq!(
+                    surface.buffer().len(),
+                    surface.pitch() * (surface.height() as usize)
+                );
+                assert!(surface.buffer().len() <= MAX_SCANOUT_BYTES);
+
+                // Pixel access at valid corners and adversarial OOB coords must never panic
+                let pixel = [0xAA, 0xBB, 0xCC, 0xDD];
+                let last_x = surface.width() - 1;
+                let last_y = surface.height() - 1;
+                surface.put_pixel(0, 0, pixel);
+                assert_eq!(surface.get_pixel(0, 0), Some(pixel));
+                surface.put_pixel(last_x, last_y, pixel);
+                assert_eq!(surface.get_pixel(last_x, last_y), Some(pixel));
+                surface.put_pixel(u32::MAX, u32::MAX, pixel);
+                assert_eq!(surface.get_pixel(u32::MAX, u32::MAX), None);
+            }
+        }
+
+        // Silk resize handshake under adversarial dimensions preserves exact buffer invariant
+        let mut surface = SexOsScanoutSurface::new(4, 4);
+        for &w in &edges {
+            for &h in &edges {
+                surface.request_silk_resize(w, h);
+                surface.ack_silk_resize();
+                assert_eq!(surface.pitch(), (surface.width() as usize) * 4);
+                assert_eq!(
+                    surface.buffer().len(),
+                    surface.pitch() * (surface.height() as usize)
+                );
+                assert!(surface.buffer().len() <= MAX_SCANOUT_BYTES);
+            }
+        }
+
+        // Fallible try_new rejects out-of-bounds and budget-exceeding sizes cleanly
+        assert!(matches!(
+            SexOsScanoutSurface::try_new(0, 10),
+            Err(ScanoutSurfaceError::DimensionOutOfBounds { .. })
+        ));
+        assert!(matches!(
+            SexOsScanoutSurface::try_new(MAX_SCANOUT_DIM + 1, 1),
+            Err(ScanoutSurfaceError::DimensionOutOfBounds { .. })
+        ));
+        assert!(matches!(
+            SexOsScanoutSurface::try_new(1 << 31, 1),
+            Err(ScanoutSurfaceError::DimensionOutOfBounds { .. })
+        ));
+        assert!(matches!(
+            SexOsScanoutSurface::try_new(MAX_SCANOUT_DIM, MAX_SCANOUT_DIM),
+            Err(ScanoutSurfaceError::ByteBudgetExceeded { .. })
+        ));
+        assert!(SexOsScanoutSurface::try_new(MAX_SCANOUT_DIM, 1).is_ok());
+
+        // DirtyRect::union never overflows on u32::MAX coordinates/extents
+        let a = DirtyRect::new(u32::MAX - 5, u32::MAX - 5, 100, 100);
+        let b = DirtyRect::new(10, 20, u32::MAX, u32::MAX);
+        let merged = a.union(&b);
+        assert_eq!(merged.x, 10);
+        assert_eq!(merged.y, 20);
+        assert_eq!(merged.width, u32::MAX - 10);
+        assert_eq!(merged.height, u32::MAX - 20);
     }
 }

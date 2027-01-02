@@ -12,7 +12,8 @@
 use std::time::Instant;
 
 use foreplay_platform::{
-    HostTarget, PACKET_RING_SLOT_BYTES, PacketRingStats, PreallocatedPacketRing, ZeroCopyPacketRing,
+    HostTarget, PACKET_RING_SLOT_BYTES, PacketRingStats, PacketSlot, PreallocatedPacketRing,
+    ZeroCopyPacketRing,
 };
 
 use crate::relay::BitsetSpatialInterest;
@@ -437,6 +438,19 @@ impl SurvivalTickServer {
         }
     }
 
+    /// Pop the next flushed packet from the host-model TX sink without heap allocation.
+    #[inline]
+    pub fn pop_flushed_tx(&mut self, out: &mut PacketSlot) -> bool {
+        self.packet_ring.pop_flushed_tx(out)
+    }
+
+    /// Consume all flushed packets waiting in the host-model TX sink in O(1) without allocating
+    /// or copying payloads. Returns the number of packets drained.
+    #[inline]
+    pub fn drain_flushed_tx(&mut self) -> usize {
+        self.packet_ring.drain_flushed_tx()
+    }
+
     /// Cumulative packet ring telemetry.
     #[inline]
     #[must_use]
@@ -513,6 +527,8 @@ mod tests {
                 receipt.frames_encoded * COMPACT_FRAME_V2_BYTES
             );
             assert!(receipt.tx_packets > 0);
+            // Drain the host-model TX sink each tick so backpressure never stalls delivery.
+            assert_eq!(server.drain_flushed_tx(), receipt.tx_packets);
 
             total_frames += receipt.frames_encoded;
             total_bytes += receipt.tx_bytes;
@@ -521,6 +537,7 @@ mod tests {
         assert_eq!(total_bytes, total_frames * 18);
         assert_eq!(server.ring_stats().syscalls_invoked, 0);
         assert_eq!(server.ring_stats().dropped_full, 0);
+        assert_eq!(server.ring_stats().backpressure_events, 0);
     }
 
     #[test]

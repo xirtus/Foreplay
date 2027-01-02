@@ -10,6 +10,37 @@ use thiserror::Error;
 /// Maximum inline datagram payload for a pre-allocated zero-copy ring slot (fits standard MTU).
 pub const PACKET_RING_SLOT_BYTES: usize = 1280;
 
+/// Maximum pre-allocated ring capacity (power of two) guarding against `.next_power_of_two()`
+/// overflow and unbounded OOM allocations.
+pub const MAX_RING_CAPACITY: usize = 16_384;
+
+#[inline]
+fn clamp_ring_capacity(capacity: usize) -> usize {
+    capacity
+        .clamp(8, MAX_RING_CAPACITY)
+        .checked_next_power_of_two()
+        .unwrap_or(MAX_RING_CAPACITY)
+}
+
+/// Execution mode separating deterministic host-model transports from live hardware drivers.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
+pub enum TransportExecutionMode {
+    /// Deterministic in-process host model: TX flushes drain into an inspectable loopback/sink
+    /// queue and doorbell submissions record into the shadow GPFIFO ring.
+    #[default]
+    DeterministicHostModel,
+    /// Live NIC/GPU hardware mode: fails closed with [`TransportError::UnboundHardwareDriver`]
+    /// until a real OS/hardware ring driver is bound.
+    LiveHardware,
+}
+
+/// Typed error returned by fallible ring and doorbell transport operations.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Error)]
+pub enum TransportError {
+    #[error("live hardware transport operation requested without a bound hardware driver")]
+    UnboundHardwareDriver,
+}
+
 /// 4-byte magic prefix for framed ring transport wire packets (`FPRG`).
 pub const RING_FRAME_MAGIC: [u8; 4] = *b"FPRG";
 
@@ -114,6 +145,15 @@ impl PacketSlot {
         self.len = bytes.len() as u16;
         self.payload[..bytes.len()].copy_from_slice(bytes);
         true
+    }
+
+    /// Copies only the active header and payload prefix from `src` into `self` with zero allocation.
+    #[inline]
+    pub fn copy_active_from(&mut self, src: &Self) {
+        let len = usize::from(src.len).min(PACKET_RING_SLOT_BYTES);
+        self.peer_id = src.peer_id;
+        self.len = len as u16;
+        self.payload[..len].copy_from_slice(&src.payload[..len]);
     }
 
     /// Encode this slot into a caller-provided wire buffer with a 16-byte integrity header
@@ -238,9 +278,13 @@ pub trait ZeroCopyPacketRing {
 #[derive(Clone, Debug)]
 pub struct PreallocatedPacketRing {
     host: HostTarget,
+    mode: TransportExecutionMode,
     tx_ring: Vec<PacketSlot>,
     tx_head: usize,
     tx_tail: usize,
+    tx_sink_ring: Vec<PacketSlot>,
+    tx_sink_head: usize,
+    tx_sink_tail: usize,
     rx_ring: Vec<PacketSlot>,
     rx_head: usize,
     rx_tail: usize,
@@ -249,21 +293,43 @@ pub struct PreallocatedPacketRing {
 }
 
 impl PreallocatedPacketRing {
-    /// Create a pre-allocated ring with `capacity` rounded up to a power of two (min 8).
+    /// Create a pre-allocated deterministic host-model ring with `capacity` rounded up to a power
+    /// of two (clamped to `8..=MAX_RING_CAPACITY`).
     #[must_use]
     pub fn new(host: HostTarget, capacity: usize) -> Self {
-        let cap = capacity.max(8).next_power_of_two();
+        Self::new_with_mode(host, capacity, TransportExecutionMode::DeterministicHostModel)
+    }
+
+    /// Create a pre-allocated ring with an explicit [`TransportExecutionMode`].
+    #[must_use]
+    pub fn new_with_mode(
+        host: HostTarget,
+        capacity: usize,
+        mode: TransportExecutionMode,
+    ) -> Self {
+        let cap = clamp_ring_capacity(capacity);
         Self {
             host,
+            mode,
             tx_ring: vec![PacketSlot::default(); cap],
             tx_head: 0,
             tx_tail: 0,
+            tx_sink_ring: vec![PacketSlot::default(); cap],
+            tx_sink_head: 0,
+            tx_sink_tail: 0,
             rx_ring: vec![PacketSlot::default(); cap],
             rx_head: 0,
             rx_tail: 0,
             mask: cap - 1,
             stats: PacketRingStats::default(),
         }
+    }
+
+    /// Active execution mode for this ring.
+    #[inline]
+    #[must_use]
+    pub const fn execution_mode(&self) -> TransportExecutionMode {
+        self.mode
     }
 
     /// Ring capacity (number of slots).
@@ -278,6 +344,92 @@ impl PreallocatedPacketRing {
     #[must_use]
     pub fn pending_tx(&self) -> usize {
         self.tx_tail.wrapping_sub(self.tx_head)
+    }
+
+    /// Number of flushed TX packets currently queued in the inspectable host-model sink.
+    #[inline]
+    #[must_use]
+    pub fn pending_tx_sink(&self) -> usize {
+        self.tx_sink_tail.wrapping_sub(self.tx_sink_head)
+    }
+
+    /// Pop the next packet drained by [`Self::flush_tx`] / [`Self::flush_tx_checked`] from the
+    /// inspectable host-model TX sink without heap allocation.
+    #[inline]
+    pub fn pop_flushed_tx(&mut self, out: &mut PacketSlot) -> bool {
+        if self.pending_tx_sink() == 0 {
+            return false;
+        }
+        let idx = self.tx_sink_head & self.mask;
+        out.copy_active_from(&self.tx_sink_ring[idx]);
+        self.tx_sink_head = self.tx_sink_head.wrapping_add(1);
+        true
+    }
+
+    /// Consume all flushed packets waiting in the inspectable host-model TX sink in O(1) without
+    /// allocating or copying payloads. Returns the number of packets drained.
+    #[inline]
+    pub fn drain_flushed_tx(&mut self) -> usize {
+        let count = self.pending_tx_sink();
+        self.tx_sink_head = self.tx_sink_tail;
+        count
+    }
+
+    /// Fallible TX flush that fails closed with [`TransportError::UnboundHardwareDriver`] in
+    /// [`TransportExecutionMode::LiveHardware`] mode instead of silently discarding packets.
+    ///
+    /// In [`TransportExecutionMode::DeterministicHostModel`] mode, drains queued TX packets into
+    /// the inspectable loopback/sink ring until either the TX ring is empty or the sink is full.
+    /// When the sink is full, draining stops (backpressure), remaining packets stay pending in
+    /// the TX ring, `backpressure_events` is incremented, and no undelivered sink packet is
+    /// overwritten. Returns the exact number of packets moved into the sink.
+    pub fn flush_tx_checked(&mut self) -> Result<usize, TransportError> {
+        if self.mode == TransportExecutionMode::LiveHardware {
+            return Err(TransportError::UnboundHardwareDriver);
+        }
+        if self.pending_tx() == 0 {
+            return Ok(0);
+        }
+        let cap = self.tx_sink_ring.len();
+        let mut flushed = 0usize;
+        while self.tx_head != self.tx_tail {
+            if self.pending_tx_sink() >= cap {
+                self.stats.backpressure_events += 1;
+                break;
+            }
+            let src_idx = self.tx_head & self.mask;
+            let dst_idx = self.tx_sink_tail & self.mask;
+            self.tx_sink_ring[dst_idx].copy_active_from(&self.tx_ring[src_idx]);
+            self.tx_sink_tail = self.tx_sink_tail.wrapping_add(1);
+            self.tx_head = self.tx_head.wrapping_add(1);
+            flushed += 1;
+        }
+        if flushed > 0 && !self.host.is_sexos() {
+            self.stats.syscalls_invoked += 1;
+        }
+        Ok(flushed)
+    }
+
+    /// Flush queued TX packets and loop them back into the RX ring in deterministic host-model
+    /// mode (failing closed in live hardware mode). Returns the number of packets delivered to RX.
+    /// Leaves undelivered sink packets untouched when the RX ring is full.
+    pub fn loopback_tx_to_rx(&mut self) -> Result<usize, TransportError> {
+        let _ = self.flush_tx_checked()?;
+        let mut delivered = 0usize;
+        let mut slot = PacketSlot::default();
+        while self.pending_rx() < self.rx_ring.len() && self.pop_flushed_tx(&mut slot) {
+            if self.push_rx_loopback(slot.peer_id, slot.as_slice()) {
+                delivered += 1;
+            }
+        }
+        Ok(delivered)
+    }
+
+    /// Whether the host-model TX sink ring is currently full (backpressured).
+    #[inline]
+    #[must_use]
+    pub fn is_tx_sink_backpressured(&self) -> bool {
+        self.pending_tx_sink() >= self.tx_sink_ring.len()
     }
 
     /// Number of pending RX packets awaiting consumption.
@@ -381,18 +533,7 @@ impl ZeroCopyPacketRing for PreallocatedPacketRing {
     }
 
     fn flush_tx(&mut self) -> usize {
-        let count = self.pending_tx();
-        if count == 0 {
-            return 0;
-        }
-        // Advance consumer head in O(1); on SexOS user-mode NIC ring this is a single
-        // MMIO tail-register write (0 kernel syscalls). On desktop hosts, batched sendmmsg
-        // counts as 1 syscall per flush batch.
-        self.tx_head = self.tx_tail;
-        if !self.host.is_sexos() {
-            self.stats.syscalls_invoked += 1;
-        }
-        count
+        self.flush_tx_checked().unwrap_or(0)
     }
 
     #[inline]
@@ -459,6 +600,7 @@ pub trait SatinDoorbellTransport {
 #[derive(Clone, Debug)]
 pub struct HostSatinDoorbell {
     host: HostTarget,
+    mode: TransportExecutionMode,
     gpfifo_shadow: Vec<u64>,
     last_gp_put: u32,
     last_doorbell_token: u32,
@@ -467,18 +609,76 @@ pub struct HostSatinDoorbell {
 }
 
 impl HostSatinDoorbell {
-    /// Create a Satin doorbell transport with `ring_entries` power-of-two GPFIFO slots.
+    /// Create a deterministic host-model Satin doorbell transport with `ring_entries` power-of-two
+    /// GPFIFO slots (clamped to `8..=MAX_RING_CAPACITY`).
     #[must_use]
     pub fn new(host: HostTarget, ring_entries: usize) -> Self {
-        let cap = ring_entries.max(8).next_power_of_two();
+        Self::new_with_mode(
+            host,
+            ring_entries,
+            TransportExecutionMode::DeterministicHostModel,
+        )
+    }
+
+    /// Create a Satin doorbell transport with an explicit [`TransportExecutionMode`].
+    #[must_use]
+    pub fn new_with_mode(
+        host: HostTarget,
+        ring_entries: usize,
+        mode: TransportExecutionMode,
+    ) -> Self {
+        let cap = clamp_ring_capacity(ring_entries);
         Self {
             host,
+            mode,
             gpfifo_shadow: vec![0u64; cap],
             last_gp_put: 0,
             last_doorbell_token: 0,
             total_submits: 0,
             total_syscalls: 0,
         }
+    }
+
+    /// Active execution mode for this doorbell transport.
+    #[inline]
+    #[must_use]
+    pub const fn execution_mode(&self) -> TransportExecutionMode {
+        self.mode
+    }
+
+    /// Number of GPFIFO shadow slots allocated for this doorbell transport.
+    #[inline]
+    #[must_use]
+    pub fn capacity(&self) -> usize {
+        self.gpfifo_shadow.len()
+    }
+
+    /// Fallible doorbell submission that fails closed with
+    /// [`TransportError::UnboundHardwareDriver`] in [`TransportExecutionMode::LiveHardware`] mode.
+    pub fn try_ring_doorbell(
+        &mut self,
+        slot_index: u32,
+        next_gp_put: u32,
+        gpfifo_entry: u64,
+        work_submit_token: u32,
+    ) -> Result<DoorbellSubmitReceipt, TransportError> {
+        if self.mode == TransportExecutionMode::LiveHardware {
+            return Err(TransportError::UnboundHardwareDriver);
+        }
+        let idx = (slot_index as usize) & (self.gpfifo_shadow.len() - 1);
+        self.gpfifo_shadow[idx] = gpfifo_entry;
+        self.last_gp_put = next_gp_put;
+        self.last_doorbell_token = work_submit_token;
+        self.total_submits += 1;
+        let syscalls = if self.host.is_sexos() { 0 } else { 1 };
+        self.total_syscalls += syscalls;
+        Ok(DoorbellSubmitReceipt {
+            gp_put: next_gp_put,
+            doorbell_token: work_submit_token,
+            gpfifo_entry,
+            syscalls_invoked: syscalls,
+            host: self.host,
+        })
     }
 
     /// Inspect the shadow GPFIFO entry written at `slot_index`.
@@ -515,19 +715,15 @@ impl SatinDoorbellTransport for HostSatinDoorbell {
         gpfifo_entry: u64,
         work_submit_token: u32,
     ) -> DoorbellSubmitReceipt {
-        let idx = (slot_index as usize) & (self.gpfifo_shadow.len() - 1);
-        self.gpfifo_shadow[idx] = gpfifo_entry;
-        self.last_gp_put = next_gp_put;
-        self.last_doorbell_token = work_submit_token;
-        self.total_submits += 1;
-        let syscalls = if self.host.is_sexos() { 0 } else { 1 };
-        self.total_syscalls += syscalls;
-        DoorbellSubmitReceipt {
-            gp_put: next_gp_put,
-            doorbell_token: work_submit_token,
-            gpfifo_entry,
-            syscalls_invoked: syscalls,
-            host: self.host,
+        match self.try_ring_doorbell(slot_index, next_gp_put, gpfifo_entry, work_submit_token) {
+            Ok(receipt) => receipt,
+            Err(_) => DoorbellSubmitReceipt {
+                gp_put: self.last_gp_put,
+                doorbell_token: self.last_doorbell_token,
+                gpfifo_entry: 0,
+                syscalls_invoked: 0,
+                host: self.host,
+            },
         }
     }
 
@@ -708,5 +904,170 @@ mod tests {
         assert_eq!(stats_a.tx_packets, 8);
         assert_eq!(stats_a.rx_packets, 8);
         assert_eq!(stats_a.syscalls_invoked, 0);
+    }
+
+    #[test]
+    fn ring_transport_adversarial_capacities_guard_overflow_and_oom() {
+        let caps: [usize; 6] = [0, 1, 7, 65_536, 1 << 31, usize::MAX];
+        for &cap in &caps {
+            let ring = PreallocatedPacketRing::new(HostTarget::SexOsSilkUserspace, cap);
+            assert!(ring.capacity().is_power_of_two());
+            assert!((8..=MAX_RING_CAPACITY).contains(&ring.capacity()));
+
+            let doorbell = HostSatinDoorbell::new(HostTarget::SexOsSilkUserspace, cap);
+            assert!(doorbell.capacity().is_power_of_two());
+            assert!((8..=MAX_RING_CAPACITY).contains(&doorbell.capacity()));
+        }
+    }
+
+    #[test]
+    fn ring_transport_host_model_delivers_100_percent_tx_bytes_and_live_mode_fails_closed() {
+        // 1. DeterministicHostModel: flush_tx delivers 100% of bytes into inspectable sink
+        let mut ring = PreallocatedPacketRing::new(HostTarget::SexOsSilkUserspace, 16);
+        assert_eq!(
+            ring.execution_mode(),
+            TransportExecutionMode::DeterministicHostModel
+        );
+        let max_payload = vec![0x5Au8; PACKET_RING_SLOT_BYTES];
+        let payloads: [(u16, &[u8]); 4] = [
+            (1, b""),
+            (7, b"foreplay-ring-delivery"),
+            (42, &[0xDE, 0xAD, 0xBE, 0xEF, 0x01, 0x02]),
+            (99, &max_payload),
+        ];
+        for &(peer, bytes) in &payloads {
+            assert!(ring.enqueue_tx(peer, bytes));
+        }
+        assert_eq!(ring.pending_tx(), 4);
+        assert_eq!(ring.flush_tx_checked(), Ok(4));
+        assert_eq!(ring.pending_tx(), 0);
+        assert_eq!(ring.pending_tx_sink(), 4);
+
+        let mut out = PacketSlot::default();
+        for &(expected_peer, expected_bytes) in &payloads {
+            assert!(ring.pop_flushed_tx(&mut out));
+            assert_eq!(out.peer_id, expected_peer);
+            assert_eq!(out.as_slice(), expected_bytes);
+        }
+        assert!(!ring.pop_flushed_tx(&mut out));
+
+        // Loopback helper delivers TX straight through to RX intact
+        assert!(ring.enqueue_tx(11, b"loopback-roundtrip"));
+        assert_eq!(ring.loopback_tx_to_rx(), Ok(1));
+        assert!(ring.pop_rx(&mut out));
+        assert_eq!(out.peer_id, 11);
+        assert_eq!(out.as_slice(), b"loopback-roundtrip");
+
+        // 2. LiveHardware mode: fails closed without discarding queued TX packets
+        let mut live_ring = PreallocatedPacketRing::new_with_mode(
+            HostTarget::SexOsSilkUserspace,
+            16,
+            TransportExecutionMode::LiveHardware,
+        );
+        assert_eq!(
+            live_ring.execution_mode(),
+            TransportExecutionMode::LiveHardware
+        );
+        assert!(live_ring.enqueue_tx(5, b"must-not-vanish"));
+        assert_eq!(
+            live_ring.flush_tx_checked(),
+            Err(TransportError::UnboundHardwareDriver)
+        );
+        assert_eq!(live_ring.flush_tx(), 0);
+        assert_eq!(
+            live_ring.pending_tx(),
+            1,
+            "live mode must not silently discard queued TX packets"
+        );
+        assert_eq!(live_ring.pending_tx_sink(), 0);
+        assert_eq!(
+            live_ring.loopback_tx_to_rx(),
+            Err(TransportError::UnboundHardwareDriver)
+        );
+
+        // 3. HostSatinDoorbell LiveHardware mode fails closed without mutating shadow state
+        let mut live_doorbell = HostSatinDoorbell::new_with_mode(
+            HostTarget::SexOsSilkUserspace,
+            32,
+            TransportExecutionMode::LiveHardware,
+        );
+        assert_eq!(
+            live_doorbell.execution_mode(),
+            TransportExecutionMode::LiveHardware
+        );
+        assert_eq!(
+            live_doorbell.try_ring_doorbell(0, 1, 0xABCD_1234, 0x42),
+            Err(TransportError::UnboundHardwareDriver)
+        );
+        assert_eq!(live_doorbell.total_submits(), 0);
+        assert_eq!(live_doorbell.shadow_entry(0), Some(0));
+    }
+
+    #[test]
+    fn ring_transport_applies_backpressure_instead_of_overwriting_undelivered_tx() {
+        let mut ring = PreallocatedPacketRing::new(HostTarget::SexOsSilkUserspace, 8);
+        assert_eq!(ring.capacity(), 8);
+
+        for peer in 0u16..8 {
+            let payload = [peer as u8; 4];
+            assert!(ring.enqueue_tx(peer, &payload));
+        }
+        assert_eq!(ring.flush_tx_checked(), Ok(8));
+        assert_eq!(ring.pending_tx(), 0);
+        assert_eq!(ring.pending_tx_sink(), 8);
+        assert!(ring.is_tx_sink_backpressured());
+
+        // Flush peer 8 before draining the sink: must apply backpressure with zero overwrite.
+        assert!(ring.enqueue_tx(8, &[8u8; 4]));
+        assert_eq!(ring.flush_tx_checked(), Ok(0));
+        assert_eq!(
+            ring.pending_tx(),
+            1,
+            "peer 8 must stay pending when the sink is full"
+        );
+        assert_eq!(ring.pending_tx_sink(), 8);
+        assert_eq!(ring.stats().backpressure_events, 1);
+
+        // Drain the sink: peers 0..8 must arrive intact in FIFO order.
+        let mut out = PacketSlot::default();
+        for expected_peer in 0u16..8 {
+            assert!(ring.pop_flushed_tx(&mut out));
+            assert_eq!(out.peer_id, expected_peer);
+            assert_eq!(out.as_slice(), &[expected_peer as u8; 4]);
+        }
+        assert!(!ring.pop_flushed_tx(&mut out));
+        assert!(!ring.is_tx_sink_backpressured());
+
+        // Now flushing succeeds and delivers peer 8 without loss.
+        assert_eq!(ring.flush_tx_checked(), Ok(1));
+        assert_eq!(ring.pending_tx(), 0);
+        assert!(ring.pop_flushed_tx(&mut out));
+        assert_eq!(out.peer_id, 8);
+        assert_eq!(out.as_slice(), &[8u8; 4]);
+
+        // Partial flush: sink holds 6, TX holds 4 -> drains exactly 2, leaves 2 pending.
+        for peer in 10u16..16 {
+            assert!(ring.enqueue_tx(peer, &[peer as u8]));
+        }
+        assert_eq!(ring.flush_tx_checked(), Ok(6));
+        for peer in 16u16..20 {
+            assert!(ring.enqueue_tx(peer, &[peer as u8]));
+        }
+        assert_eq!(ring.flush_tx_checked(), Ok(2));
+        assert_eq!(ring.pending_tx(), 2);
+        assert_eq!(ring.pending_tx_sink(), 8);
+        assert_eq!(ring.stats().backpressure_events, 2);
+
+        for expected_peer in 10u16..18 {
+            assert!(ring.pop_flushed_tx(&mut out));
+            assert_eq!(out.peer_id, expected_peer);
+            assert_eq!(out.as_slice(), &[expected_peer as u8]);
+        }
+        assert_eq!(ring.flush_tx_checked(), Ok(2));
+        for expected_peer in 18u16..20 {
+            assert!(ring.pop_flushed_tx(&mut out));
+            assert_eq!(out.peer_id, expected_peer);
+            assert_eq!(out.as_slice(), &[expected_peer as u8]);
+        }
     }
 }
