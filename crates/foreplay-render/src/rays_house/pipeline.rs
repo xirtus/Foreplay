@@ -7783,6 +7783,9 @@ impl RayPipeline {
     ) -> Result<Vec<CausalSurfaceEvalAux>, RenderHardwareError> {
         let count = (tw as usize) * (th as usize);
         let bytes = (count * std::mem::size_of::<CausalSurfaceEvalAux>()) as u64;
+        if bytes == 0 {
+            return Ok(Vec::new());
+        }
         self.pool.ensure_readback(device, "cm_aux_rb", bytes);
         let mut enc = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
             label: Some("cm_aux_rb_enc"),
@@ -7796,22 +7799,7 @@ impl RayPipeline {
         );
         queue.submit(Some(enc.finish()));
         let rb = self.pool.buffer("cm_aux_rb");
-        let slice = rb.slice(0..bytes);
-        let (tx, rx) = std::sync::mpsc::channel();
-        slice.map_async(wgpu::MapMode::Read, move |r| {
-            let _ = tx.send(r);
-        });
-        let _ = device.poll(wgpu::PollType::wait_indefinitely());
-        rx.recv()
-            .map_err(|e| RenderHardwareError::Execution(format!("cm_aux_rb recv: {e}")))?
-            .map_err(|e| RenderHardwareError::Execution(format!("cm_aux_rb map: {e}")))?;
-        let range = slice
-            .get_mapped_range()
-            .map_err(|e| RenderHardwareError::Execution(format!("cm_aux_rb range: {e}")))?;
-        let out: Vec<CausalSurfaceEvalAux> = bytemuck::cast_slice(&range).to_vec();
-        drop(range);
-        rb.unmap();
-        Ok(out)
+        readback_mapped_pod_vec::<CausalSurfaceEvalAux>(device, rb, bytes, "cm_aux_rb")
     }
 
     /// Read accepted Gaussian intersections from the last frame in trace-resolution order.
@@ -7835,24 +7823,7 @@ impl RayPipeline {
         let readback = self.pool.buffer("cm_gaussian_depth_rb");
         enc.copy_buffer_to_buffer(self.pool.buffer("cm_gaussian_depth"), 0, readback, 0, bytes);
         queue.submit(Some(enc.finish()));
-        let slice = readback.slice(0..bytes);
-        let (tx, rx) = std::sync::mpsc::channel();
-        slice.map_async(wgpu::MapMode::Read, move |r| {
-            let _ = tx.send(r);
-        });
-        let _ = device.poll(wgpu::PollType::wait_indefinitely());
-        rx.recv()
-            .map_err(|e| RenderHardwareError::Execution(format!("cm_gaussian_depth_rb recv: {e}")))?
-            .map_err(|e| {
-                RenderHardwareError::Execution(format!("cm_gaussian_depth_rb map: {e}"))
-            })?;
-        let range = slice.get_mapped_range().map_err(|e| {
-            RenderHardwareError::Execution(format!("cm_gaussian_depth_rb range: {e}"))
-        })?;
-        let out = bytemuck::cast_slice(&range).to_vec();
-        drop(range);
-        readback.unmap();
-        Ok(out)
+        readback_mapped_pod_vec::<[f32; 4]>(device, readback, bytes, "cm_gaussian_depth_rb")
     }
 
     pub(crate) fn causal_gaussian_depth_samples(
@@ -8063,26 +8034,12 @@ impl RayPipeline {
         );
         queue.submit(Some(enc.finish()));
         let rb = self.pool.buffer("rh_trace_surf_rb");
-        let slice = rb.slice(0..bytes);
-        let (tx, rx) = std::sync::mpsc::channel();
-        slice.map_async(wgpu::MapMode::Read, move |r| {
-            let _ = tx.send(r);
-        });
-        let _ = device.poll(wgpu::PollType::wait_indefinitely());
-        rx.recv()
-            .map_err(|e| RenderHardwareError::Execution(format!("rh_trace_surf_rb recv: {e}")))?
-            .map_err(|e| RenderHardwareError::Execution(format!("rh_trace_surf_rb map: {e}")))?;
-        let range = slice
-            .get_mapped_range()
-            .map_err(|e| RenderHardwareError::Execution(format!("rh_trace_surf_rb range: {e}")))?;
-        let packed: &[PackedRaysHouseSurface] = bytemuck::cast_slice(&range);
+        let packed =
+            readback_mapped_pod_vec::<PackedRaysHouseSurface>(device, rb, bytes, "rh_trace_surf_rb")?;
         let out = packed
-            .iter()
-            .copied()
+            .into_iter()
             .map(PackedRaysHouseSurface::to_surface)
             .collect();
-        drop(range);
-        rb.unmap();
         Ok(out)
     }
 
@@ -11273,6 +11230,106 @@ impl RayPipeline {
     }
 }
 
+/// Complete a `map_async` readback without deadlocking on poll failure or unmapping an unmapped
+/// buffer (`wgpu 30` Idle-safe contract: `unmap()` runs ONLY when the callback delivered
+/// `Ok(Ok(()))`).
+fn complete_mapped_read<P, U, E, R, F>(
+    label: &str,
+    poll_result: Result<P, E>,
+    rx: std::sync::mpsc::Receiver<Result<(), wgpu::BufferAsyncError>>,
+    unmap: U,
+    read_mapped: F,
+) -> Result<R, RenderHardwareError>
+where
+    E: std::fmt::Display,
+    U: FnOnce(),
+    F: FnOnce() -> Result<R, RenderHardwareError>,
+{
+    match poll_result {
+        Ok(_) => match rx.recv() {
+            Ok(Ok(())) => {
+                let res = read_mapped();
+                unmap();
+                res
+            }
+            Ok(Err(e)) => Err(RenderHardwareError::Execution(format!("{label} map: {e}"))),
+            Err(e) => Err(RenderHardwareError::Execution(format!("{label} recv: {e}"))),
+        },
+        Err(poll_err) => {
+            // Non-blocking drain: never deadlock if poll failed before firing the callback, and
+            // unmap ONLY if the buffer actually transitioned into the Mapped state (`Ok(Ok(()))`).
+            if matches!(rx.try_recv(), Ok(Ok(()))) {
+                unmap();
+            }
+            Err(RenderHardwareError::Execution(format!(
+                "{label} poll: {poll_err}"
+            )))
+        }
+    }
+}
+
+/// Alignment-safe, panic-free `Pod` copy from a mapped byte slice.
+fn copy_pod_slice_checked<T: bytemuck::Pod>(
+    label: &str,
+    bytes: &[u8],
+) -> Result<Vec<T>, RenderHardwareError> {
+    let elem_size = std::mem::size_of::<T>();
+    if elem_size == 0 || bytes.is_empty() {
+        return Ok(Vec::new());
+    }
+    if bytes.len() % elem_size != 0 {
+        return Err(RenderHardwareError::Execution(format!(
+            "{label} byte length {} is not a multiple of element size {elem_size}",
+            bytes.len()
+        )));
+    }
+    let count = bytes.len() / elem_size;
+    let mut out = vec![T::zeroed(); count];
+    bytemuck::cast_slice_mut(&mut out).copy_from_slice(bytes);
+    Ok(out)
+}
+
+/// Map `buffer[0..bytes]` for reading, poll `device` with Idle-safe error handling, copy typed
+/// `Pod` elements without assuming mapped-range alignment, and unmap only when mapped.
+fn readback_mapped_pod_vec<T: bytemuck::Pod>(
+    device: &wgpu::Device,
+    buffer: &wgpu::Buffer,
+    bytes: u64,
+    label: &str,
+) -> Result<Vec<T>, RenderHardwareError> {
+    if bytes == 0 {
+        return Ok(Vec::new());
+    }
+    let slice = buffer.slice(0..bytes);
+    let (tx, rx) = std::sync::mpsc::channel();
+    slice.map_async(wgpu::MapMode::Read, move |r| {
+        let _ = tx.send(r);
+    });
+    let poll_res = device.poll(wgpu::PollType::wait_indefinitely());
+    complete_mapped_read(
+        label,
+        poll_res,
+        rx,
+        || buffer.unmap(),
+        || {
+            let range = slice
+                .get_mapped_range()
+                .map_err(|e| RenderHardwareError::Execution(format!("{label} range: {e}")))?;
+            copy_pod_slice_checked::<T>(label, &range)
+        },
+    )
+}
+
+#[cfg(test)]
+fn readback_mapped_bytes(
+    device: &wgpu::Device,
+    buffer: &wgpu::Buffer,
+    bytes: u64,
+    label: &str,
+) -> Result<Vec<u8>, RenderHardwareError> {
+    readback_mapped_pod_vec::<u8>(device, buffer, bytes, label)
+}
+
 fn build_path_tris_from_indexed(
     vertices: &[crate::wgpu_backend::HardwareVertex3D],
     indices: &[u32],
@@ -12090,17 +12147,8 @@ mod tests {
         });
         enc.copy_buffer_to_buffer(&full_hdr_stor_buf, 0, &rb, 0, hdr_bytes);
         queue.submit(Some(enc.finish()));
-        let slice = rb.slice(0..hdr_bytes);
-        let (tx, rx) = std::sync::mpsc::channel();
-        slice.map_async(wgpu::MapMode::Read, move |r| {
-            let _ = tx.send(r);
-        });
-        let _ = device.poll(wgpu::PollType::wait_indefinitely());
-        rx.recv().unwrap().unwrap();
-        let hdr_range = slice.get_mapped_range().unwrap();
-        let hdr: Vec<f32> = bytemuck::cast_slice(&hdr_range).to_vec();
-        drop(hdr_range);
-        rb.unmap();
+        let hdr: Vec<f32> = readback_mapped_pod_vec(device, &rb, hdr_bytes, "cm_test_hdr_rb")
+            .expect("cm_test_hdr_rb readback");
 
         let aux = pipe
             .readback_causal_aux(device, queue, w, h)
@@ -12927,17 +12975,8 @@ mod tests {
             });
             enc.copy_buffer_to_buffer(&full_hdr_stor_buf, 0, &rb, 0, hdr_bytes);
             queue.submit(Some(enc.finish()));
-            let slice = rb.slice(0..hdr_bytes);
-            let (tx, rx) = std::sync::mpsc::channel();
-            slice.map_async(wgpu::MapMode::Read, move |r| {
-                let _ = tx.send(r);
-            });
-            let _ = device.poll(wgpu::PollType::wait_indefinitely());
-            rx.recv().unwrap().unwrap();
-            let hdr_range = slice.get_mapped_range().unwrap();
-            let hdr: Vec<f32> = bytemuck::cast_slice(&hdr_range).to_vec();
-            drop(hdr_range);
-            rb.unmap();
+            let hdr: Vec<f32> = readback_mapped_pod_vec(device, &rb, hdr_bytes, "splat_test_rb")
+                .expect("splat_test_rb readback");
             (hdr, delta, last_vram)
         };
 
@@ -13169,18 +13208,8 @@ mod tests {
             });
             enc.copy_buffer_to_buffer(&full_hdr_stor_buf, 0, &rb, 0, hdr_bytes);
             queue.submit(Some(enc.finish()));
-            let slice = rb.slice(0..hdr_bytes);
-            let (tx, rx) = std::sync::mpsc::channel();
-            slice.map_async(wgpu::MapMode::Read, move |r| {
-                let _ = tx.send(r);
-            });
-            let _ = device.poll(wgpu::PollType::wait_indefinitely());
-            rx.recv().unwrap().unwrap();
-            let range = slice.get_mapped_range().unwrap();
-            let hdr: Vec<f32> = bytemuck::cast_slice(&range).to_vec();
-            drop(range);
-            rb.unmap();
-            hdr
+            readback_mapped_pod_vec::<f32>(device, &rb, hdr_bytes, "sun_nrc_pipe_rb")
+                .expect("sun_nrc_pipe_rb readback")
         };
 
         let run_step = |pipe: &mut RayPipeline, sun_dir: Vec3, frame_index: u32| {
@@ -13552,18 +13581,8 @@ mod tests {
             });
             enc.copy_buffer_to_buffer(&full_hdr_stor_buf, 0, &rb, 0, hdr_bytes);
             queue.submit(Some(enc.finish()));
-            let slice = rb.slice(0..hdr_bytes);
-            let (tx, rx) = std::sync::mpsc::channel();
-            slice.map_async(wgpu::MapMode::Read, move |r| {
-                let _ = tx.send(r);
-            });
-            let _ = device.poll(wgpu::PollType::wait_indefinitely());
-            rx.recv().unwrap().unwrap();
-            let range = slice.get_mapped_range().unwrap();
-            let hdr: Vec<f32> = bytemuck::cast_slice(&range).to_vec();
-            drop(range);
-            rb.unmap();
-            hdr
+            readback_mapped_pod_vec::<f32>(device, &rb, hdr_bytes, "sun_nrc_pipe_rb")
+                .expect("sun_nrc_pipe_rb readback")
         };
 
         let run_step = |pipe: &mut RayPipeline, frame_index: u32, gi_bounce: bool| {
@@ -14010,18 +14029,8 @@ mod tests {
             }
             enc.copy_buffer_to_buffer(out_buf, 0, &rb, 0, hdr_bytes);
             queue.submit(Some(enc.finish()));
-            let slice = rb.slice(..);
-            let (tx, rx) = std::sync::mpsc::channel();
-            slice.map_async(wgpu::MapMode::Read, move |r| {
-                let _ = tx.send(r);
-            });
-            let _ = device.poll(wgpu::PollType::wait_indefinitely());
-            rx.recv().expect("map recv").expect("map ok");
-            let data = slice.get_mapped_range().expect("mapped range");
-            let out: Vec<[f32; 4]> = bytemuck::cast_slice(&data).to_vec();
-            drop(data);
-            rb.unmap();
-            out
+            readback_mapped_pod_vec::<[f32; 4]>(device, &rb, hdr_bytes, "micro_sss_rb")
+                .expect("micro_sss_rb readback")
         };
 
         // 1. Disabled strength == 0.0 must be bit-exact identity on both CPU and GPU.
@@ -14228,18 +14237,8 @@ mod tests {
             });
             enc.copy_buffer_to_buffer(&full_hdr_stor_buf, 0, &rb, 0, hdr_bytes);
             queue.submit(Some(enc.finish()));
-            let slice = rb.slice(..);
-            let (tx, rx) = std::sync::mpsc::channel();
-            slice.map_async(wgpu::MapMode::Read, move |r| {
-                let _ = tx.send(r);
-            });
-            let _ = device.poll(wgpu::PollType::wait_indefinitely());
-            rx.recv().expect("map recv").expect("map ok");
-            let data = slice.get_mapped_range().expect("mapped range");
-            let out: Vec<f32> = bytemuck::cast_slice(&data).to_vec();
-            drop(data);
-            rb.unmap();
-            out
+            readback_mapped_pod_vec::<f32>(device, &rb, hdr_bytes, "sr_hdr_rb")
+                .expect("sr_hdr_rb readback")
         };
 
         let run_step_sr = |pipe: &mut RayPipeline, frame_index: u32, enable_sr: bool, scale: f32| {
@@ -14697,18 +14696,8 @@ mod tests {
             });
             enc.copy_buffer_to_buffer(&full_hdr_stor_buf, 0, &rb, 0, hdr_bytes);
             queue.submit(Some(enc.finish()));
-            let slice = rb.slice(..);
-            let (tx, rx) = std::sync::mpsc::channel();
-            slice.map_async(wgpu::MapMode::Read, move |r| {
-                let _ = tx.send(r);
-            });
-            let _ = device.poll(wgpu::PollType::wait_indefinitely());
-            rx.recv().expect("map recv").expect("map ok");
-            let data = slice.get_mapped_range().expect("mapped range");
-            let out: Vec<u32> = bytemuck::cast_slice(&data).to_vec();
-            drop(data);
-            rb.unmap();
-            out
+            readback_mapped_pod_vec::<u32>(device, &rb, hdr_bytes, "rv_u32_rb")
+                .expect("rv_u32_rb readback")
         };
 
         let mut pipe_a = RayPipeline::new();
@@ -14963,21 +14952,13 @@ mod tests {
                 },
             );
             queue.submit(Some(enc.finish()));
-            let slice = rb.slice(..);
-            let (tx, rx) = std::sync::mpsc::channel();
-            slice.map_async(wgpu::MapMode::Read, move |r| {
-                let _ = tx.send(r);
-            });
-            let _ = device.poll(wgpu::PollType::wait_indefinitely());
-            rx.recv().expect("tex map recv").expect("tex map ok");
-            let data = slice.get_mapped_range().expect("tex mapped range");
+            let data = readback_mapped_bytes(device, &rb, rb.size(), "rv_tex_rb")
+                .expect("rv_tex_rb readback");
             let mut tight = Vec::with_capacity((unpadded_bpr * th) as usize);
             for y in 0..th as usize {
                 let row_start = y * (padded_bpr as usize);
                 tight.extend_from_slice(&data[row_start..row_start + unpadded_bpr as usize]);
             }
-            drop(data);
-            rb.unmap();
             tight
         };
 
@@ -14993,19 +14974,9 @@ mod tests {
             });
             enc.copy_buffer_to_buffer(buf, 0, &rb, 0, buf.size());
             queue.submit(Some(enc.finish()));
-            let slice = rb.slice(..);
-            let (tx, rx) = std::sync::mpsc::channel();
-            slice.map_async(wgpu::MapMode::Read, move |r| {
-                let _ = tx.send(r);
-            });
-            let _ = device.poll(wgpu::PollType::wait_indefinitely());
-            rx.recv().expect("hdr map recv").expect("hdr map ok");
-            let data = slice.get_mapped_range().expect("hdr mapped range");
-            let floats: &[f32] = bytemuck::cast_slice(&data);
-            let nf = floats.iter().filter(|v| !v.is_finite()).count();
-            drop(data);
-            rb.unmap();
-            nf
+            let floats = readback_mapped_pod_vec::<f32>(device, &rb, buf.size(), "rv_hdr_nf_rb")
+                .expect("rv_hdr_nf_rb readback");
+            floats.iter().filter(|v| !v.is_finite()).count()
         };
 
         let (w1, h1) = (64u32, 48u32);
@@ -15384,18 +15355,8 @@ mod tests {
             });
             enc.copy_buffer_to_buffer(&full_hdr_stor_buf, 0, &rb, 0, hdr_bytes);
             queue.submit(Some(enc.finish()));
-            let slice = rb.slice(..);
-            let (tx, rx) = std::sync::mpsc::channel();
-            slice.map_async(wgpu::MapMode::Read, move |r| {
-                let _ = tx.send(r);
-            });
-            let _ = device.poll(wgpu::PollType::wait_indefinitely());
-            rx.recv().expect("hdr map recv").expect("hdr map ok");
-            let data = slice.get_mapped_range().expect("hdr mapped range");
-            let out: Vec<[f32; 4]> = bytemuck::cast_slice(&data).to_vec();
-            drop(data);
-            rb.unmap();
-            out
+            readback_mapped_pod_vec::<[f32; 4]>(device, &rb, hdr_bytes, "rv_lock_hdr_rb")
+                .expect("rv_lock_hdr_rb readback")
         };
 
         let read_rgba8 = |tex: &wgpu::Texture| -> Vec<[u8; 4]> {
@@ -15433,14 +15394,8 @@ mod tests {
                 },
             );
             queue.submit(Some(enc.finish()));
-            let slice = rb.slice(..);
-            let (tx, rx) = std::sync::mpsc::channel();
-            slice.map_async(wgpu::MapMode::Read, move |r| {
-                let _ = tx.send(r);
-            });
-            let _ = device.poll(wgpu::PollType::wait_indefinitely());
-            rx.recv().expect("rgba8 map recv").expect("rgba8 map ok");
-            let data = slice.get_mapped_range().expect("rgba8 mapped range");
+            let data = readback_mapped_bytes(device, &rb, rb.size(), "rv_lock_rgba8_rb")
+                .expect("rv_lock_rgba8_rb readback");
             let mut out = Vec::with_capacity(n_px);
             for y in 0..h as usize {
                 let row = &data[y * (padded_bpr as usize)..y * (padded_bpr as usize) + (unpadded_bpr as usize)];
@@ -15448,8 +15403,6 @@ mod tests {
                     out.push([px[0], px[1], px[2], px[3]]);
                 }
             }
-            drop(data);
-            rb.unmap();
             out
         };
 
@@ -15830,21 +15783,13 @@ mod tests {
                 },
             );
             queue.submit(Some(enc.finish()));
-            let slice = rb.slice(..);
-            let (tx, rx) = std::sync::mpsc::channel();
-            slice.map_async(wgpu::MapMode::Read, move |r| {
-                let _ = tx.send(r);
-            });
-            let _ = device.poll(wgpu::PollType::wait_indefinitely());
-            rx.recv().expect("rst map recv").expect("rst map ok");
-            let data = slice.get_mapped_range().expect("rst mapped range");
+            let data = readback_mapped_bytes(device, &rb, rb.size(), "rv_rst_rb")
+                .expect("rv_rst_rb readback");
             let mut out = Vec::with_capacity((unpadded_bpr * h) as usize);
             for y in 0..h as usize {
                 let s = y * (padded_bpr as usize);
                 out.extend_from_slice(&data[s..s + (unpadded_bpr as usize)]);
             }
-            drop(data);
-            rb.unmap();
             out
         };
 
@@ -16391,15 +16336,9 @@ mod tests {
             enc.copy_buffer_to_buffer(&readback_surf_buf, 0, &rb, 0, readback_surf_buf.size());
             queue.submit(Some(enc.finish()));
         }
-        let slice = rb.slice(..);
-        let (tx, rx) = std::sync::mpsc::channel();
-        slice.map_async(wgpu::MapMode::Read, move |r| {
-            let _ = tx.send(r);
-        });
-        let _ = device.poll(wgpu::PollType::wait_indefinitely());
-        rx.recv().expect("sbuf map recv").expect("sbuf map ok");
-        let data = slice.get_mapped_range().expect("sbuf mapped");
-        let packed: &[PixSomaV2SurfaceCompact] = bytemuck::cast_slice(&data);
+        let packed: Vec<PixSomaV2SurfaceCompact> =
+            readback_mapped_pod_vec(device, &rb, rb.size(), "rv_sbuf_rb")
+                .expect("rv_sbuf_rb readback");
         assert_eq!(packed.len(), n_px);
 
         let f16_to_f32 = |bits: u16| -> f32 {
@@ -16450,8 +16389,6 @@ mod tests {
             let expect_rough4 = (surf.normal_roughness[3].clamp(0.0, 1.0) * 15.0).round().min(15.0) as u32;
             assert_eq!(rough4, expect_rough4, "pixel {i} rough4 mismatch");
         }
-        drop(data);
-        rb.unmap();
         assert_eq!(locked_flag_ok, 16);
         assert!(max_depth_err < 0.01, "max_depth_err={max_depth_err}");
         assert!(max_mot_err < 0.01, "max_mot_err={max_mot_err}");
@@ -16625,21 +16562,13 @@ mod tests {
                 },
             );
             queue.submit(Some(enc.finish()));
-            let slice = rb.slice(..);
-            let (tx, rx) = std::sync::mpsc::channel();
-            slice.map_async(wgpu::MapMode::Read, move |r| {
-                let _ = tx.send(r);
-            });
-            let _ = device.poll(wgpu::PollType::wait_indefinitely());
-            rx.recv().expect("rb recv").expect("rb map ok");
-            let data = slice.get_mapped_range().expect("rb range");
+            let data = readback_mapped_bytes(device, &rb, rb.size(), "rv_rb")
+                .expect("rv_rb readback");
             let mut out = Vec::with_capacity((unpadded * h) as usize);
             for y in 0..h as usize {
                 let s = y * (padded as usize);
                 out.extend_from_slice(&data[s..s + (unpadded as usize)]);
             }
-            drop(data);
-            rb.unmap();
             out
         };
 
@@ -16878,5 +16807,124 @@ mod tests {
         println!(
             "[RV OPT-IN TEMPORAL + C64 GPU] temporal: non_finite={t_non_finite} cut_diff={t_diff_bytes} B | c64: non_finite={c64_non_finite} cut_diff={c64_diff_bytes} B"
         );
+    }
+
+    #[test]
+    fn real_video_readback_idle_safe_error_paths_never_deadlock_or_unmap_unmapped() {
+        use std::cell::Cell;
+
+        // 1. Poll Ok + Map Ok -> reads payload and unmaps exactly once.
+        let unmaps = Cell::new(0u32);
+        let (tx, rx) = std::sync::mpsc::channel();
+        tx.send(Ok(())).unwrap();
+        let val = complete_mapped_read(
+            "ok_case",
+            Ok::<(), &str>(()),
+            rx,
+            || unmaps.set(unmaps.get() + 1),
+            || Ok(42u32),
+        )
+        .expect("ok readback must succeed");
+        assert_eq!(val, 42);
+        assert_eq!(unmaps.get(), 1);
+
+        // 2. Poll Ok + Map Ok + read_mapped Err -> still unmaps exactly once.
+        let unmaps = Cell::new(0u32);
+        let (tx, rx) = std::sync::mpsc::channel();
+        tx.send(Ok(())).unwrap();
+        let err = complete_mapped_read::<(), _, &str, u32, _>(
+            "read_err",
+            Ok(()),
+            rx,
+            || unmaps.set(unmaps.get() + 1),
+            || Err(RenderHardwareError::Execution("bad range".into())),
+        )
+        .unwrap_err();
+        assert!(format!("{err}").contains("bad range"));
+        assert_eq!(unmaps.get(), 1);
+
+        // 3. Poll Ok + Map Err(BufferAsyncError) -> MUST NOT unmap (wgpu 30 Idle-safe).
+        let unmaps = Cell::new(0u32);
+        let (tx, rx) = std::sync::mpsc::channel();
+        tx.send(Err(wgpu::BufferAsyncError)).unwrap();
+        let err = complete_mapped_read::<(), _, &str, u32, _>(
+            "map_err",
+            Ok(()),
+            rx,
+            || unmaps.set(unmaps.get() + 1),
+            || Ok(0),
+        )
+        .unwrap_err();
+        assert!(format!("{err}").contains("map_err map"));
+        assert_eq!(unmaps.get(), 0);
+
+        // 4. Poll Ok + disconnected sender -> MUST NOT unmap or panic.
+        let unmaps = Cell::new(0u32);
+        let (tx, rx) = std::sync::mpsc::channel();
+        drop(tx);
+        let err = complete_mapped_read::<(), _, &str, u32, _>(
+            "recv_disc",
+            Ok(()),
+            rx,
+            || unmaps.set(unmaps.get() + 1),
+            || Ok(0),
+        )
+        .unwrap_err();
+        assert!(format!("{err}").contains("recv_disc recv"));
+        assert_eq!(unmaps.get(), 0);
+
+        // 5. Poll Err + callback never fired (tx still alive) -> MUST NOT block/deadlock or unmap.
+        let unmaps = Cell::new(0u32);
+        let (_tx_alive, rx) = std::sync::mpsc::channel();
+        let err = complete_mapped_read::<(), _, &str, u32, _>(
+            "poll_err_empty",
+            Err("device lost"),
+            rx,
+            || unmaps.set(unmaps.get() + 1),
+            || Ok(0),
+        )
+        .unwrap_err();
+        assert!(format!("{err}").contains("poll_err_empty poll"));
+        assert_eq!(unmaps.get(), 0);
+
+        // 6. Poll Err + callback already delivered Err(BufferAsyncError) -> MUST NOT unmap.
+        let unmaps = Cell::new(0u32);
+        let (tx, rx) = std::sync::mpsc::channel();
+        tx.send(Err(wgpu::BufferAsyncError)).unwrap();
+        let err = complete_mapped_read::<(), _, &str, u32, _>(
+            "poll_err_map_err",
+            Err("timeout"),
+            rx,
+            || unmaps.set(unmaps.get() + 1),
+            || Ok(0),
+        )
+        .unwrap_err();
+        assert!(format!("{err}").contains("poll_err_map_err poll"));
+        assert_eq!(unmaps.get(), 0);
+
+        // 7. Poll Err + callback already delivered Ok(()) -> unmaps once to avoid leaking mapped state.
+        let unmaps = Cell::new(0u32);
+        let (tx, rx) = std::sync::mpsc::channel();
+        tx.send(Ok(())).unwrap();
+        let err = complete_mapped_read::<(), _, &str, u32, _>(
+            "poll_err_already_mapped",
+            Err("late poll error"),
+            rx,
+            || unmaps.set(unmaps.get() + 1),
+            || Ok(0),
+        )
+        .unwrap_err();
+        assert!(format!("{err}").contains("poll_err_already_mapped poll"));
+        assert_eq!(unmaps.get(), 1);
+
+        // 8. Alignment-safe Pod copy: unaligned sub-slice succeeds, non-multiple length errors cleanly.
+        let mut raw = vec![0u8; 13];
+        raw[1..5].copy_from_slice(&1.25f32.to_ne_bytes());
+        raw[5..9].copy_from_slice(&(-3.5f32).to_ne_bytes());
+        let unaligned: Vec<f32> =
+            copy_pod_slice_checked("unaligned_f32", &raw[1..9]).expect("unaligned copy");
+        assert_eq!(unaligned, vec![1.25f32, -3.5f32]);
+        let bad_len = copy_pod_slice_checked::<f32>("odd_len", &raw[0..3]).unwrap_err();
+        assert!(format!("{bad_len}").contains("not a multiple of element size"));
     }
 }
