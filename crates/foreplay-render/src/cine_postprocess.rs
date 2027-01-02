@@ -57,6 +57,240 @@ pub const CINEMA_CARTRIDGE_BYTES: usize =
 
 const _: () = assert!(CINEMA_CARTRIDGE_BYTES <= CINEMA_CARTRIDGE_MAX_BYTES);
 
+/// Typed GPU synchronization and readback errors for `cine_postprocess` staging reads.
+#[derive(Debug)]
+pub enum CineReadbackError {
+    /// `device.poll(wgpu::PollType::wait_indefinitely())` returned an error.
+    DevicePoll(wgpu::PollError),
+    /// `BufferSlice::map_async` failed.
+    MapAsync(wgpu::BufferAsyncError),
+    /// The internal `map_async` completion channel closed before delivering a result.
+    ChannelClosed,
+    /// `BufferSlice::get_mapped_range` failed after mapping completed.
+    MappedRange(wgpu::MapRangeError),
+    /// Mapped buffer byte size did not match expected layout.
+    InvalidReadbackLayout {
+        expected_bytes: usize,
+        actual_bytes: usize,
+    },
+}
+
+impl std::fmt::Display for CineReadbackError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::DevicePoll(err) => write!(f, "cine_postprocess device poll failed: {err}"),
+            Self::MapAsync(err) => write!(f, "cine_postprocess map_async failed: {err}"),
+            Self::ChannelClosed => {
+                f.write_str("cine_postprocess map_async completion channel closed")
+            }
+            Self::MappedRange(err) => write!(f, "cine_postprocess get_mapped_range failed: {err}"),
+            Self::InvalidReadbackLayout {
+                expected_bytes,
+                actual_bytes,
+            } => write!(
+                f,
+                "cine_postprocess readback layout mismatch: expected {expected_bytes} B, got {actual_bytes} B"
+            ),
+        }
+    }
+}
+
+impl std::error::Error for CineReadbackError {}
+
+const CINE_MAP_STATE_PENDING: u8 = 0;
+const CINE_MAP_STATE_ABANDONED: u8 = 1;
+const CINE_MAP_STATE_COMPLETED: u8 = 2;
+
+/// Race-free `map_async` callback delivery: if the caller already abandoned the request after a
+/// failed `device.poll` and `res` is `Ok(())`, immediately calls `unmap()` so reused staging
+/// buffers never remain stranded in the mapped state.
+fn deliver_map_async_result(
+    state: &std::sync::atomic::AtomicU8,
+    tx: &std::sync::mpsc::Sender<Result<(), wgpu::BufferAsyncError>>,
+    res: Result<(), wgpu::BufferAsyncError>,
+    unmap: impl FnOnce(),
+) {
+    let prev = state.swap(
+        CINE_MAP_STATE_COMPLETED,
+        std::sync::atomic::Ordering::AcqRel,
+    );
+    if prev == CINE_MAP_STATE_ABANDONED {
+        if res.is_ok() {
+            unmap();
+        }
+    } else {
+        let _ = tx.send(res);
+    }
+}
+
+/// Race-free abandonment after a failed `device.poll`: if the callback already won the atomic
+/// swap (`CINE_MAP_STATE_COMPLETED`), drains its result from `rx` so `complete_mapped_read` can
+/// unmap; otherwise transitions to `CINE_MAP_STATE_ABANDONED` so a late `Ok(())` callback
+/// self-unmaps.
+fn abandon_or_drain_map(
+    state: &std::sync::atomic::AtomicU8,
+    rx: &std::sync::mpsc::Receiver<Result<(), wgpu::BufferAsyncError>>,
+) -> Result<Result<(), wgpu::BufferAsyncError>, std::sync::mpsc::RecvError> {
+    let prev = state.swap(
+        CINE_MAP_STATE_ABANDONED,
+        std::sync::atomic::Ordering::AcqRel,
+    );
+    if prev == CINE_MAP_STATE_COMPLETED {
+        rx.recv()
+    } else {
+        Err(std::sync::mpsc::RecvError)
+    }
+}
+
+/// Complete a `map_async` read with a wgpu-30 Idle-safe unmap guard:
+/// calls `unmap()` **only** when `recv_res` is `Ok(Ok(()))` (buffer is actually mapped),
+/// skipping `unmap()` when `recv_res` is `Ok(Err(_))` or `Err(_)` (already `Idle` in wgpu 30).
+fn complete_mapped_read<T, M>(
+    poll_res: Result<wgpu::PollStatus, wgpu::PollError>,
+    recv_res: Result<Result<(), wgpu::BufferAsyncError>, std::sync::mpsc::RecvError>,
+    get_range: impl FnOnce() -> Result<M, wgpu::MapRangeError>,
+    read_fn: impl FnOnce(&M) -> Result<T, CineReadbackError>,
+    unmap: impl FnOnce(),
+) -> Result<T, CineReadbackError> {
+    if let Err(err) = poll_res {
+        if matches!(recv_res, Ok(Ok(()))) {
+            unmap();
+        }
+        return Err(CineReadbackError::DevicePoll(err));
+    }
+    match recv_res {
+        Ok(Ok(())) => {}
+        Ok(Err(err)) => return Err(CineReadbackError::MapAsync(err)),
+        Err(_) => return Err(CineReadbackError::ChannelClosed),
+    }
+    let result = match get_range() {
+        Ok(data) => read_fn(&data),
+        Err(err) => Err(CineReadbackError::MappedRange(err)),
+    };
+    unmap();
+    result
+}
+
+/// Alignment-safe single `Pod` value read from raw bytes.
+fn read_pod_from_bytes<T: bytemuck::Pod>(bytes: &[u8]) -> Result<T, CineReadbackError> {
+    let expected_bytes = std::mem::size_of::<T>();
+    if bytes.len() < expected_bytes {
+        return Err(CineReadbackError::InvalidReadbackLayout {
+            expected_bytes,
+            actual_bytes: bytes.len(),
+        });
+    }
+    let mut out = T::zeroed();
+    bytemuck::bytes_of_mut(&mut out).copy_from_slice(&bytes[..expected_bytes]);
+    Ok(out)
+}
+
+/// Alignment-safe `Vec<T: Pod>` read from raw bytes.
+fn read_pod_vec_from_bytes<T: bytemuck::Pod>(
+    bytes: &[u8],
+    expected_len: usize,
+) -> Result<Vec<T>, CineReadbackError> {
+    let expected_bytes = expected_len
+        .checked_mul(std::mem::size_of::<T>())
+        .ok_or(CineReadbackError::InvalidReadbackLayout {
+            expected_bytes: usize::MAX,
+            actual_bytes: bytes.len(),
+        })?;
+    if bytes.len() < expected_bytes {
+        return Err(CineReadbackError::InvalidReadbackLayout {
+            expected_bytes,
+            actual_bytes: bytes.len(),
+        });
+    }
+    let mut out = vec![T::zeroed(); expected_len];
+    bytemuck::cast_slice_mut::<T, u8>(&mut out).copy_from_slice(&bytes[..expected_bytes]);
+    Ok(out)
+}
+
+/// Alignment-safe, bounds-checked `Rgba16Float` texture row decoder.
+fn decode_rgba16f_rows_into(
+    data: &[u8],
+    width: usize,
+    height: usize,
+    bytes_per_row: usize,
+    out: &mut [[f32; 4]],
+) -> Result<(), CineReadbackError> {
+    let row_bytes_len = width.checked_mul(8).ok_or(CineReadbackError::InvalidReadbackLayout {
+        expected_bytes: usize::MAX,
+        actual_bytes: data.len(),
+    })?;
+    let required_bytes = if height == 0 {
+        0
+    } else {
+        (height - 1)
+            .checked_mul(bytes_per_row)
+            .and_then(|off| off.checked_add(row_bytes_len))
+            .ok_or(CineReadbackError::InvalidReadbackLayout {
+                expected_bytes: usize::MAX,
+                actual_bytes: data.len(),
+            })?
+    };
+    if bytes_per_row < row_bytes_len || data.len() < required_bytes || out.len() < width * height {
+        return Err(CineReadbackError::InvalidReadbackLayout {
+            expected_bytes: required_bytes,
+            actual_bytes: data.len(),
+        });
+    }
+    for y in 0..height {
+        let row_bytes = &data[y * bytes_per_row..y * bytes_per_row + row_bytes_len];
+        let dst_row = &mut out[y * width..(y + 1) * width];
+        for (dst, px) in dst_row.iter_mut().zip(row_bytes.chunks_exact(8)) {
+            *dst = [
+                rv_f16_to_f32_ieee(u16::from_le_bytes([px[0], px[1]])),
+                rv_f16_to_f32_ieee(u16::from_le_bytes([px[2], px[3]])),
+                rv_f16_to_f32_ieee(u16::from_le_bytes([px[4], px[5]])),
+                rv_f16_to_f32_ieee(u16::from_le_bytes([px[6], px[7]])),
+            ];
+        }
+    }
+    Ok(())
+}
+
+/// Map `buffer.slice(range)` for CPU readback with race-free `AtomicU8` self-unmap on late
+/// `Ok(())` completion after `device.poll` error, wgpu-30 Idle-safe unmap guard, and
+/// `BufferView` drop before `unmap()`.
+fn map_buffer_range_read_checked<T>(
+    device: &wgpu::Device,
+    buffer: &wgpu::Buffer,
+    range: impl std::ops::RangeBounds<wgpu::BufferAddress>,
+    read_fn: impl FnOnce(&[u8]) -> Result<T, CineReadbackError>,
+) -> Result<T, CineReadbackError> {
+    let slice = buffer.slice(range);
+    let (tx, rx) = std::sync::mpsc::channel();
+    let state = std::sync::Arc::new(std::sync::atomic::AtomicU8::new(CINE_MAP_STATE_PENDING));
+    let state_cb = std::sync::Arc::clone(&state);
+    let buf_cb = buffer.clone();
+    slice.map_async(wgpu::MapMode::Read, move |res| {
+        deliver_map_async_result(&state_cb, &tx, res, || buf_cb.unmap());
+    });
+    let poll_res = device.poll(wgpu::PollType::wait_indefinitely());
+    let recv_res = if poll_res.is_ok() {
+        rx.recv()
+    } else {
+        abandon_or_drain_map(&state, &rx)
+    };
+    complete_mapped_read(
+        poll_res,
+        recv_res,
+        || slice.get_mapped_range(),
+        |view| read_fn(view),
+        || buffer.unmap(),
+    )
+}
+
+fn map_buffer_read_checked<T>(
+    device: &wgpu::Device,
+    buffer: &wgpu::Buffer,
+    read_fn: impl FnOnce(&[u8]) -> Result<T, CineReadbackError>,
+) -> Result<T, CineReadbackError> {
+    map_buffer_range_read_checked(device, buffer, .., read_fn)
+}
+
 /// Physical cinema camera lens parameters (thin-lens optical model).
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 pub struct CineCameraLens {
@@ -4563,22 +4797,11 @@ impl CinemaCartridgeGpuRunner {
 
         let staging = self.timing_staging.as_ref()?;
         let passes = self.passes_active();
-        let slice = staging.slice(..);
-        let (tx, rx) = std::sync::mpsc::channel();
-        slice.map_async(wgpu::MapMode::Read, move |res| {
-            let _ = tx.send(res);
-        });
-        let _ = device.poll(wgpu::PollType::wait_indefinitely());
-        let ok = rx.recv().ok()?.is_ok();
-        if !ok {
-            staging.unmap();
-            return None;
-        }
-        let Ok(data) = slice.get_mapped_range() else {
-            staging.unmap();
-            return None;
-        };
-        let ticks: &[u64] = bytemuck::cast_slice(&data);
+        let q_count = (passes * 2) as usize;
+        let ticks = map_buffer_read_checked(device, staging, |data| {
+            read_pod_vec_from_bytes::<u64>(data, q_count)
+        })
+        .ok()?;
         let period_ns = f64::from(queue.get_timestamp_period());
         let (aux_ticks, comp_ticks) = if passes == 4 {
             let aux = ticks[1]
@@ -4594,8 +4817,6 @@ impl CinemaCartridgeGpuRunner {
         } else {
             (0, ticks[1].saturating_sub(ticks[0]))
         };
-        drop(data);
-        staging.unmap();
         let aux_ms = (aux_ticks as f64) * period_ns * 1e-6;
         let comp_ms = (comp_ticks as f64) * period_ns * 1e-6;
         Some((aux_ms + comp_ms, aux_ms, comp_ms))
@@ -4621,18 +4842,17 @@ impl CinemaCartridgeGpuRunner {
         encoder.copy_buffer_to_buffer(&self.output_buf, 0, &self.readback_buf, 0, bytes as u64);
         queue.submit(std::iter::once(encoder.finish()));
 
-        let slice = self.readback_buf.slice(..);
-        let (tx, rx) = std::sync::mpsc::channel();
-        slice.map_async(wgpu::MapMode::Read, move |res| {
-            let _ = tx.send(res);
-        });
-        let _ = device.poll(wgpu::PollType::wait_indefinitely());
-        rx.recv().expect("readback channel")?;
-        let data = slice.get_mapped_range().expect("mapped readback buffer");
-        out.copy_from_slice(&data);
-        drop(data);
-        self.readback_buf.unmap();
-        Ok(())
+        map_buffer_read_checked(device, &self.readback_buf, |data| {
+            if data.len() < bytes {
+                return Err(CineReadbackError::InvalidReadbackLayout {
+                    expected_bytes: bytes,
+                    actual_bytes: data.len(),
+                });
+            }
+            out.copy_from_slice(&data[..bytes]);
+            Ok(())
+        })
+        .map_err(|_| wgpu::BufferAsyncError)
     }
 }
 
@@ -6553,21 +6773,11 @@ impl FusedPixSomaCineGpuRunner {
         }
         let staging = self.timing_staging.as_ref()?;
         let passes = self.passes_active();
-        let slice = staging.slice(..);
-        let (tx, rx) = std::sync::mpsc::channel();
-        slice.map_async(wgpu::MapMode::Read, move |res| {
-            let _ = tx.send(res);
-        });
-        let _ = device.poll(wgpu::PollType::wait_indefinitely());
-        if !rx.recv().ok()?.is_ok() {
-            staging.unmap();
-            return None;
-        }
-        let Ok(data) = slice.get_mapped_range() else {
-            staging.unmap();
-            return None;
-        };
-        let ticks: &[u64] = bytemuck::cast_slice(&data);
+        let q_count = (passes * 2 + 2) as usize;
+        let ticks = map_buffer_read_checked(device, staging, |data| {
+            read_pod_vec_from_bytes::<u64>(data, q_count)
+        })
+        .ok()?;
         let period_ns = f64::from(queue.get_timestamp_period());
         let lowres_ticks = ticks[1].saturating_sub(ticks[0]);
         let (aux_ticks, comp_ticks) = if passes == 4 {
@@ -6584,8 +6794,6 @@ impl FusedPixSomaCineGpuRunner {
         } else {
             (0, ticks[3].saturating_sub(ticks[2]))
         };
-        drop(data);
-        staging.unmap();
         let lowres_ms = (lowres_ticks as f64) * period_ns * 1e-6;
         let aux_ms = (aux_ticks as f64) * period_ns * 1e-6;
         let comp_ms = (comp_ticks as f64) * period_ns * 1e-6;
@@ -6613,21 +6821,11 @@ impl FusedPixSomaCineGpuRunner {
         }
         let staging = self.timing_staging.as_ref()?;
         let passes = self.passes_active();
-        let slice = staging.slice(..);
-        let (tx, rx) = std::sync::mpsc::channel();
-        slice.map_async(wgpu::MapMode::Read, move |res| {
-            let _ = tx.send(res);
-        });
-        let _ = device.poll(wgpu::PollType::wait_indefinitely());
-        if !rx.recv().ok()?.is_ok() {
-            staging.unmap();
-            return None;
-        }
-        let Ok(data) = slice.get_mapped_range() else {
-            staging.unmap();
-            return None;
-        };
-        let ticks: &[u64] = bytemuck::cast_slice(&data);
+        let q_count = (passes * 2) as usize;
+        let ticks = map_buffer_read_checked(device, staging, |data| {
+            read_pod_vec_from_bytes::<u64>(data, q_count)
+        })
+        .ok()?;
         let period_ns = f64::from(queue.get_timestamp_period());
         let (aux_ticks, comp_ticks) = if passes == 4 {
             let aux = ticks[1]
@@ -6643,8 +6841,6 @@ impl FusedPixSomaCineGpuRunner {
         } else {
             (0, ticks[1].saturating_sub(ticks[0]))
         };
-        drop(data);
-        staging.unmap();
         let aux_ms = (aux_ticks as f64) * period_ns * 1e-6;
         let comp_ms = (comp_ticks as f64) * period_ns * 1e-6;
         Some((aux_ms + comp_ms, aux_ms, comp_ms))
@@ -6665,7 +6861,8 @@ impl FusedPixSomaCineGpuRunner {
             .get_or_init(|| Self::create_readback_buf(device, self.padded_bpr, self.height));
         let unpadded_bpr = (self.width * 4) as usize;
         let padded_bpr = self.padded_bpr as usize;
-        let bytes = unpadded_bpr * (self.height as usize);
+        let height = self.height as usize;
+        let bytes = unpadded_bpr * height;
         out.resize(bytes, 0);
 
         let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
@@ -6694,23 +6891,27 @@ impl FusedPixSomaCineGpuRunner {
         );
         queue.submit(std::iter::once(encoder.finish()));
 
-        let slice = readback_buf.slice(..);
-        let (tx, rx) = std::sync::mpsc::channel();
-        slice.map_async(wgpu::MapMode::Read, move |res| {
-            let _ = tx.send(res);
-        });
-        let _ = device.poll(wgpu::PollType::wait_indefinitely());
-        rx.recv().expect("readback channel")?;
-        let data = slice.get_mapped_range().expect("mapped readback buffer");
-        for y in 0..self.height as usize {
-            let src_start = y * padded_bpr;
-            let dst_start = y * unpadded_bpr;
-            out[dst_start..dst_start + unpadded_bpr]
-                .copy_from_slice(&data[src_start..src_start + unpadded_bpr]);
-        }
-        drop(data);
-        readback_buf.unmap();
-        Ok(())
+        map_buffer_read_checked(device, readback_buf, |data| {
+            let required = if height == 0 {
+                0
+            } else {
+                (height - 1) * padded_bpr + unpadded_bpr
+            };
+            if padded_bpr < unpadded_bpr || data.len() < required {
+                return Err(CineReadbackError::InvalidReadbackLayout {
+                    expected_bytes: required,
+                    actual_bytes: data.len(),
+                });
+            }
+            for y in 0..height {
+                let src_start = y * padded_bpr;
+                let dst_start = y * unpadded_bpr;
+                out[dst_start..dst_start + unpadded_bpr]
+                    .copy_from_slice(&data[src_start..src_start + unpadded_bpr]);
+            }
+            Ok(())
+        })
+        .map_err(|_| wgpu::BufferAsyncError)
     }
 }
 
@@ -9107,22 +9308,10 @@ impl RealVideoCameraGpuRunner {
             return None;
         }
         let staging = self.timing_staging.as_ref()?;
-        let slice = staging.slice(..u64::from(q_count) * 8);
-        let (tx, rx) = std::sync::mpsc::channel();
-        slice.map_async(wgpu::MapMode::Read, move |res| {
-            let _ = tx.send(res);
-        });
-        let _ = device.poll(wgpu::PollType::wait_indefinitely());
-        let ok = rx.recv().ok()?.is_ok();
-        if !ok {
-            staging.unmap();
-            return None;
-        }
-        let Ok(data) = slice.get_mapped_range() else {
-            staging.unmap();
-            return None;
-        };
-        let ticks: &[u64] = bytemuck::cast_slice(&data);
+        let ticks = map_buffer_range_read_checked(device, staging, ..u64::from(q_count) * 8, |data| {
+            read_pod_vec_from_bytes::<u64>(data, q_count as usize)
+        })
+        .ok()?;
         let (mask_ticks, main_ticks) = if use_mask {
             (
                 ticks[1]
@@ -9133,8 +9322,6 @@ impl RealVideoCameraGpuRunner {
         } else {
             (0, ticks[1].saturating_sub(ticks[0]))
         };
-        drop(data);
-        staging.unmap();
         let period_ns = f64::from(queue.get_timestamp_period());
         let mask_ms = (mask_ticks as f64) * period_ns * 1e-6;
         let main_ms = (main_ticks as f64) * period_ns * 1e-6;
@@ -9237,40 +9424,11 @@ impl RealVideoCameraGpuRunner {
         );
         queue.submit(std::iter::once(encoder.finish()));
 
-        let slice = readback_buf.slice(..);
-        let (tx, rx) = std::sync::mpsc::channel();
-        slice.map_async(wgpu::MapMode::Read, move |res| {
-            let _ = tx.send(res);
-        });
-        if device.poll(wgpu::PollType::wait_indefinitely()).is_err() {
-            readback_buf.unmap();
-            return Err(wgpu::BufferAsyncError);
-        }
-        rx.recv().map_err(|_| wgpu::BufferAsyncError)??;
-        let data = match slice.get_mapped_range() {
-            Ok(data) => data,
-            Err(_) => {
-                readback_buf.unmap();
-                return Err(wgpu::BufferAsyncError);
-            }
-        };
         let bpr = self.readback_bytes_per_row as usize;
-        for y in 0..h {
-            let row_bytes = &data[y * bpr..y * bpr + w * 8];
-            let row_u16: &[u16] = bytemuck::cast_slice(row_bytes);
-            let dst_row = &mut out[y * w..(y + 1) * w];
-            for (dst, px) in dst_row.iter_mut().zip(row_u16.chunks_exact(4)) {
-                *dst = [
-                    rv_f16_to_f32_ieee(px[0]),
-                    rv_f16_to_f32_ieee(px[1]),
-                    rv_f16_to_f32_ieee(px[2]),
-                    rv_f16_to_f32_ieee(px[3]),
-                ];
-            }
-        }
-        drop(data);
-        readback_buf.unmap();
-        Ok(())
+        map_buffer_read_checked(device, readback_buf, |data| {
+            decode_rgba16f_rows_into(data, w, h, bpr, out)
+        })
+        .map_err(|_| wgpu::BufferAsyncError)
     }
 
     /// Execute the GPU real-camera pass and convert the resulting HDR frame to display-ready
@@ -11360,22 +11518,10 @@ impl TemporalCinemaStabilizerGpuRunner {
             return None;
         }
         let staging = self.timing_staging.as_ref()?;
-        let slice = staging.slice(..u64::from(q_count) * 8);
-        let (tx, rx) = std::sync::mpsc::channel();
-        slice.map_async(wgpu::MapMode::Read, move |res| {
-            let _ = tx.send(res);
-        });
-        let _ = device.poll(wgpu::PollType::wait_indefinitely());
-        let ok = rx.recv().ok()?.is_ok();
-        if !ok {
-            staging.unmap();
-            return None;
-        }
-        let Ok(data) = slice.get_mapped_range() else {
-            staging.unmap();
-            return None;
-        };
-        let ticks: &[u64] = bytemuck::cast_slice(&data);
+        let ticks = map_buffer_range_read_checked(device, staging, ..u64::from(q_count) * 8, |data| {
+            read_pod_vec_from_bytes::<u64>(data, q_count as usize)
+        })
+        .ok()?;
         let (exp_ticks, taa_ticks) = if use_ae {
             (
                 ticks[1]
@@ -11386,8 +11532,6 @@ impl TemporalCinemaStabilizerGpuRunner {
         } else {
             (0, ticks[1].saturating_sub(ticks[0]))
         };
-        drop(data);
-        staging.unmap();
         let period_ns = f64::from(queue.get_timestamp_period());
         let exp_ms = (exp_ticks as f64) * period_ns * 1e-6;
         let taa_ms = (taa_ticks as f64) * period_ns * 1e-6;
@@ -11456,31 +11600,12 @@ impl TemporalCinemaStabilizerGpuRunner {
         encoder.copy_buffer_to_buffer(&self.exposure_state_buf, 0, &self.exposure_readback_buf, 0, size);
         queue.submit(std::iter::once(encoder.finish()));
 
-        let slice = self.exposure_readback_buf.slice(..);
-        let (tx, rx) = std::sync::mpsc::channel();
-        slice.map_async(wgpu::MapMode::Read, move |res| {
-            let _ = tx.send(res);
-        });
-        let _ = device.poll(wgpu::PollType::wait_indefinitely());
-        rx.recv().map_err(|_| wgpu::BufferAsyncError)??;
-        let data = match slice.get_mapped_range() {
-            Ok(data) => data,
-            Err(_) => {
-                self.exposure_readback_buf.unmap();
-                return Err(wgpu::BufferAsyncError);
-            }
-        };
-        let state = match bytemuck::try_from_bytes::<TemporalExposureState>(&data) {
-            Ok(state) => *state,
-            Err(_) => {
-                drop(data);
-                self.exposure_readback_buf.unmap();
-                return Err(wgpu::BufferAsyncError);
-            }
-        };
-        drop(data);
-        self.exposure_readback_buf.unmap();
-        Ok(state)
+        map_buffer_read_checked(
+            device,
+            &self.exposure_readback_buf,
+            read_pod_from_bytes::<TemporalExposureState>,
+        )
+        .map_err(|_| wgpu::BufferAsyncError)
     }
 
     /// Read back the active `Rgba16Float` ping-pong output texture into `out` as decoded `f32` RGBA tuples.
@@ -11523,40 +11648,11 @@ impl TemporalCinemaStabilizerGpuRunner {
         );
         queue.submit(std::iter::once(encoder.finish()));
 
-        let slice = readback_buf.slice(..);
-        let (tx, rx) = std::sync::mpsc::channel();
-        slice.map_async(wgpu::MapMode::Read, move |res| {
-            let _ = tx.send(res);
-        });
-        if device.poll(wgpu::PollType::wait_indefinitely()).is_err() {
-            readback_buf.unmap();
-            return Err(wgpu::BufferAsyncError);
-        }
-        rx.recv().map_err(|_| wgpu::BufferAsyncError)??;
-        let data = match slice.get_mapped_range() {
-            Ok(data) => data,
-            Err(_) => {
-                readback_buf.unmap();
-                return Err(wgpu::BufferAsyncError);
-            }
-        };
         let bpr = self.readback_bytes_per_row as usize;
-        for y in 0..h {
-            let row_bytes = &data[y * bpr..y * bpr + w * 8];
-            let row_u16: &[u16] = bytemuck::cast_slice(row_bytes);
-            let dst_row = &mut out[y * w..(y + 1) * w];
-            for (dst, px) in dst_row.iter_mut().zip(row_u16.chunks_exact(4)) {
-                *dst = [
-                    rv_f16_to_f32_ieee(px[0]),
-                    rv_f16_to_f32_ieee(px[1]),
-                    rv_f16_to_f32_ieee(px[2]),
-                    rv_f16_to_f32_ieee(px[3]),
-                ];
-            }
-        }
-        drop(data);
-        readback_buf.unmap();
-        Ok(())
+        map_buffer_read_checked(device, readback_buf, |data| {
+            decode_rgba16f_rows_into(data, w, h, bpr, out)
+        })
+        .map_err(|_| wgpu::BufferAsyncError)
     }
 
     /// Execute one temporal stabilizer + auto-exposure frame and convert the resulting HDR frame
@@ -17582,29 +17678,11 @@ fn vs_main(@builtin(vertex_index) vid: u32) -> @builtin(position) vec4<f32> {{
                 extent,
             );
             queue.submit(std::iter::once(enc.finish()));
-            let slice = buf.slice(..);
-            let (tx, rx) = std::sync::mpsc::channel();
-            slice.map_async(wgpu::MapMode::Read, move |r| {
-                let _ = tx.send(r);
-            });
-            let _ = device.poll(wgpu::PollType::wait_indefinitely());
-            rx.recv().unwrap().unwrap();
-            let data = slice.get_mapped_range().unwrap();
-            let mut out = Vec::with_capacity(pixels);
-            for y in 0..h as usize {
-                let row: &[u16] =
-                    bytemuck::cast_slice(&data[y * bpr as usize..y * bpr as usize + w as usize * 8]);
-                for px in row.chunks_exact(4) {
-                    out.push([
-                        rv_f16_to_f32_ieee(px[0]),
-                        rv_f16_to_f32_ieee(px[1]),
-                        rv_f16_to_f32_ieee(px[2]),
-                        rv_f16_to_f32_ieee(px[3]),
-                    ]);
-                }
-            }
-            drop(data);
-            buf.unmap();
+            let mut out = vec![[0.0_f32; 4]; pixels];
+            map_buffer_read_checked(&device, &buf, |data| {
+                decode_rgba16f_rows_into(data, w as usize, h as usize, bpr as usize, &mut out)
+            })
+            .expect("readback ext_out");
             out
         };
 
@@ -18190,15 +18268,10 @@ fn cs_f16_parity_probe(@builtin(global_invocation_id) gid: vec3<u32>) {
         enc.copy_buffer_to_buffer(&dst_buf, 0, &rb_buf, 0, byte_len);
         queue.submit(std::iter::once(enc.finish()));
 
-        let slice = rb_buf.slice(..);
-        let (tx, rx) = std::sync::mpsc::channel();
-        slice.map_async(wgpu::MapMode::Read, move |res| {
-            let _ = tx.send(res);
-        });
-        let _ = device.poll(wgpu::PollType::wait_indefinitely());
-        rx.recv().unwrap().unwrap();
-        let data = slice.get_mapped_range().unwrap();
-        let out: &[[f32; 4]] = bytemuck::cast_slice(&data);
+        let out = map_buffer_read_checked(&device, &rb_buf, |data| {
+            read_pod_vec_from_bytes::<[f32; 4]>(data, 4)
+        })
+        .expect("readback f16 probe");
         // Bounded parity in normal cinema range [1e-4, 16.0]:
         for (idx, label) in [(0, "shadow_toe"), (1, "midtone_18pct"), (2, "specular_16")] {
             let max_err = out[idx][0].max(out[idx][1]).max(out[idx][2]);
@@ -18234,8 +18307,6 @@ fn cs_f16_parity_probe(@builtin(global_invocation_id) gid: vec3<u32>) {
             out[2][0].max(out[2][1]).max(out[2][2]),
             hdr70k
         );
-        drop(data);
-        rb_buf.unmap();
     }
 
     #[test]
@@ -18715,5 +18786,155 @@ fn cs_f16_parity_probe(@builtin(global_invocation_id) gid: vec3<u32>) {
         taa_ext.readback_hdr(&device, &queue, &mut taa_o2).unwrap();
         assert_eq!(taa_o1, taa_o2, "TemporalCinemaStabilizer new_external lazy upgrade must be bit-exact");
         assert!(taa_o2.iter().all(|px| px.iter().all(|v| v.is_finite())));
+    }
+
+    #[test]
+    fn cine_readback_atomic_self_unmap_interleavings_and_pod_guards() {
+        // 1. Abandoned before callback + late Ok(()) -> callback self-unmaps once; caller never blocks or unmaps.
+        {
+            let state = std::sync::atomic::AtomicU8::new(CINE_MAP_STATE_PENDING);
+            let (tx, rx) = std::sync::mpsc::channel();
+            let recv_res = abandon_or_drain_map(&state, &rx);
+            assert!(recv_res.is_err());
+
+            let mut caller_unmaps = 0usize;
+            let caller_res = complete_mapped_read(
+                Err(wgpu::PollError::Timeout),
+                recv_res,
+                || Ok::<&[u8], wgpu::MapRangeError>(&[]),
+                |_| Ok(()),
+                || caller_unmaps += 1,
+            );
+            assert!(matches!(caller_res, Err(CineReadbackError::DevicePoll(_))));
+            assert_eq!(caller_unmaps, 0);
+
+            let mut late_cb_unmaps = 0usize;
+            deliver_map_async_result(&state, &tx, Ok(()), || late_cb_unmaps += 1);
+            assert_eq!(late_cb_unmaps, 1);
+        }
+
+        // 2. Abandoned before callback + late Err(BufferAsyncError) -> neither callback nor caller unmaps.
+        {
+            let state = std::sync::atomic::AtomicU8::new(CINE_MAP_STATE_PENDING);
+            let (tx, rx) = std::sync::mpsc::channel();
+            assert!(abandon_or_drain_map(&state, &rx).is_err());
+            let mut late_cb_unmaps = 0usize;
+            deliver_map_async_result(&state, &tx, Err(wgpu::BufferAsyncError), || {
+                late_cb_unmaps += 1;
+            });
+            assert_eq!(late_cb_unmaps, 0);
+        }
+
+        // 3. Callback wins before abandon -> callback does NOT self-unmap; abandon drains Ok(Ok(()))
+        //    and complete_mapped_read unmaps exactly once.
+        {
+            let state = std::sync::atomic::AtomicU8::new(CINE_MAP_STATE_PENDING);
+            let (tx, rx) = std::sync::mpsc::channel();
+            let mut cb_unmaps = 0usize;
+            deliver_map_async_result(&state, &tx, Ok(()), || cb_unmaps += 1);
+            assert_eq!(cb_unmaps, 0);
+
+            let recv_res = abandon_or_drain_map(&state, &rx);
+            assert!(matches!(recv_res, Ok(Ok(()))));
+
+            let mut caller_unmaps = 0usize;
+            let caller_res = complete_mapped_read(
+                Err(wgpu::PollError::Timeout),
+                recv_res,
+                || Ok::<&[u8], wgpu::MapRangeError>(&[]),
+                |_| Ok(()),
+                || caller_unmaps += 1,
+            );
+            assert!(matches!(caller_res, Err(CineReadbackError::DevicePoll(_))));
+            assert_eq!(caller_unmaps, 1);
+        }
+
+        // 4. Complete_mapped_read happy path, MapAsync error, ChannelClosed, and layout error paths.
+        {
+            let mut unmaps = 0usize;
+            let ok = complete_mapped_read(
+                Ok(wgpu::PollStatus::QueueEmpty),
+                Ok(Ok(())),
+                || Ok::<&[u8], wgpu::MapRangeError>(&[1u8, 2, 3, 4]),
+                |b| Ok(b.len()),
+                || unmaps += 1,
+            );
+            assert_eq!(ok.unwrap(), 4);
+            assert_eq!(unmaps, 1);
+
+            let mut unmaps = 0usize;
+            let map_err = complete_mapped_read(
+                Ok(wgpu::PollStatus::QueueEmpty),
+                Ok(Err(wgpu::BufferAsyncError)),
+                || Ok::<&[u8], wgpu::MapRangeError>(&[]),
+                |_| Ok(()),
+                || unmaps += 1,
+            );
+            assert!(matches!(map_err, Err(CineReadbackError::MapAsync(_))));
+            assert_eq!(unmaps, 0);
+
+            let mut unmaps = 0usize;
+            let ch_err = complete_mapped_read(
+                Ok(wgpu::PollStatus::QueueEmpty),
+                Err(std::sync::mpsc::RecvError),
+                || Ok::<&[u8], wgpu::MapRangeError>(&[]),
+                |_| Ok(()),
+                || unmaps += 1,
+            );
+            assert!(matches!(ch_err, Err(CineReadbackError::ChannelClosed)));
+            assert_eq!(unmaps, 0);
+
+            let mut unmaps = 0usize;
+            let layout_err = complete_mapped_read(
+                Ok(wgpu::PollStatus::QueueEmpty),
+                Ok(Ok(())),
+                || Ok::<&[u8], wgpu::MapRangeError>(&[0u8; 2]),
+                |b| read_pod_vec_from_bytes::<u64>(b, 1),
+                || unmaps += 1,
+            );
+            assert!(matches!(
+                layout_err,
+                Err(CineReadbackError::InvalidReadbackLayout {
+                    expected_bytes: 8,
+                    actual_bytes: 2
+                })
+            ));
+            assert_eq!(unmaps, 1);
+        }
+
+        // 5. Alignment-safe Pod reads (offset by 1 byte) + overflow/short-buffer guards.
+        {
+            let ticks = [100u64, 250u64, 900u64];
+            let mut raw = vec![0x55u8; 1 + ticks.len() * std::mem::size_of::<u64>()];
+            raw[1..].copy_from_slice(bytemuck::cast_slice(&ticks));
+            assert_eq!(
+                read_pod_vec_from_bytes::<u64>(&raw[1..], 3).unwrap(),
+                ticks
+            );
+            assert_eq!(read_pod_from_bytes::<u64>(&raw[1..]).unwrap(), 100u64);
+            assert!(matches!(
+                read_pod_vec_from_bytes::<u64>(&raw[1..], usize::MAX),
+                Err(CineReadbackError::InvalidReadbackLayout { .. })
+            ));
+            assert!(matches!(
+                read_pod_from_bytes::<u64>(&[0u8; 4]),
+                Err(CineReadbackError::InvalidReadbackLayout {
+                    expected_bytes: 8,
+                    actual_bytes: 4
+                })
+            ));
+
+            // Alignment-safe Rgba16Float row decode on 1-byte-offset buffer.
+            let px_u16: [u16; 4] = [0x3C00, 0x4000, 0x3800, 0x3C00]; // [1.0, 2.0, 0.5, 1.0]
+            let mut img = vec![0xAAu8; 1 + 8];
+            img[1..9].copy_from_slice(bytemuck::cast_slice(&px_u16));
+            let mut out = vec![[0.0_f32; 4]; 1];
+            decode_rgba16f_rows_into(&img[1..], 1, 1, 8, &mut out).unwrap();
+            assert_eq!(out[0], [1.0, 2.0, 0.5, 1.0]);
+            assert!(matches!(
+                decode_rgba16f_rows_into(&img[1..5], 1, 1, 8, &mut out),
+                Err(CineReadbackError::InvalidReadbackLayout { .. })
+            ));
+        }
     }
 }
