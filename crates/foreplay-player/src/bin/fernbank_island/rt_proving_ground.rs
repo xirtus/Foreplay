@@ -254,8 +254,22 @@ pub struct DreamStackTelemetry {
     pub rt_vram_bytes: u64,
     pub rt_vram_mib: f64,
     pub real_video_post_active: bool,
-    pub mean_luminance: f64,
-    pub non_finite_pixels: usize,
+    pub mean_luminance: Option<f64>,
+    pub non_finite_pixels: Option<usize>,
+}
+
+/// Measure HDR mean luminance and non-finite pixel count when a CPU HDR readback is present.
+///
+/// Returns `(None, None)` on `ZeroCopyGpuOnly` frames where `hdr_rgba32f` is empty (so JSON
+/// telemetry emits `null` rather than falsely claiming a black finite frame).
+#[must_use]
+fn hdr_telemetry_metrics(hdr_rgba32f: &[f32]) -> (Option<f64>, Option<usize>) {
+    if hdr_rgba32f.len() < 4 {
+        (None, None)
+    } else {
+        let metrics = summarize_hdr(hdr_rgba32f);
+        (Some(metrics.mean_luma), Some(metrics.non_finite_count))
+    }
 }
 
 fn is_value_taking_cli_flag(token: &str) -> bool {
@@ -820,7 +834,7 @@ impl InteractiveRaysRunner {
                 });
 
         if self.dream_stack_enabled {
-            let metrics = summarize_hdr(&out.hdr_rgba32f);
+            let (mean_luminance, non_finite_pixels) = hdr_telemetry_metrics(&out.hdr_rgba32f);
             let telemetry = DreamStackTelemetry {
                 dream_stack_enabled: true,
                 real_video_enabled: real_video_on,
@@ -836,8 +850,8 @@ impl InteractiveRaysRunner {
                 rt_vram_bytes: out.rt_vram_bytes,
                 rt_vram_mib: out.rt_vram_bytes as f64 / (1024.0 * 1024.0),
                 real_video_post_active: real_video_active,
-                mean_luminance: metrics.mean_luma,
-                non_finite_pixels: metrics.non_finite_count,
+                mean_luminance,
+                non_finite_pixels,
             };
             if let Ok(json) = serde_json::to_string(&telemetry) {
                 println!("[DreamStackJSON] {json}");
@@ -2421,6 +2435,7 @@ fn run_m3_fernbank_route_with_options(
 
         let metrics = summarize_hdr(&out.hdr_rgba32f);
         if dream_stack {
+            let (mean_luminance, non_finite_pixels) = hdr_telemetry_metrics(&out.hdr_rgba32f);
             let telemetry = DreamStackTelemetry {
                 dream_stack_enabled: true,
                 real_video_enabled: real_video,
@@ -2436,8 +2451,8 @@ fn run_m3_fernbank_route_with_options(
                 rt_vram_bytes: out.rt_vram_bytes,
                 rt_vram_mib: out.rt_vram_bytes as f64 / (1024.0 * 1024.0),
                 real_video_post_active,
-                mean_luminance: metrics.mean_luma,
-                non_finite_pixels: metrics.non_finite_count,
+                mean_luminance,
+                non_finite_pixels,
             };
             if let Ok(json) = serde_json::to_string(&telemetry) {
                 println!("[DreamStackJSON] {json}");
@@ -5434,6 +5449,7 @@ mod tests {
                 "dream-stack must activate real-video alpine_cinema post chain at sun_hour={hour}"
             );
 
+            let (mean_luminance, non_finite_pixels) = hdr_telemetry_metrics(&out.hdr_rgba32f);
             let telemetry = DreamStackTelemetry {
                 dream_stack_enabled: true,
                 real_video_enabled: true,
@@ -5449,8 +5465,8 @@ mod tests {
                 rt_vram_bytes: out.rt_vram_bytes,
                 rt_vram_mib: out.rt_vram_bytes as f64 / (1024.0 * 1024.0),
                 real_video_post_active,
-                mean_luminance: metrics.mean_luma,
-                non_finite_pixels: metrics.non_finite_count,
+                mean_luminance,
+                non_finite_pixels,
             };
             let json = serde_json::to_string(&telemetry).expect("telemetry JSON serialize");
             assert!(json.contains("\"dream_stack_enabled\":true"));
@@ -5464,17 +5480,20 @@ mod tests {
         let (golden_t, golden_rgb) = render_at_hour(17.75, 1);
         let (night_t, _night_rgb) = render_at_hour(1.5, 2);
 
+        let noon_luma = noon_t.mean_luminance.expect("noon mean_luminance measured");
+        let golden_luma = golden_t
+            .mean_luminance
+            .expect("golden mean_luminance measured");
+        let night_luma = night_t
+            .mean_luminance
+            .expect("night mean_luminance measured");
         assert!(
-            noon_t.mean_luminance > night_t.mean_luminance * 1.5,
-            "noon ({}) must be significantly brighter than night ({})",
-            noon_t.mean_luminance,
-            night_t.mean_luminance
+            noon_luma > night_luma * 1.5,
+            "noon ({noon_luma}) must be significantly brighter than night ({night_luma})"
         );
         assert!(
-            golden_t.mean_luminance > night_t.mean_luminance * 1.2,
-            "golden hour ({}) must be brighter than night ({})",
-            golden_t.mean_luminance,
-            night_t.mean_luminance
+            golden_luma > night_luma * 1.2,
+            "golden hour ({golden_luma}) must be brighter than night ({night_luma})"
         );
         let golden_rb = golden_rgb[0] / golden_rgb[2].max(1e-4);
         let noon_rb = noon_rgb[0] / noon_rgb[2].max(1e-4);
@@ -5488,5 +5507,46 @@ mod tests {
             val_err.is_none(),
             "dream-stack hero sun-hour scrub produced wgpu validation error: {val_err:?}"
         );
+    }
+
+    #[test]
+    fn dream_stack_telemetry_emits_null_when_hdr_readback_is_empty() {
+        // ZeroCopyGpuOnly frames have an empty hdr_rgba32f buffer -> unmeasured metrics must be None / JSON null.
+        let (empty_luma, empty_nf) = hdr_telemetry_metrics(&[]);
+        assert_eq!(empty_luma, None);
+        assert_eq!(empty_nf, None);
+        let unmeasured = DreamStackTelemetry {
+            dream_stack_enabled: true,
+            real_video_enabled: true,
+            haar_nrc_enabled: true,
+            sun_hour: Some(12.0),
+            sun_elevation_deg: Some(72.0),
+            sun_azimuth_deg: Some(180.0),
+            frame_index: 0,
+            total_frame_ms: 8.5,
+            rt_shadow_pass_ms: 0.2,
+            rt_gi_pass_ms: 0.4,
+            denoiser_ms: 1.1,
+            rt_vram_bytes: 1_048_576,
+            rt_vram_mib: 1.0,
+            real_video_post_active: true,
+            mean_luminance: empty_luma,
+            non_finite_pixels: empty_nf,
+        };
+        let json_empty = serde_json::to_string(&unmeasured).expect("serialize unmeasured");
+        assert!(
+            json_empty.contains("\"mean_luminance\":null")
+                && json_empty.contains("\"non_finite_pixels\":null"),
+            "empty hdr_rgba32f must serialize as JSON null, got: {json_empty}"
+        );
+
+        // Populated HDR buffer reports exact measured luminance and non-finite count.
+        let hdr = [0.5_f32, 0.5, 0.5, 1.0, f32::NAN, 0.0, 0.0, 1.0];
+        let (meas_luma, meas_nf) = hdr_telemetry_metrics(&hdr);
+        assert!(
+            meas_luma.is_some_and(|v| (v - 0.25).abs() < 1e-5),
+            "expected mean_luma=0.25 across 2 pixels (1 finite @ 0.5 + 1 NaN), got {meas_luma:?}"
+        );
+        assert_eq!(meas_nf, Some(1));
     }
 }
