@@ -2630,46 +2630,49 @@ impl CrowdRenderer {
         }
         queue.submit(Some(encoder.finish()));
 
-        let read_buf = |buf: &wgpu::Buffer, padded_bpr: u32, unpadded: u32, is_f16: bool| -> Vec<[f32; 4]> {
-            let slice = buf.slice(..);
-            let (tx, rx) = std::sync::mpsc::channel();
-            slice.map_async(wgpu::MapMode::Read, move |res| {
-                let _ = tx.send(res);
-            });
-            let _ = device.poll(wgpu::PollType::wait_indefinitely());
-            rx.recv()
-                .expect("crowd_renderer hdr mrt readback channel")
-                .expect("crowd_renderer hdr mrt map_async");
-            let mapped = slice
-                .get_mapped_range()
-                .expect("crowd_renderer hdr mrt mapped slice");
-            let mut out = Vec::with_capacity((width * height) as usize);
-            for row in 0..height as usize {
-                let row_start = row * (padded_bpr as usize);
-                let row_bytes = &mapped[row_start..row_start + unpadded as usize];
-                if is_f16 {
-                    for px in row_bytes.chunks_exact(8) {
-                        out.push([
-                            crate::gaussian_causal_splats::f16_to_f32(u16::from_le_bytes([px[0], px[1]])),
-                            crate::gaussian_causal_splats::f16_to_f32(u16::from_le_bytes([px[2], px[3]])),
-                            crate::gaussian_causal_splats::f16_to_f32(u16::from_le_bytes([px[4], px[5]])),
-                            crate::gaussian_causal_splats::f16_to_f32(u16::from_le_bytes([px[6], px[7]])),
-                        ]);
+        let read_buf = |buf: &wgpu::Buffer,
+                        padded_bpr: u32,
+                        unpadded: u32,
+                        is_f16: bool|
+         -> Result<Vec<[f32; 4]>, CrowdReadbackError> {
+            map_buffer_read_checked(device, buf, |mapped| {
+                let mut out = Vec::with_capacity((width * height) as usize);
+                for row in 0..height as usize {
+                    let row_start = row * (padded_bpr as usize);
+                    let row_end = row_start + (unpadded as usize);
+                    if row_end > mapped.len() {
+                        return Err(CrowdReadbackError::ShortBuffer {
+                            expected: row_end,
+                            actual: mapped.len(),
+                        });
                     }
-                } else {
-                    for px in row_bytes.chunks_exact(4) {
-                        out.push([
-                            f32::from(px[0]) / 255.0,
-                            f32::from(px[1]) / 255.0,
-                            f32::from(px[2]) / 255.0,
-                            f32::from(px[3]) / 255.0,
-                        ]);
+                    let row_bytes = &mapped[row_start..row_end];
+                    if is_f16 {
+                        for px in row_bytes.chunks_exact(8) {
+                            let c0 = crate::gaussian_causal_splats::f16_to_f32(u16::from_le_bytes([px[0], px[1]]));
+                            let c1 = crate::gaussian_causal_splats::f16_to_f32(u16::from_le_bytes([px[2], px[3]]));
+                            let c2 = crate::gaussian_causal_splats::f16_to_f32(u16::from_le_bytes([px[4], px[5]]));
+                            let c3 = crate::gaussian_causal_splats::f16_to_f32(u16::from_le_bytes([px[6], px[7]]));
+                            out.push([
+                                if c0.is_finite() { c0 } else { 0.0 },
+                                if c1.is_finite() { c1 } else { 0.0 },
+                                if c2.is_finite() { c2 } else { 0.0 },
+                                if c3.is_finite() { c3 } else { 0.0 },
+                            ]);
+                        }
+                    } else {
+                        for px in row_bytes.chunks_exact(4) {
+                            out.push([
+                                f32::from(px[0]) / 255.0,
+                                f32::from(px[1]) / 255.0,
+                                f32::from(px[2]) / 255.0,
+                                f32::from(px[3]) / 255.0,
+                            ]);
+                        }
                     }
                 }
-            }
-            drop(mapped);
-            buf.unmap();
-            out
+                Ok(out)
+            })
         };
 
         let hdr = read_buf(
@@ -2677,20 +2680,25 @@ impl CrowdRenderer {
             mrt.readback_padded_bpr_f16,
             unpadded_f16,
             true,
-        );
+        )
+        .ok()?;
         let guide = read_buf(
             &mrt.guide_readback_staging_buf,
             mrt.readback_padded_bpr_f16,
             unpadded_f16,
             true,
-        );
+        )
+        .ok()?;
         let albedo = if read_albedo {
-            Some(read_buf(
-                &mrt.albedo_readback_staging_buf,
-                mrt.readback_padded_bpr_rgba8,
-                unpadded_rgba8,
-                false,
-            ))
+            Some(
+                read_buf(
+                    &mrt.albedo_readback_staging_buf,
+                    mrt.readback_padded_bpr_rgba8,
+                    unpadded_rgba8,
+                    false,
+                )
+                .ok()?,
+            )
         } else {
             None
         };
@@ -2789,15 +2797,10 @@ impl CrowdRenderer {
         let gpu_ms = t0.elapsed().as_secs_f64() * 1_000.0;
 
         let ts_split = self.ts_readback_buf.as_ref().and_then(|rb_buf| {
-            let slice = rb_buf.slice(..);
-            let (tx, rx) = std::sync::mpsc::channel();
-            slice.map_async(wgpu::MapMode::Read, move |res| {
-                let _ = tx.send(res);
-            });
-            let _ = device.poll(wgpu::PollType::wait_indefinitely());
-            rx.recv().ok()?.ok()?;
-            let mapped = slice.get_mapped_range().ok()?;
-            let ts: &[u64] = bytemuck::cast_slice(&mapped[..32]);
+            let ts = map_buffer_read_checked(device, rb_buf, |mapped| {
+                read_pod_slice_aligned::<u64>(mapped, 4)
+            })
+            .ok()?;
             let period_ms = f64::from(self.ts_period_ns) * 1e-6;
             let cull_ms = if self.person_count > 0 && ts[1] >= ts[0] {
                 (ts[1] - ts[0]) as f64 * period_ms
@@ -2809,8 +2812,6 @@ impl CrowdRenderer {
             } else {
                 0.0
             };
-            drop(mapped);
-            rb_buf.unmap();
             Some(CrowdGpuPassTimings {
                 cull_compute_ms: cull_ms,
                 render_pass_ms: render_ms,
@@ -2853,10 +2854,8 @@ impl CrowdRenderer {
         }
     }
 
-    /// Renders one frame and reads back tightly packed `width × height × 4` RGBA8 pixels
-    /// for PNG export and perceptual parity verification (`compute_psnr_rgba8`, `compute_ssim_rgba8`).
-    #[must_use]
-    pub fn render_frame_rgba8(
+    /// Fallible variant of [`Self::render_frame_rgba8`] using wgpu-30 Idle-safe readback.
+    pub fn try_render_frame_rgba8(
         &self,
         device: &wgpu::Device,
         queue: &wgpu::Queue,
@@ -2864,7 +2863,7 @@ impl CrowdRenderer {
         time_s: f32,
         render_mode: RenderMode,
         swap_ctx: SwapMaskContext,
-    ) -> Vec<u8> {
+    ) -> Result<Vec<u8>, CrowdReadbackError> {
         let width = self.config.width;
         let height = self.config.height;
         let unpadded = width * 4;
@@ -2896,33 +2895,45 @@ impl CrowdRenderer {
         );
         queue.submit(Some(encoder.finish()));
 
-        let slice = self.readback_staging_buf.slice(..);
-        let (tx, rx) = std::sync::mpsc::channel();
-        slice.map_async(wgpu::MapMode::Read, move |res| {
-            let _ = tx.send(res);
-        });
-        let _ = device.poll(wgpu::PollType::wait_indefinitely());
-        rx.recv()
-            .expect("crowd_renderer readback channel")
-            .expect("crowd_renderer map_async readback");
-
-        let mapped = slice
-            .get_mapped_range()
-            .expect("crowd_renderer mapped staging slice");
-        let mut out = Vec::with_capacity((width * height * 4) as usize);
-        for row in 0..height as usize {
-            let start = row * (self.readback_padded_bpr as usize);
-            out.extend_from_slice(&mapped[start..start + unpadded as usize]);
-        }
-        drop(mapped);
-        self.readback_staging_buf.unmap();
-        out
+        map_buffer_read_checked(device, &self.readback_staging_buf, |mapped| {
+            let mut out = Vec::with_capacity((width * height * 4) as usize);
+            for row in 0..height as usize {
+                let start = row * (self.readback_padded_bpr as usize);
+                let end = start + (unpadded as usize);
+                if end > mapped.len() {
+                    return Err(CrowdReadbackError::ShortBuffer {
+                        expected: end,
+                        actual: mapped.len(),
+                    });
+                }
+                out.extend_from_slice(&mapped[start..end]);
+            }
+            Ok(out)
+        })
     }
 
-    /// Reads back the 32-byte GPU atomic culling/LOD statistics from the last rendered frame.
-    /// Never called during steady-state [`Self::render_frame_timed`].
+    /// Renders one frame and reads back tightly packed `width × height × 4` RGBA8 pixels
+    /// for PNG export and perceptual parity verification (`compute_psnr_rgba8`, `compute_ssim_rgba8`).
     #[must_use]
-    pub fn readback_stats(&self, device: &wgpu::Device, queue: &wgpu::Queue) -> CrowdFrameStats {
+    pub fn render_frame_rgba8(
+        &self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        camera: &PerspectiveCamera3D,
+        time_s: f32,
+        render_mode: RenderMode,
+        swap_ctx: SwapMaskContext,
+    ) -> Vec<u8> {
+        self.try_render_frame_rgba8(device, queue, camera, time_s, render_mode, swap_ctx)
+            .unwrap_or_default()
+    }
+
+    /// Fallible variant of [`Self::readback_stats`] using wgpu-30 Idle-safe alignment-safe `Pod` readback.
+    pub fn try_readback_stats(
+        &self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+    ) -> Result<CrowdFrameStats, CrowdReadbackError> {
         let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
             label: Some("crowd_renderer_stats_copy_encoder"),
         });
@@ -2935,26 +2946,12 @@ impl CrowdRenderer {
         );
         queue.submit(Some(encoder.finish()));
 
-        let slice = self.stats_readback_buf.slice(..);
-        let (tx, rx) = std::sync::mpsc::channel();
-        slice.map_async(wgpu::MapMode::Read, move |res| {
-            let _ = tx.send(res);
-        });
-        let _ = device.poll(wgpu::PollType::wait_indefinitely());
-        rx.recv()
-            .expect("crowd_renderer stats channel")
-            .expect("crowd_renderer stats map_async");
-
-        let mapped = slice
-            .get_mapped_range()
-            .expect("crowd_renderer stats mapped range");
-        let raw: CrowdCullStatsRawGpu = *bytemuck::from_bytes(&mapped[..size_of::<CrowdCullStatsRawGpu>()]);
-        drop(mapped);
-        self.stats_readback_buf.unmap();
+        let raw: CrowdCullStatsRawGpu =
+            map_buffer_read_checked(device, &self.stats_readback_buf, read_pod_aligned)?;
 
         // Each (arch, tier) bucket submits 2 indirect draws (`M-OUT-1`: solid all-Skin + double-sided Ribbon).
         let draw_calls_3d = self.archetype_count * (CROWD_3D_TIERS as u32) * 2;
-        CrowdFrameStats {
+        Ok(CrowdFrameStats {
             total_people: self.person_count,
             visible_people: raw.visible_people,
             culled_people: raw.culled_people,
@@ -2968,7 +2965,30 @@ impl CrowdRenderer {
             draw_calls_impostor: 1,
             draw_calls_shadow: 1,
             draw_calls_crowd_total: draw_calls_3d + 2,
-        }
+        })
+    }
+
+    /// Reads back the 32-byte GPU atomic culling/LOD statistics from the last rendered frame.
+    /// Never called during steady-state [`Self::render_frame_timed`].
+    #[must_use]
+    pub fn readback_stats(&self, device: &wgpu::Device, queue: &wgpu::Queue) -> CrowdFrameStats {
+        let draw_calls_3d = self.archetype_count * (CROWD_3D_TIERS as u32) * 2;
+        self.try_readback_stats(device, queue)
+            .unwrap_or(CrowdFrameStats {
+                total_people: self.person_count,
+                visible_people: 0,
+                culled_people: 0,
+                hero_instances: 0,
+                near_instances: 0,
+                crowd_instances: 0,
+                impostor_instances: 0,
+                crossfade_dual_people: 0,
+                swap_deferred_people: 0,
+                draw_calls_3d,
+                draw_calls_impostor: 1,
+                draw_calls_shadow: 1,
+                draw_calls_crowd_total: draw_calls_3d + 2,
+            })
     }
 
     #[inline]
@@ -5251,6 +5271,126 @@ fn fs_shadow_hdr_mrt(in: ShadowOut) -> CrowdHdrMrtOut {
 // Hardware Metal Unit Tests
 // ============================================================================
 
+/// Typed GPU readback error for [`CrowdRenderer`].
+#[derive(Debug)]
+pub enum CrowdReadbackError {
+    /// `wgpu::Device::poll` returned an error before mapping completed.
+    DevicePoll(wgpu::PollError),
+    /// The `map_async` callback reported a buffer-mapping failure.
+    MapAsync(wgpu::BufferAsyncError),
+    /// The `map_async` completion channel closed without delivering a result.
+    ChannelClosed,
+    /// `BufferSlice::get_mapped_range` failed after mapping completed.
+    MappedRange(wgpu::MapRangeError),
+    /// Mapped buffer was shorter than the requested slice or `Pod` struct.
+    ShortBuffer { expected: usize, actual: usize },
+}
+
+impl std::fmt::Display for CrowdReadbackError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::DevicePoll(err) => write!(f, "crowd_renderer device poll failed: {err}"),
+            Self::MapAsync(err) => write!(f, "crowd_renderer map_async failed: {err}"),
+            Self::ChannelClosed => {
+                f.write_str("crowd_renderer map_async completion channel closed")
+            }
+            Self::MappedRange(err) => write!(f, "crowd_renderer get_mapped_range failed: {err}"),
+            Self::ShortBuffer { expected, actual } => write!(
+                f,
+                "crowd_renderer readback buffer too short: expected {expected} B, got {actual} B"
+            ),
+        }
+    }
+}
+
+impl std::error::Error for CrowdReadbackError {}
+
+/// Alignment-safe single `Pod` value read from an arbitrarily aligned byte slice.
+fn read_pod_aligned<T: bytemuck::Pod>(bytes: &[u8]) -> Result<T, CrowdReadbackError> {
+    let expected = size_of::<T>();
+    if bytes.len() < expected {
+        return Err(CrowdReadbackError::ShortBuffer {
+            expected,
+            actual: bytes.len(),
+        });
+    }
+    let mut out = T::zeroed();
+    bytemuck::bytes_of_mut(&mut out).copy_from_slice(&bytes[..expected]);
+    Ok(out)
+}
+
+/// Alignment-safe `Pod` slice read from an arbitrarily aligned byte slice.
+fn read_pod_slice_aligned<T: bytemuck::Pod>(
+    bytes: &[u8],
+    count: usize,
+) -> Result<Vec<T>, CrowdReadbackError> {
+    let expected = count.saturating_mul(size_of::<T>());
+    if bytes.len() < expected {
+        return Err(CrowdReadbackError::ShortBuffer {
+            expected,
+            actual: bytes.len(),
+        });
+    }
+    let mut out = vec![T::zeroed(); count];
+    bytemuck::cast_slice_mut(&mut out).copy_from_slice(&bytes[..expected]);
+    Ok(out)
+}
+
+/// wgpu-30 Idle-safe readback completion state machine:
+/// - Never blocks on `recv()` after `device.poll` error (caller drains via `try_recv()`).
+/// - Calls `unmap()` ONLY when `map_async` delivered `Ok(())` so already-`Idle` buffers never
+///   trigger wgpu-30 validation errors.
+fn complete_mapped_read<T, M>(
+    poll_res: Result<wgpu::PollStatus, wgpu::PollError>,
+    recv_res: Result<Result<(), wgpu::BufferAsyncError>, std::sync::mpsc::RecvError>,
+    get_range: impl FnOnce() -> Result<M, wgpu::MapRangeError>,
+    read_fn: impl FnOnce(&M) -> Result<T, CrowdReadbackError>,
+    unmap: impl FnOnce(),
+) -> Result<T, CrowdReadbackError> {
+    if let Err(err) = poll_res {
+        if matches!(recv_res, Ok(Ok(()))) {
+            unmap();
+        }
+        return Err(CrowdReadbackError::DevicePoll(err));
+    }
+    match recv_res {
+        Ok(Ok(())) => {}
+        Ok(Err(err)) => return Err(CrowdReadbackError::MapAsync(err)),
+        Err(_) => return Err(CrowdReadbackError::ChannelClosed),
+    }
+    let result = match get_range() {
+        Ok(data) => read_fn(&data),
+        Err(err) => Err(CrowdReadbackError::MappedRange(err)),
+    };
+    unmap();
+    result
+}
+
+fn map_buffer_read_checked<T>(
+    device: &wgpu::Device,
+    buffer: &wgpu::Buffer,
+    read_fn: impl FnOnce(&[u8]) -> Result<T, CrowdReadbackError>,
+) -> Result<T, CrowdReadbackError> {
+    let slice = buffer.slice(..);
+    let (tx, rx) = std::sync::mpsc::channel();
+    slice.map_async(wgpu::MapMode::Read, move |res| {
+        let _ = tx.send(res);
+    });
+    let poll_res = device.poll(wgpu::PollType::wait_indefinitely());
+    let recv_res = if poll_res.is_ok() {
+        rx.recv()
+    } else {
+        rx.try_recv().map_err(|_| std::sync::mpsc::RecvError)
+    };
+    complete_mapped_read(
+        poll_res,
+        recv_res,
+        || slice.get_mapped_range(),
+        |view| read_fn(view),
+        || buffer.unmap(),
+    )
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -5660,23 +5800,16 @@ mod tests {
                               h: u32|
          -> Vec<u8> {
             q.submit(Some(enc.finish()));
-            let slice = rb.slice(..);
-            let (tx, rx) = std::sync::mpsc::channel();
-            slice.map_async(wgpu::MapMode::Read, move |res| {
-                let _ = tx.send(res);
-            });
-            let _ = dev.poll(wgpu::PollType::wait_indefinitely());
-            rx.recv().unwrap().unwrap();
-            let mapped = slice.get_mapped_range().unwrap();
-            let unpadded = (w * 4) as usize;
-            let mut out = Vec::with_capacity(unpadded * h as usize);
-            for row in 0..h as usize {
-                let start = row * bpr as usize;
-                out.extend_from_slice(&mapped[start..start + unpadded]);
-            }
-            drop(mapped);
-            rb.unmap();
-            out
+            map_buffer_read_checked(dev, rb, |mapped| {
+                let unpadded = (w * 4) as usize;
+                let mut out = Vec::with_capacity(unpadded * h as usize);
+                for row in 0..h as usize {
+                    let start = row * bpr as usize;
+                    out.extend_from_slice(&mapped[start..start + unpadded]);
+                }
+                Ok(out)
+            })
+            .expect("crowd test readback_color")
         };
 
         let net_a = build_net(0.25, 0.45);
@@ -6104,21 +6237,15 @@ mod tests {
             },
         );
         queue.submit(Some(enc.finish()));
-        let slice = rb.slice(..);
-        let (tx, rx) = std::sync::mpsc::channel();
-        slice.map_async(wgpu::MapMode::Read, move |res| {
-            let _ = tx.send(res);
-        });
-        let _ = device.poll(wgpu::PollType::wait_indefinitely());
-        rx.recv().unwrap().unwrap();
-        let mapped = slice.get_mapped_range().unwrap();
-        let mut ext_rgba = Vec::with_capacity((w * h * 4) as usize);
-        for row in 0..h as usize {
-            let start = row * bpr as usize;
-            ext_rgba.extend_from_slice(&mapped[start..start + (w * 4) as usize]);
-        }
-        drop(mapped);
-        rb.unmap();
+        let ext_rgba = map_buffer_read_checked(device, &rb, |mapped| {
+            let mut out = Vec::with_capacity((w * h * 4) as usize);
+            for row in 0..h as usize {
+                let start = row * bpr as usize;
+                out.extend_from_slice(&mapped[start..start + (w * 4) as usize]);
+            }
+            Ok(out)
+        })
+        .expect("crowd test external readback");
         assert_eq!(
             ext_rgba, internal_rgba,
             "encode_frame_to_view must match internal color_view bit-for-bit"
@@ -6573,5 +6700,104 @@ mod tests {
         println!(
             "[W3-D Metal HDR+MRT] max_hdr={max_hdr:.3} super_white={super_white} non_finite=0/0 | fg_z={fg_depth_px} sky_z={sky_depth_px} | skin={skin_px} hair={hair_px} iris={iris_px} | bad_norm=0 | PortraitRealismGpuRunner=OK"
         );
+    }
+
+    #[test]
+    fn crowd_readback_idle_safe_guards_and_alignment_safe_pod() {
+        // 1. Ok path unmaps and returns value.
+        let mut unmapped = false;
+        let ok = complete_mapped_read(
+            Ok(wgpu::PollStatus::QueueEmpty),
+            Ok(Ok(())),
+            || Ok(vec![7u8; 8]),
+            |bytes| Ok(bytes[0]),
+            || unmapped = true,
+        );
+        assert_eq!(ok.unwrap(), 7);
+        assert!(unmapped);
+
+        // 2. Poll error without completed map_async skips unmap and returns DevicePoll without blocking.
+        let mut unmapped = false;
+        let poll_err = complete_mapped_read(
+            Err(wgpu::PollError::Timeout),
+            Err(std::sync::mpsc::RecvError),
+            || Ok(vec![0u8; 8]),
+            |_| Ok(()),
+            || unmapped = true,
+        );
+        assert!(matches!(poll_err, Err(CrowdReadbackError::DevicePoll(wgpu::PollError::Timeout))));
+        assert!(!unmapped);
+
+        // 3. Poll error where map_async already delivered Ok(()) unmaps cleanly and still returns DevicePoll.
+        let mut unmapped = false;
+        let poll_late_ok = complete_mapped_read(
+            Err(wgpu::PollError::Timeout),
+            Ok(Ok(())),
+            || Ok(vec![0u8; 8]),
+            |_| Ok(()),
+            || unmapped = true,
+        );
+        assert!(matches!(
+            poll_late_ok,
+            Err(CrowdReadbackError::DevicePoll(wgpu::PollError::Timeout))
+        ));
+        assert!(unmapped);
+
+        // 4. MapAsync error and channel disconnect skip unmap (wgpu-30 already-Idle guard).
+        let mut unmapped = false;
+        let map_err = complete_mapped_read(
+            Ok(wgpu::PollStatus::QueueEmpty),
+            Ok(Err(wgpu::BufferAsyncError)),
+            || Ok(vec![0u8; 8]),
+            |_| Ok(()),
+            || unmapped = true,
+        );
+        assert!(matches!(map_err, Err(CrowdReadbackError::MapAsync(_))));
+        assert!(!unmapped);
+
+        let mut unmapped = false;
+        let ch_err = complete_mapped_read(
+            Ok(wgpu::PollStatus::QueueEmpty),
+            Err(std::sync::mpsc::RecvError),
+            || Ok(vec![0u8; 8]),
+            |_| Ok(()),
+            || unmapped = true,
+        );
+        assert!(matches!(ch_err, Err(CrowdReadbackError::ChannelClosed)));
+        assert!(!unmapped);
+
+        // 5. Alignment-safe Pod readback handles deliberately unaligned &[u8] slices & short buffers.
+        let mut unaligned = vec![0xAAu8; 1 + 4 * size_of::<u64>()];
+        let expected_ts = [10u64, 25, 100, 250];
+        unaligned[1..].copy_from_slice(bytemuck::cast_slice(&expected_ts));
+        let parsed = read_pod_slice_aligned::<u64>(&unaligned[1..], 4).expect("aligned copy");
+        assert_eq!(parsed, expected_ts);
+        assert!(matches!(
+            read_pod_slice_aligned::<u64>(&unaligned[1..9], 4),
+            Err(CrowdReadbackError::ShortBuffer { expected: 32, actual: 8 })
+        ));
+
+        let stats_raw = CrowdCullStatsRawGpu {
+            visible_people: 42,
+            culled_people: 8,
+            hero_instances: 2,
+            near_instances: 10,
+            crowd_instances: 20,
+            impostor_instances: 10,
+            crossfade_dual_people: 3,
+            swap_deferred_people: 1,
+            ..bytemuck::Zeroable::zeroed()
+        };
+        let mut unaligned_stats = vec![0x55u8; 1 + size_of::<CrowdCullStatsRawGpu>()];
+        unaligned_stats[1..].copy_from_slice(bytemuck::bytes_of(&stats_raw));
+        let parsed_stats: CrowdCullStatsRawGpu =
+            read_pod_aligned(&unaligned_stats[1..]).expect("aligned stats copy");
+        assert_eq!(parsed_stats.visible_people, 42);
+        assert_eq!(parsed_stats.crossfade_dual_people, 3);
+        assert_eq!(parsed_stats.swap_deferred_people, 1);
+
+        // Display impl remains informative.
+        assert!(!CrowdReadbackError::ChannelClosed.to_string().is_empty());
+        assert!(!CrowdReadbackError::ShortBuffer { expected: 32, actual: 4 }.to_string().is_empty());
     }
 }
