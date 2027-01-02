@@ -517,7 +517,7 @@ fn rasterize_clay_subtriangle(
             let nb2 = w2 * inv_sum;
 
             let ndc_z = nb0 * ndc0.z + nb1 * ndc1.z + nb2 * ndc2.z;
-            if !ndc_z.is_finite() || !(-1.0..=1.0).contains(&ndc_z) {
+            if !ndc_z.is_finite() || !(0.0..=1.0).contains(&ndc_z) {
                 continue;
             }
 
@@ -564,6 +564,10 @@ fn rasterize_clay_subtriangle(
 
 /// Renders a triangle mesh into an RGBA8 buffer and an explicit binary
 /// foreground coverage mask (`255` on hit geometry, `0` on background).
+///
+/// Uses the zero-to-one (`[0.0, 1.0]`) NDC depth convention (matching
+/// `bevy_math::Mat4::perspective_rh` and wgpu); fragments outside `[0.0, 1.0]`
+/// are clipped.
 ///
 /// The explicit mask ensures reliable silhouette extraction even when
 /// `cfg.bg_rgba` uses an opaque alpha channel.
@@ -720,6 +724,10 @@ pub fn render_clay_mesh_with_mask(
 
 /// Renders a triangle mesh into a studio clay RGBA8 buffer using a z-buffered
 /// software rasterizer with matte wrap + rim shading and linear-to-sRGB output.
+///
+/// Uses the zero-to-one (`[0.0, 1.0]`) NDC depth convention (matching
+/// `bevy_math::Mat4::perspective_rh` and wgpu); fragments outside `[0.0, 1.0]`
+/// are clipped.
 ///
 /// Hit geometry pixels are emitted with alpha `255`; missed background pixels
 /// use `cfg.bg_rgba`.
@@ -1300,5 +1308,114 @@ mod tests {
         // Input validation checks.
         assert!(compose_beauty_clay_pair(&beauty_opaque, &clay, 0, h, div, 8).is_err());
         assert!(compose_beauty_clay_pair(&beauty_opaque[..4], &clay, w, h, div, 8).is_err());
+    }
+
+    #[test]
+    fn clay_rasterizer_rejects_negative_ndc_depth_for_zero_to_one_projection() {
+        let cfg = ClayShadingConfig::default();
+        let view = Mat4::look_at_rh(Vec3::new(0.0, 0.0, 3.0), Vec3::ZERO, Vec3::Y);
+        let proj = Mat4::perspective_rh(45.0_f32.to_radians(), 1.0, 0.1, 20.0);
+        let vp = proj * view;
+
+        // Quad strictly between the camera (world z = 3.0) and the near plane (world z = 2.9):
+        // view-space z = -0.075 => NDC z ≈ -0.335, which must be clipped under [0, 1] depth.
+        let near_clip_pos = [
+            Vec3::new(-0.5, -0.5, 2.925),
+            Vec3::new(0.5, -0.5, 2.925),
+            Vec3::new(0.5, 0.5, 2.925),
+            Vec3::new(-0.5, 0.5, 2.925),
+        ];
+        let near_clip_normals = [Vec3::NEG_Y; 4];
+        let quad_indices = [0_u32, 1, 2, 0, 2, 3];
+
+        let clip_center = vp * Vec4::new(0.0, 0.0, 2.925, 1.0);
+        let ndc_z_front = clip_center.z / clip_center.w;
+        assert!(
+            ndc_z_front < 0.0 && ndc_z_front > -1.0,
+            "expected negative NDC depth in (-1, 0), got {ndc_z_front}"
+        );
+
+        let Ok((front_rgba, front_mask)) = render_clay_mesh_with_mask(
+            &near_clip_pos,
+            &near_clip_normals,
+            &quad_indices,
+            64,
+            64,
+            vp,
+            &cfg,
+        ) else {
+            panic!("clay render should succeed on near-clipped quad");
+        };
+        assert!(
+            front_mask.iter().all(|&m| m == 0),
+            "geometry in front of near plane (ndc_z={ndc_z_front}) must not contribute to mask"
+        );
+        for px in front_rgba.chunks_exact(4) {
+            assert_eq!(px, &cfg.bg_rgba);
+        }
+
+        // Combined scene: valid bright quad at world z = 0.0 must not be occluded
+        // by the closer negative-depth dark quad at world z = 2.925.
+        let valid_pos = [
+            Vec3::new(-0.5, -0.5, 0.0),
+            Vec3::new(0.5, -0.5, 0.0),
+            Vec3::new(0.5, 0.5, 0.0),
+            Vec3::new(-0.5, 0.5, 0.0),
+        ];
+        let valid_normals = [Vec3::Y; 4];
+        let Ok((alone_rgba, alone_mask)) = render_clay_mesh_with_mask(
+            &valid_pos,
+            &valid_normals,
+            &quad_indices,
+            64,
+            64,
+            vp,
+            &cfg,
+        ) else {
+            panic!("valid quad render should succeed");
+        };
+        assert!(
+            alone_mask.iter().any(|&m| m == 255),
+            "valid quad inside [near, far] must render foreground pixels"
+        );
+
+        let mut both_pos = valid_pos.to_vec();
+        both_pos.extend_from_slice(&near_clip_pos);
+        let mut both_normals = valid_normals.to_vec();
+        both_normals.extend_from_slice(&near_clip_normals);
+        let both_indices = [0_u32, 1, 2, 0, 2, 3, 4, 5, 6, 4, 6, 7];
+        let Ok((both_rgba, both_mask)) = render_clay_mesh_with_mask(
+            &both_pos,
+            &both_normals,
+            &both_indices,
+            64,
+            64,
+            vp,
+            &cfg,
+        ) else {
+            panic!("combined quad render should succeed");
+        };
+        assert_eq!(both_mask, alone_mask);
+        assert_eq!(both_rgba, alone_rgba);
+
+        // Far-clipped quad beyond far=20.0 (view z = -25.0, world z = -22.0) must also be rejected.
+        let far_pos = [
+            Vec3::new(-5.0, -5.0, -22.0),
+            Vec3::new(5.0, -5.0, -22.0),
+            Vec3::new(5.0, 5.0, -22.0),
+            Vec3::new(-5.0, 5.0, -22.0),
+        ];
+        let Ok((_far_rgba, far_mask)) = render_clay_mesh_with_mask(
+            &far_pos,
+            &valid_normals,
+            &quad_indices,
+            64,
+            64,
+            vp,
+            &cfg,
+        ) else {
+            panic!("far-clipped quad render should succeed");
+        };
+        assert!(far_mask.iter().all(|&m| m == 0));
     }
 }

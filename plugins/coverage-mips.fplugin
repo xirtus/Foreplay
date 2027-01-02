@@ -1,0 +1,30 @@
+{
+  "id": "coverage-mips",
+  "name": "Coverage-preserving alpha mipmaps",
+  "category": "render",
+  "summary": "Linear-light RGBA8 alpha mipmap pyramid builder with transparent RGB neighbor dilation and monotone binary-search alpha scaling to preserve alpha-test coverage and prevent dark edge halos.",
+  "status": "experimental",
+  "crate": "foreplay-render",
+  "paths": [
+    "crates/foreplay-render/src/coverage_mips.rs"
+  ],
+  "entry": [
+    "CoverageMipConfig",
+    "MipLevelRgba8",
+    "build_coverage_preserving_mips",
+    "dilate_transparent_texels",
+    "measure_alpha_coverage"
+  ],
+  "used_by": [],
+  "controls": {},
+  "depends": [],
+  "tags": [
+    "render"
+  ],
+  "license": "MPL-2.0",
+  "docs": [
+    "docs/megawaves/five-repo-moonshot/HARVEST_LEDGER.json"
+  ],
+  "repo": "",
+  "notes": ""
+}

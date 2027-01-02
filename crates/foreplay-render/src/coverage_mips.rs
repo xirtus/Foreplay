@@ -285,7 +285,7 @@ pub fn build_coverage_preserving_mips(
         let prev_rgba = &levels[levels.len() - 1].rgba;
 
         let (linear_rgb, raw_alphas, has_color) =
-            downsample_2x2_box(prev_rgba, cur_w, cur_h, next_w, next_h, cfg.srgb_color);
+            downsample_area_box(prev_rgba, cur_w, cur_h, next_w, next_h, cfg.srgb_color);
 
         let filled_rgb = fill_zero_alpha_cells(
             linear_rgb,
@@ -320,7 +320,7 @@ pub fn build_coverage_preserving_mips(
     Ok(levels)
 }
 
-fn downsample_2x2_box(
+fn downsample_area_box(
     src_rgba: &[u8],
     src_w: u32,
     src_h: u32,
@@ -328,6 +328,8 @@ fn downsample_2x2_box(
     dst_h: u32,
     srgb_color: bool,
 ) -> (Vec<[f32; 3]>, Vec<f32>, Vec<bool>) {
+    const WEIGHT_EPS: f64 = 1e-12;
+
     let dst_count = (dst_w as usize) * (dst_h as usize);
     let mut rgb_out = Vec::with_capacity(dst_count);
     let mut alpha_out = Vec::with_capacity(dst_count);
@@ -335,61 +337,95 @@ fn downsample_2x2_box(
 
     let sw = src_w as usize;
     let sh = src_h as usize;
+    let sw_f = src_w as f64;
+    let sh_f = src_h as f64;
+    let dw_f = dst_w as f64;
+    let dh_f = dst_h as f64;
 
     for ny in 0..(dst_h as usize) {
-        let sy0 = (ny * 2).min(sh - 1);
-        let sy1 = (sy0 + 1).min(sh - 1);
+        let v0 = (ny as f64 * sh_f) / dh_f;
+        let v1 = ((ny + 1) as f64 * sh_f) / dh_f;
+        let sy_start = (v0.floor() as usize).min(sh - 1);
+        let sy_end = (v1.ceil() as usize).min(sh);
+
         for nx in 0..(dst_w as usize) {
-            let sx0 = (nx * 2).min(sw - 1);
-            let sx1 = (sx0 + 1).min(sw - 1);
+            let u0 = (nx as f64 * sw_f) / dw_f;
+            let u1 = ((nx + 1) as f64 * sw_f) / dw_f;
+            let sx_start = (u0.floor() as usize).min(sw - 1);
+            let sx_end = (u1.ceil() as usize).min(sw);
 
-            let coords = [(sx0, sy0), (sx1, sy0), (sx0, sy1), (sx1, sy1)];
-            let mut r_weighted = 0.0_f32;
-            let mut g_weighted = 0.0_f32;
-            let mut b_weighted = 0.0_f32;
-            let mut a_sum = 0.0_f32;
+            let mut r_weighted = 0.0_f64;
+            let mut g_weighted = 0.0_f64;
+            let mut b_weighted = 0.0_f64;
+            let mut a_weighted_sum = 0.0_f64;
 
-            let mut r_plain = 0.0_f32;
-            let mut g_plain = 0.0_f32;
-            let mut b_plain = 0.0_f32;
+            let mut r_plain = 0.0_f64;
+            let mut g_plain = 0.0_f64;
+            let mut b_plain = 0.0_f64;
+            let mut w_sum = 0.0_f64;
 
-            for &(sx, sy) in &coords {
-                let idx = (sy * sw + sx) * 4;
-                let r_u = src_rgba[idx] as f32 / 255.0;
-                let g_u = src_rgba[idx + 1] as f32 / 255.0;
-                let b_u = src_rgba[idx + 2] as f32 / 255.0;
-                let a = src_rgba[idx + 3] as f32 / 255.0;
+            for sy in sy_start..sy_end {
+                let sy_f = sy as f64;
+                let wy = (v1.min(sy_f + 1.0) - v0.max(sy_f)).max(0.0);
+                if wy <= WEIGHT_EPS {
+                    continue;
+                }
+                for sx in sx_start..sx_end {
+                    let sx_f = sx as f64;
+                    let wx = (u1.min(sx_f + 1.0) - u0.max(sx_f)).max(0.0);
+                    if wx <= WEIGHT_EPS {
+                        continue;
+                    }
+                    let area_w = wx * wy;
+                    let idx = (sy * sw + sx) * 4;
+                    let r_u = src_rgba[idx] as f32 / 255.0;
+                    let g_u = src_rgba[idx + 1] as f32 / 255.0;
+                    let b_u = src_rgba[idx + 2] as f32 / 255.0;
+                    let a = src_rgba[idx + 3] as f64 / 255.0;
 
-                let (r, g, b) = if srgb_color {
-                    (srgb_to_linear(r_u), srgb_to_linear(g_u), srgb_to_linear(b_u))
-                } else {
-                    (r_u, g_u, b_u)
-                };
+                    let (r, g, b) = if srgb_color {
+                        (
+                            srgb_to_linear(r_u) as f64,
+                            srgb_to_linear(g_u) as f64,
+                            srgb_to_linear(b_u) as f64,
+                        )
+                    } else {
+                        (r_u as f64, g_u as f64, b_u as f64)
+                    };
 
-                r_weighted += r * a;
-                g_weighted += g * a;
-                b_weighted += b * a;
-                a_sum += a;
+                    let aw = a * area_w;
+                    r_weighted += r * aw;
+                    g_weighted += g * aw;
+                    b_weighted += b * aw;
+                    a_weighted_sum += aw;
 
-                r_plain += r;
-                g_plain += g;
-                b_plain += b;
+                    r_plain += r * area_w;
+                    g_plain += g * area_w;
+                    b_plain += b * area_w;
+                    w_sum += area_w;
+                }
             }
 
-            alpha_out.push((a_sum * 0.25).clamp(0.0, 1.0));
-            if a_sum > 0.0 {
-                rgb_out.push([
-                    (r_weighted / a_sum).clamp(0.0, 1.0),
-                    (g_weighted / a_sum).clamp(0.0, 1.0),
-                    (b_weighted / a_sum).clamp(0.0, 1.0),
-                ]);
-                has_color.push(true);
+            if w_sum > 0.0 {
+                alpha_out.push((a_weighted_sum / w_sum).clamp(0.0, 1.0) as f32);
+                if a_weighted_sum > 0.0 {
+                    rgb_out.push([
+                        (r_weighted / a_weighted_sum).clamp(0.0, 1.0) as f32,
+                        (g_weighted / a_weighted_sum).clamp(0.0, 1.0) as f32,
+                        (b_weighted / a_weighted_sum).clamp(0.0, 1.0) as f32,
+                    ]);
+                    has_color.push(true);
+                } else {
+                    rgb_out.push([
+                        (r_plain / w_sum).clamp(0.0, 1.0) as f32,
+                        (g_plain / w_sum).clamp(0.0, 1.0) as f32,
+                        (b_plain / w_sum).clamp(0.0, 1.0) as f32,
+                    ]);
+                    has_color.push(false);
+                }
             } else {
-                rgb_out.push([
-                    (r_plain * 0.25).clamp(0.0, 1.0),
-                    (g_plain * 0.25).clamp(0.0, 1.0),
-                    (b_plain * 0.25).clamp(0.0, 1.0),
-                ]);
+                alpha_out.push(0.0);
+                rgb_out.push([0.0, 0.0, 0.0]);
                 has_color.push(false);
             }
         }
@@ -891,6 +927,90 @@ mod tests {
                 }
             )
             .is_err()
+        );
+    }
+
+    #[test]
+    fn npot_downsample_includes_trailing_texels() {
+        // 3x1 opaque red/red/blue in linear mode must average all three texels: (170, 0, 85, 255).
+        let linear_cfg = CoverageMipConfig {
+            srgb_color: false,
+            dilation_passes: 0,
+            ..CoverageMipConfig::default()
+        };
+        let rrb = [
+            255, 0, 0, 255, // x=0: red
+            255, 0, 0, 255, // x=1: red
+            0, 0, 255, 255, // x=2: blue (trailing column)
+        ];
+        let mips_lin = build_coverage_preserving_mips(&rrb, 3, 1, &linear_cfg).unwrap();
+        assert_eq!(mips_lin.len(), 2);
+        assert_eq!((mips_lin[1].width, mips_lin[1].height), (1, 1));
+        assert_eq!(
+            mips_lin[1].rgba,
+            vec![170, 0, 85, 255],
+            "3x1 linear mip must include trailing blue texel"
+        );
+
+        // 3x1 opaque red/red/blue in sRGB mode: linear (2/3, 0, 1/3) encoded back to sRGB.
+        let srgb_cfg = CoverageMipConfig {
+            srgb_color: true,
+            dilation_passes: 0,
+            ..CoverageMipConfig::default()
+        };
+        let mips_srgb = build_coverage_preserving_mips(&rrb, 3, 1, &srgb_cfg).unwrap();
+        assert_eq!(mips_srgb[1].rgba[3], 255);
+        assert!(
+            mips_srgb[1].rgba[2] > 140,
+            "3x1 sRGB mip must include trailing blue texel, got {:?}",
+            mips_srgb[1].rgba
+        );
+
+        // 3x1 with alpha-tested feature strictly on the trailing column (dilation disabled).
+        // Raw alpha is 1/3 (85/255), so coverage_scale stays 1.0 (0.0 is closer to 1/3 than 1.0)
+        // while preserving the trailing green texel's RGB and alpha instead of dropping it to 0.
+        let trailing_col = [
+            0, 0, 0, 0, //
+            0, 0, 0, 0, //
+            0, 255, 0, 255, //
+        ];
+        let col_mips = build_coverage_preserving_mips(&trailing_col, 3, 1, &linear_cfg).unwrap();
+        assert_eq!(col_mips[1].rgba, vec![0, 255, 0, 85]);
+
+        // 1x3 with alpha-tested feature strictly on the trailing row (dilation disabled).
+        let trailing_row = [
+            0, 0, 0, 0, //
+            0, 0, 0, 0, //
+            0, 0, 255, 255, //
+        ];
+        let row_mips = build_coverage_preserving_mips(&trailing_row, 1, 3, &linear_cfg).unwrap();
+        assert_eq!(row_mips[1].rgba, vec![0, 0, 255, 85]);
+
+        // 3x1 with 2/3 coverage including the trailing column keeps full coverage in 1x1.
+        let two_thirds = [
+            0, 0, 0, 0, //
+            0, 255, 0, 255, //
+            0, 255, 0, 255, //
+        ];
+        let tt_mips = build_coverage_preserving_mips(&two_thirds, 3, 1, &linear_cfg).unwrap();
+        assert_eq!(tt_mips[1].coverage_fraction, 1.0);
+        assert_eq!(tt_mips[1].rgba, vec![0, 255, 0, 170]);
+
+        // 5x1 -> 2x1: nx=1 spans [2.5, 5.0], weights x=2: 0.5, x=3: 1.0, x=4: 1.0 (blue = 0.4).
+        let rrrrb = [
+            255, 0, 0, 255, //
+            255, 0, 0, 255, //
+            255, 0, 0, 255, //
+            255, 0, 0, 255, //
+            0, 0, 255, 255, //
+        ];
+        let mips_5 = build_coverage_preserving_mips(&rrrrb, 5, 1, &linear_cfg).unwrap();
+        assert_eq!((mips_5[1].width, mips_5[1].height), (2, 1));
+        assert_eq!(&mips_5[1].rgba[0..4], &[255, 0, 0, 255]);
+        assert_eq!(
+            &mips_5[1].rgba[4..8],
+            &[153, 0, 102, 255],
+            "5x1 -> 2x1 trailing blue texel must contribute exact area weight 0.4"
         );
     }
 }
