@@ -50,6 +50,7 @@
 
 #![forbid(unsafe_code)]
 
+pub mod anatomical_groom;
 pub mod astride;
 pub mod attire;
 pub mod basis;
@@ -62,12 +63,16 @@ pub mod body_shape;
 pub mod body_wrap;
 pub mod body_types;
 mod breast;
+pub mod emg_muscles;
 pub mod extremities;
 pub mod face;
 pub mod face_fit;
 pub mod face_mix;
+pub mod fascia_anatomy;
 pub mod flesh;
 pub mod grip;
+pub mod kelvinlet_contact;
+pub mod ligament_wrinkles;
 pub mod strap_tissue;
 pub mod coupled_cloth_tissue;
 pub mod inner_body;
@@ -177,3 +182,143 @@ pub use soft_tissue_gpu::{
     VertexSoftTissueScale, flex_muscle_gains_for_gpu, soft_tissue_region_weights,
     vertex_soft_tissue_scales,
 };
+pub use anatomical_groom::{AnatomicalGroom, BustExtractionResult, GroomRecipe, GroomZone};
+pub use emg_muscles::{EmgMuscleRig, JointTorqueDrive, MuscleBelliesState, PhysiologyDrive, PrimeMover};
+pub use fascia_anatomy::{AnatomyDepthSample, AnatomyProfile, BonyLandmark, FasciaAnatomyModel};
+pub use kelvinlet_contact::{
+    KelvinletBrush, KelvinletContact, KelvinletDeformer, KelvinletReport, TissueElasticity,
+};
+pub use ligament_wrinkles::{
+    ContactPress, LigamentWrinkleField, RetainingLigament, SkinBiomechanics, WrinkleSample,
+};
+
+#[cfg(test)]
+mod wave6_integration_tests {
+    use super::*;
+    use bevy_math::{Vec2, Vec3};
+
+    #[test]
+    fn wave6_unified_humanoid_telemetry() {
+        // 1. FASCIA queryable internal anatomy across body fat levels (8%..36%)
+        let lean = FasciaAnatomyModel::from_profile(AnatomyProfile {
+            body_fat_frac: 0.10,
+            ..AnatomyProfile::lean_athlete()
+        });
+        let clavicle_pt = lean.capsules()[BonyLandmark::ClavicleLeft as usize].a + Vec3::new(0.0, 0.0, 0.014);
+        let mut fascia_curve = Vec::new();
+        for bf in [0.08f32, 0.12, 0.16, 0.20, 0.24, 0.28, 0.32, 0.36] {
+            let m = FasciaAnatomyModel::from_profile(AnatomyProfile {
+                body_fat_frac: bf,
+                ..AnatomyProfile::average()
+            });
+            let s = m.query_depth(clavicle_pt);
+            fascia_curve.push(format!("{:.2}:{:.3}:{:.1}", bf, s.landmark_prominence, m.local_elasticity_kpa(clavicle_pt)));
+        }
+
+        // 2. EMG 24-mover recruitment + constant-volume invariant
+        let mut emg = EmgMuscleRig::new();
+        let drive = JointTorqueDrive {
+            elbow_flex: [0.95, 0.95],
+            knee_ext: [0.70, 0.70],
+            trunk_brace: 0.60,
+            carried_load_kg: 22.0,
+            ..JointTorqueDrive::default()
+        };
+        let phys = PhysiologyDrive {
+            heart_bpm: 148.0,
+            lactate_mmol: 6.2,
+            fatigue_groups: [0.55; 7],
+            effort: 0.78,
+            carried_load_kg: 22.0,
+        };
+        let mut emg_curve = Vec::new();
+        for tick in 0..40 {
+            let st = emg.step(1.0 / 60.0, &drive, Some(&phys));
+            let bi = PrimeMover::BicepsL.idx();
+            let vol = st.length_ratio[bi] * st.radial_bulge_scale[bi] * st.radial_bulge_scale[bi];
+            assert!((vol - 1.0).abs() < 1.0e-5, "volume drift: {vol}");
+            if tick % 4 == 0 {
+                emg_curve.push(format!("{:.3}", st.activation[bi]));
+            }
+        }
+
+        // 3. Kelvinlet press dimple + peripheral bulge ring profile (using FASCIA local shear modulus)
+        let local_kpa = lean.local_elasticity_kpa(clavicle_pt);
+        let mut def = KelvinletDeformer::new(TissueElasticity::adipose());
+        def.push_contact(KelvinletContact {
+            brush: KelvinletBrush::Press,
+            center: Vec3::ZERO,
+            force_or_axis: Vec3::new(0.0, 0.0, -3.5),
+            radius_m: 0.035,
+            stiffness_scale: 1.0,
+        });
+        let mut press_curve = Vec::new();
+        for r_i in 0..=10 {
+            let rx = r_i as f32 * 0.012;
+            let d = def.sample_displacement_with_modulus(Vec3::new(rx, 0.0, 0.0), local_kpa.min(8.5));
+            assert!(d.is_finite());
+            press_curve.push(format!("{:.3}:{:.2}", rx * 1000.0, d.z * 1000.0));
+        }
+
+        // 4. Retaining-ligament wrinkles: youth vs elder across contact pressures
+        let mut muscles = [0.0f32; 65];
+        muscles[16] = 0.85;
+        muscles[17] = 0.85;
+        muscles[4] = 0.55;
+        muscles[5] = 0.55;
+        let mut wr_y = LigamentWrinkleField::new(SkinBiomechanics::youth());
+        let mut wr_e = LigamentWrinkleField::new(SkinBiomechanics::elder());
+        wr_y.set_raw_muscles(&muscles);
+        wr_e.set_raw_muscles(&muscles);
+        wr_y.push_contact(ContactPress {
+            center_uv: Vec2::new(0.32, 0.45),
+            radius_uv: 0.08,
+            pressure_kpa: 18.0,
+            shear_dir: Vec2::new(1.0, 0.2),
+        });
+        wr_e.push_contact(ContactPress {
+            center_uv: Vec2::new(0.32, 0.45),
+            radius_uv: 0.08,
+            pressure_kpa: 18.0,
+            shear_dir: Vec2::new(1.0, 0.2),
+        });
+        let sy = wr_y.sample_uv(Vec2::new(0.36, 0.45), 0.25);
+        let se = wr_e.sample_uv(Vec2::new(0.36, 0.45), 0.25);
+        assert!(se.amplitude_mm > sy.amplitude_mm);
+
+        // 5. 6-zone anatomical groom synthesis + FPGM001 round-trip
+        let groom = AnatomicalGroom::generate(Vec3::new(0.0, 1.62, 0.0), 0.105, &GroomRecipe::full_beard());
+        let zc = groom.zone_counts();
+        let bytes = groom.to_bytes();
+        let back = AnatomicalGroom::from_bytes(&bytes).expect("FPGM001 round-trip");
+        assert_eq!(back.zone_counts(), zc);
+
+        // Timed unified 5-pillar frame update (200 ticks, 512 skin verts)
+        let verts: Vec<Vec3> = (0..512)
+            .map(|i| {
+                let a = i as f32 * 0.17;
+                Vec3::new(0.08 * a.cos(), 1.2 + 0.0005 * i as f32, 0.08 * a.sin())
+            })
+            .collect();
+        let norms: Vec<Vec3> = verts.iter().map(|p| Vec3::new(p.x, 0.0, p.z).normalize_or_zero()).collect();
+        let mut out_verts = verts.clone();
+        let t0 = std::time::Instant::now();
+        let ticks = 120usize;
+        for _ in 0..ticks {
+            let _ = emg.step(1.0 / 60.0, &drive, Some(&phys));
+            out_verts.copy_from_slice(&verts);
+            let _ = lean.apply_bony_landmark_relief(&mut out_verts, &norms);
+            let _ = emg.apply_muscle_bulge(&mut out_verts, &norms, 1.75);
+            let _ = def.deform_positions_into(&verts, &mut out_verts);
+            let _ = wr_e.sample_uv(Vec2::new(0.36, 0.45), 0.25);
+        }
+        let us_per_tick = t0.elapsed().as_secs_f64() * 1e6 / ticks as f64;
+        eprintln!(
+            "w6_telemetry: us_per_tick={us_per_tick:.1} youth_amp={:.3} elder_amp={:.3} youth_lam={:.2} elder_lam={:.2} fpgm_bytes={} zones={:?}",
+            sy.amplitude_mm, se.amplitude_mm, sy.wavelength_mm, se.wavelength_mm, bytes.len(), zc
+        );
+        eprintln!("fascia_curve: {}", fascia_curve.join(","));
+        eprintln!("emg_curve: {}", emg_curve.join(","));
+        eprintln!("press_curve: {}", press_curve.join(","));
+    }
+}
