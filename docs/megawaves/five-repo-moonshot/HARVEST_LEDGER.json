@@ -1,0 +1,43 @@
+{
+  "generated": "2027-01-01",
+  "target_branch": "feat/five-repo-moonshot-amok",
+  "repos": [
+    {
+      "repo": "miskibin/synkopa",
+      "license": "AGPL-3.0",
+      "decision": "STUDY_ONLY_AGPL",
+      "code_copied": false,
+      "destination": "Moan / foreplay-audio clean-room roadmap",
+      "notes": "Study agent-driven reversible undo CLI/MCP UX, SHA-256 verified plugin catalog, offline tempo/key/chord detection UX, and live gain-reduction visualizers. Zero AGPL code or assets enter MPL-2.0/GPL-3.0 repos."
+    },
+    {
+      "repo": "Ajian-Motion/ajian-motion",
+      "license": "MIT (engine + 200 JSON/BVH motions); AC02 character non-commercial",
+      "decision": "REIMPLEMENT",
+      "reject_assets": ["AC02", "Start.html embedded character", "licenses/AJIAN-CHARACTER.md"],
+      "destination": "crates/foreplay-motion/src/clip_audit.rs + scripts/instinct/fetch_ajian_motions.py",
+      "notes": "Clean-room Rust physics auditor (--check equivalent), 51-joint Genny retarget table, raised-cosine dialogue gestures, and stdlib Python MIT index.csv verifier with hard AC02 blocklist."
+    },
+    {
+      "repo": "SkyeShark/SeedThree",
+      "license": "MIT",
+      "decision": "REIMPLEMENT",
+      "destination": "crates/foreplay-render/src/coverage_mips.rs",
+      "notes": "Clean-room Rust coverage-preserving alpha mip pyramid (linear sRGB filtering, neighbor dilation, monotone binary-search alpha scale). Zero edits to open PR #1241 in foreplay-flora."
+    },
+    {
+      "repo": "tuzuminami/symplect3d",
+      "license": "MIT",
+      "decision": "REIMPLEMENT",
+      "destination": "crates/foreplay-render/src/beauty_clay.rs",
+      "notes": "Clean-room Rust Velocity Verlet + Yoshida4 symplectic integrators, headless software Clay truth rasterizer, and side-by-side Beauty|Clay IoU verification compositor."
+    },
+    {
+      "repo": "mino-minomushi/NatuPy",
+      "license": "MIT",
+      "decision": "REIMPLEMENT",
+      "destination": "crates/foreplay-people/src/strap_tissue.rs",
+      "notes": "Clean-room Rust 5-DOF nonlinear thorax-driven soft-tissue solver with 12 unilateral smooth-corner straps across 4 support regimes and 9 adult volumes (100-984.55 mL). Zero overlap with PR #1191 (jiggle.rs/jiggle_gpu.rs)."
+    }
+  ]
+}

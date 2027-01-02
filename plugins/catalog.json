@@ -319,6 +319,39 @@
     "notes": "Every activity plugin hands the body back to this rig. A level implements WorldQuery (ground, solids, water, surface type; blocked_span for crawl spaces) and gets all of it. Sources: Hyper first (roll/catch/slide/traversal numbers), then Voyager fp_parkour (wall run, landing roll, coil), plus the island thread's ledge hang and Traversal IK targets. Gap table: docs/LOCOMOTION_GAPS.md."
   },
   {
+    "id": "beauty-clay",
+    "name": "Beauty/clay verification and symplectic integrators",
+    "category": "render",
+    "summary": "Headless software clay truth rasterizer, paired beauty-vs-clay silhouette IoU verification compositor, and Velocity Verlet / Yoshida4 symplectic integrators.",
+    "status": "experimental",
+    "crate": "foreplay-render",
+    "paths": [
+      "crates/foreplay-render/src/beauty_clay.rs"
+    ],
+    "entry": [
+      "SymplecticMethod",
+      "EnergyDriftReport",
+      "ClayShadingConfig",
+      "PairCoverageMetrics",
+      "step_symplectic",
+      "render_clay_mesh_with_mask",
+      "render_clay_mesh_rgba",
+      "compose_beauty_clay_pair"
+    ],
+    "used_by": [],
+    "controls": {},
+    "depends": [],
+    "tags": [
+      "render"
+    ],
+    "license": "MPL-2.0",
+    "docs": [
+      "docs/megawaves/five-repo-moonshot/HARVEST_LEDGER.json"
+    ],
+    "repo": "",
+    "notes": ""
+  },
+  {
     "id": "bouquet",
     "name": "Bouquet (one way for every builder to be placed)",
     "category": "world",
@@ -544,6 +577,36 @@
     "license": "GPL-3.0-only",
     "docs": [
       "docs/LEARNED_ANIMATION.md"
+    ],
+    "repo": "",
+    "notes": ""
+  },
+  {
+    "id": "coverage-mips",
+    "name": "Coverage-preserving alpha mipmaps",
+    "category": "render",
+    "summary": "Linear-light RGBA8 alpha mipmap pyramid builder with transparent RGB neighbor dilation and monotone binary-search alpha scaling to preserve alpha-test coverage and prevent dark edge halos.",
+    "status": "experimental",
+    "crate": "foreplay-render",
+    "paths": [
+      "crates/foreplay-render/src/coverage_mips.rs"
+    ],
+    "entry": [
+      "CoverageMipConfig",
+      "MipLevelRgba8",
+      "build_coverage_preserving_mips",
+      "dilate_transparent_texels",
+      "measure_alpha_coverage"
+    ],
+    "used_by": [],
+    "controls": {},
+    "depends": [],
+    "tags": [
+      "render"
+    ],
+    "license": "MPL-2.0",
+    "docs": [
+      "docs/megawaves/five-repo-moonshot/HARVEST_LEDGER.json"
     ],
     "repo": "",
     "notes": ""
