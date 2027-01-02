@@ -8,6 +8,12 @@ use super::{MATSYNTH_TILE_DIM, MATSYNTH_TILE_TEXELS, MatsynthCausalTile};
 /// Maximum lobes in a reference relief tile. Fitting runs offline over the existing tile texels.
 pub const MAX_GAUSSIAN_RELIEF_LOBES: usize = 64;
 
+/// Storage buffers bound by [`WGSL_MATSYNTH_GAUSSIAN_RELIEF`] (`tile`, `queries`, `results`).
+/// Strictly within WebGPU core `Limits::default()` (`<= 8`).
+pub const GAUSSIAN_RELIEF_STORAGE_BUFFERS: u32 = 3;
+
+const _: () = assert!(GAUSSIAN_RELIEF_STORAGE_BUFFERS <= 8);
+
 /// Bind the packed tile, query slice and `vec4<f32>` result slice as storage at bindings 0, 1 and
 /// 2. Dispatch one group per 64 queries, rounded up. Results are `[height_m, slope_u, slope_v, 0]`.
 pub const WGSL_MATSYNTH_GAUSSIAN_RELIEF: &str = concat!(
@@ -57,9 +63,16 @@ pub struct MatsynthReliefSample {
 
 impl MatsynthReliefSample {
     /// Local normal with reference plane normal along `+Z`.
+    /// Returns `+Z` if `slope` contains non-finite values.
     #[must_use]
     pub fn local_normal(self) -> Vec3 {
-        (-self.slope.as_dvec2()).extend(1.0).normalize().as_vec3()
+        if !self.slope.is_finite() {
+            return Vec3::Z;
+        }
+        (-self.slope.as_dvec2())
+            .extend(1.0)
+            .try_normalize()
+            .map_or(Vec3::Z, |n| n.as_vec3())
     }
 }
 
@@ -236,6 +249,14 @@ impl MatsynthGaussianRelief {
     /// Pack a single fitted tile for the opt-in WGSL evaluator.
     #[must_use]
     pub fn pack_gpu(&self) -> Option<MatsynthGaussianReliefGpu> {
+        if !self.size_m.is_finite()
+            || !self.base_height_m.is_finite()
+            || !self.bounds_m[0].is_finite()
+            || !self.bounds_m[1].is_finite()
+            || !self.maximum_slope.is_finite()
+        {
+            return None;
+        }
         let size_m = self.size_m as f32;
         if size_m < f32::MIN_POSITIVE
             || self.maximum_slope * self.size_m > f64::from(f32::MAX) * 0.25
@@ -344,7 +365,11 @@ impl MatsynthGaussianRelief {
         direction: Vec3,
         max_distance_m: f32,
     ) -> Option<MatsynthReliefHit> {
-        if !origin_m.is_finite() || !max_distance_m.is_finite() || max_distance_m < 0.0 {
+        if !origin_m.is_finite()
+            || !direction.is_finite()
+            || !max_distance_m.is_finite()
+            || max_distance_m < 0.0
+        {
             return None;
         }
         let direction = direction.as_dvec3().try_normalize()?;
@@ -406,6 +431,150 @@ impl MatsynthGaussianRelief {
                 .normalize()
                 .as_vec3(),
         })
+    }
+}
+
+/// Errors returned by Idle-safe Gaussian relief GPU readbacks.
+#[derive(Debug)]
+pub enum GaussianReliefReadbackError {
+    /// `wgpu::Device::poll` returned an error before the mapping completed.
+    PollFailed(wgpu::PollError),
+    /// `wgpu::BufferSlice::map_async` returned an error.
+    BufferAsync(wgpu::BufferAsyncError),
+    /// The `map_async` callback channel disconnected before delivering a status.
+    MapCancelled,
+    /// `wgpu::BufferSlice::get_mapped_range` returned an error.
+    MapRange(wgpu::MapRangeError),
+    /// Buffer byte length is smaller than `count * size_of::<T>()` or overflows `usize`.
+    SizeMismatch { expected_bytes: usize, actual_bytes: usize },
+}
+
+impl std::fmt::Display for GaussianReliefReadbackError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::PollFailed(err) => write!(f, "gaussian relief readback poll failed: {err}"),
+            Self::BufferAsync(err) => write!(f, "gaussian relief readback map_async failed: {err}"),
+            Self::MapCancelled => f.write_str("gaussian relief readback channel closed"),
+            Self::MapRange(err) => write!(f, "gaussian relief get_mapped_range failed: {err}"),
+            Self::SizeMismatch { expected_bytes, actual_bytes } => write!(
+                f,
+                "gaussian relief readback size mismatch: expected {expected_bytes} B, got {actual_bytes} B"
+            ),
+        }
+    }
+}
+
+impl std::error::Error for GaussianReliefReadbackError {}
+
+const MAP_STATE_PENDING: u8 = 0;
+const MAP_STATE_COMPLETED: u8 = 1;
+const MAP_STATE_ABANDONED: u8 = 2;
+
+fn deliver_map_async_result(
+    state: &std::sync::atomic::AtomicU8,
+    tx: &std::sync::mpsc::Sender<Result<(), wgpu::BufferAsyncError>>,
+    res: Result<(), wgpu::BufferAsyncError>,
+    unmap: impl FnOnce(),
+) {
+    let prev = state.swap(MAP_STATE_COMPLETED, std::sync::atomic::Ordering::AcqRel);
+    if prev == MAP_STATE_ABANDONED {
+        if res.is_ok() {
+            unmap();
+        }
+    } else {
+        let _ = tx.send(res);
+    }
+}
+
+fn abandon_or_drain_map(
+    state: &std::sync::atomic::AtomicU8,
+    rx: &std::sync::mpsc::Receiver<Result<(), wgpu::BufferAsyncError>>,
+) -> Result<Result<(), wgpu::BufferAsyncError>, std::sync::mpsc::RecvError> {
+    let prev = state.swap(MAP_STATE_ABANDONED, std::sync::atomic::Ordering::AcqRel);
+    if prev == MAP_STATE_COMPLETED {
+        rx.recv()
+    } else {
+        Err(std::sync::mpsc::RecvError)
+    }
+}
+
+fn copy_pod_vec_from_bytes<T: Pod>(
+    bytes: &[u8],
+    count: usize,
+) -> Result<Vec<T>, GaussianReliefReadbackError> {
+    let expected_bytes = count.checked_mul(std::mem::size_of::<T>()).ok_or(
+        GaussianReliefReadbackError::SizeMismatch {
+            expected_bytes: usize::MAX,
+            actual_bytes: bytes.len(),
+        },
+    )?;
+    if bytes.len() < expected_bytes {
+        return Err(GaussianReliefReadbackError::SizeMismatch {
+            expected_bytes,
+            actual_bytes: bytes.len(),
+        });
+    }
+    let mut out = vec![T::zeroed(); count];
+    bytemuck::cast_slice_mut::<T, u8>(&mut out).copy_from_slice(&bytes[..expected_bytes]);
+    Ok(out)
+}
+
+/// Race-free, wgpu-30 Idle-safe, alignment-safe staging buffer readback.
+///
+/// Uses an `AtomicU8` (`PENDING`/`COMPLETED`/`ABANDONED`) handshake with `buffer.clone()` in the
+/// `map_async` callback so a late `Ok(())` after a failed `device.poll` self-unmaps immediately,
+/// never strands a staging buffer mapped, never double-unmaps, and never unmaps on `Err(_)`.
+#[allow(dead_code)]
+pub(crate) fn map_readback_pod_vec<T: Pod>(
+    device: &wgpu::Device,
+    buffer: &wgpu::Buffer,
+    count: usize,
+) -> Result<Vec<T>, GaussianReliefReadbackError> {
+    let expected_bytes = count.checked_mul(std::mem::size_of::<T>()).ok_or(
+        GaussianReliefReadbackError::SizeMismatch {
+            expected_bytes: usize::MAX,
+            actual_bytes: buffer.size() as usize,
+        },
+    )?;
+    let actual_bytes = buffer.size() as usize;
+    if actual_bytes < expected_bytes {
+        return Err(GaussianReliefReadbackError::SizeMismatch {
+            expected_bytes,
+            actual_bytes,
+        });
+    }
+    let slice = buffer.slice(0..expected_bytes as u64);
+    let (tx, rx) = std::sync::mpsc::channel();
+    let state = std::sync::Arc::new(std::sync::atomic::AtomicU8::new(MAP_STATE_PENDING));
+    let state_cb = std::sync::Arc::clone(&state);
+    let buf_cb = buffer.clone();
+    slice.map_async(wgpu::MapMode::Read, move |res| {
+        deliver_map_async_result(&state_cb, &tx, res, || buf_cb.unmap());
+    });
+    let poll_res = device.poll(wgpu::PollType::wait_indefinitely());
+    let recv_res = if poll_res.is_ok() {
+        rx.recv()
+    } else {
+        abandon_or_drain_map(&state, &rx)
+    };
+    match recv_res {
+        Ok(Ok(())) => {
+            let res = match slice.get_mapped_range() {
+                Ok(mapped) => {
+                    let copied = copy_pod_vec_from_bytes::<T>(&mapped, count);
+                    drop(mapped);
+                    copied
+                }
+                Err(err) => Err(GaussianReliefReadbackError::MapRange(err)),
+            };
+            buffer.unmap();
+            res
+        }
+        Ok(Err(err)) => Err(GaussianReliefReadbackError::BufferAsync(err)),
+        Err(_) => match poll_res {
+            Err(err) => Err(GaussianReliefReadbackError::PollFailed(err)),
+            Ok(_) => Err(GaussianReliefReadbackError::MapCancelled),
+        },
     }
 }
 
@@ -588,18 +757,15 @@ mod tests {
         }
         encoder.copy_buffer_to_buffer(&outputs, 0, &readback, 0, bytes);
         queue.submit(Some(encoder.finish()));
-        let slice = readback.slice(..);
-        let (send, recv) = std::sync::mpsc::channel();
-        slice.map_async(wgpu::MapMode::Read, move |result| {
-            let _ = send.send(result);
-        });
-        device.poll(wgpu::PollType::wait_indefinitely()).unwrap();
-        recv.recv().unwrap().unwrap();
-        let data = slice.get_mapped_range().unwrap();
-        let results: &[[f32; 4]] = bytemuck::cast_slice(&data);
+        let results: Vec<[f32; 4]> =
+            map_readback_pod_vec(device, &readback, samples.len()).expect("readback");
         let mut max_height_error = 0.0_f32;
         let mut max_slope_error = 0.0_f32;
         for (actual, expected) in results.iter().zip(samples) {
+            assert!(
+                actual.iter().all(|v| v.is_finite()),
+                "non-finite GPU relief output: {actual:?}"
+            );
             let height_error = (actual[0] - expected.height_m).abs();
             let slope_error = (Vec2::new(actual[1], actual[2]) - expected.slope).length();
             assert!(
@@ -643,5 +809,152 @@ mod tests {
         );
         tile.texels[0].albedo_height[3] = f32::NAN;
         assert!(tile.fit_gaussian_relief(2).is_none());
+    }
+
+    #[test]
+    fn gaussian_relief_readback_atomic_self_unmap_and_alignment_guards() {
+        use std::sync::atomic::{AtomicU8, AtomicUsize, Ordering};
+
+        // 1. Abandoned-then-late-Ok(()) self-unmaps exactly once.
+        let state = AtomicU8::new(MAP_STATE_PENDING);
+        let (tx, rx) = std::sync::mpsc::channel();
+        let unmaps = AtomicUsize::new(0);
+        assert!(abandon_or_drain_map(&state, &rx).is_err());
+        deliver_map_async_result(&state, &tx, Ok(()), || {
+            unmaps.fetch_add(1, Ordering::Relaxed);
+        });
+        assert_eq!(unmaps.load(Ordering::Relaxed), 1);
+
+        // 2. Abandoned-then-late-Err(_) does NOT unmap.
+        let state = AtomicU8::new(MAP_STATE_PENDING);
+        let (tx, rx) = std::sync::mpsc::channel();
+        let unmaps = AtomicUsize::new(0);
+        assert!(abandon_or_drain_map(&state, &rx).is_err());
+        deliver_map_async_result(&state, &tx, Err(wgpu::BufferAsyncError), || {
+            unmaps.fetch_add(1, Ordering::Relaxed);
+        });
+        assert_eq!(unmaps.load(Ordering::Relaxed), 0);
+
+        // 3. Callback-wins-before-abandon drains via rx without self-unmapping.
+        let state = AtomicU8::new(MAP_STATE_PENDING);
+        let (tx, rx) = std::sync::mpsc::channel();
+        let unmaps = AtomicUsize::new(0);
+        deliver_map_async_result(&state, &tx, Ok(()), || {
+            unmaps.fetch_add(1, Ordering::Relaxed);
+        });
+        assert_eq!(unmaps.load(Ordering::Relaxed), 0);
+        assert!(matches!(abandon_or_drain_map(&state, &rx), Ok(Ok(()))));
+
+        // 4. Alignment-safe Pod copy on unaligned &[u8] + size mismatch guard.
+        let raw_vals: [[f32; 4]; 2] = [[1.0, 2.0, 3.0, 4.0], [-5.0, 6.0, 7.0, 8.0]];
+        let mut unaligned = vec![0xAAu8];
+        unaligned.extend_from_slice(bytemuck::cast_slice(&raw_vals));
+        let decoded: Vec<[f32; 4]> = copy_pod_vec_from_bytes(&unaligned[1..], 2).expect("unaligned");
+        assert_eq!(decoded, raw_vals);
+        assert!(matches!(
+            copy_pod_vec_from_bytes::<[f32; 4]>(&unaligned[1..17], 2),
+            Err(GaussianReliefReadbackError::SizeMismatch { .. })
+        ));
+    }
+
+    #[test]
+    fn gaussian_relief_strict_default_limits_and_non_finite_guards() {
+        use crate::gpu_scratch::{
+            create_readback_buffer, create_storage_buffer, create_storage_init_buffer,
+        };
+
+        assert_eq!(WGSL_MATSYNTH_GAUSSIAN_RELIEF.matches("var<storage").count(), 3);
+        assert!(GAUSSIAN_RELIEF_STORAGE_BUFFERS <= 8);
+
+        // CPU non-finite guards
+        let bad_sample = MatsynthReliefSample {
+            height_m: 0.0,
+            slope: Vec2::new(f32::NAN, f32::INFINITY),
+        };
+        assert_eq!(bad_sample.local_normal(), Vec3::Z);
+        let fit = height_coupon().fit_gaussian_relief(16).unwrap();
+        assert!(fit.sample(Vec2::new(f32::NAN, 0.5), [0.0; 3]).is_none());
+        assert!(fit.sample(Vec2::splat(0.5), [f32::INFINITY, 0.0, 0.0]).is_none());
+        assert!(fit.pack_gpu_query(Vec2::new(0.5, f32::NAN), [0.0; 3]).is_none());
+        assert!(fit.intersect_local(Vec3::ZERO, Vec3::new(f32::NAN, 0.0, -1.0), 1.0).is_none());
+        assert!(fit.intersect_local(Vec3::ZERO, Vec3::new(0.0, 0.0, -1.0), f32::INFINITY).is_none());
+
+        // Live strict wgpu::Limits::default() (Features::empty()) GPU execution
+        let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle());
+        let Ok(adapter) = pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
+            power_preference: wgpu::PowerPreference::HighPerformance,
+            compatible_surface: None,
+            force_fallback_adapter: false,
+            ..Default::default()
+        })) else {
+            return;
+        };
+        let limits = wgpu::Limits::default();
+        assert_eq!(limits.max_storage_buffers_per_shader_stage, 8);
+        let Ok((device, queue)) = pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor {
+            label: Some("gaussian_relief_strict_default"),
+            required_features: wgpu::Features::empty(),
+            required_limits: limits,
+            ..Default::default()
+        })) else {
+            return;
+        };
+
+        let q = fit.pack_gpu_query(Vec2::new(0.9, 0.8), [0.01, 0.002, 0.008]).unwrap();
+        let bytes = std::mem::size_of::<[f32; 4]>() as u64;
+        let tile = create_storage_init_buffer(
+            &device,
+            "strict_relief_tile",
+            &[fit.pack_gpu().unwrap()],
+            wgpu::BufferUsages::empty(),
+        );
+        let inputs = create_storage_init_buffer(
+            &device,
+            "strict_relief_q",
+            &[q],
+            wgpu::BufferUsages::empty(),
+        );
+        let outputs = create_storage_buffer(&device, "strict_relief_out", bytes, true);
+        let readback = create_readback_buffer(&device, "strict_relief_rb", bytes);
+        let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+            label: Some("strict_relief_shader"),
+            source: wgpu::ShaderSource::Wgsl(WGSL_MATSYNTH_GAUSSIAN_RELIEF.into()),
+        });
+        let pipeline = device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
+            label: Some("strict_relief_pipe"),
+            layout: None,
+            module: &shader,
+            entry_point: Some("main"),
+            compilation_options: Default::default(),
+            cache: None,
+        });
+        let group = device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("strict_relief_bg"),
+            layout: &pipeline.get_bind_group_layout(0),
+            entries: &[
+                wgpu::BindGroupEntry { binding: 0, resource: tile.as_entire_binding() },
+                wgpu::BindGroupEntry { binding: 1, resource: inputs.as_entire_binding() },
+                wgpu::BindGroupEntry { binding: 2, resource: outputs.as_entire_binding() },
+            ],
+        });
+        let mut encoder = device.create_command_encoder(&Default::default());
+        {
+            let mut pass = encoder.begin_compute_pass(&Default::default());
+            pass.set_pipeline(&pipeline);
+            pass.set_bind_group(0, &group, &[]);
+            pass.dispatch_workgroups(1, 1, 1);
+        }
+        encoder.copy_buffer_to_buffer(&outputs, 0, &readback, 0, bytes);
+        queue.submit(Some(encoder.finish()));
+
+        // Verify size mismatch error does not panic or leave mapped.
+        assert!(matches!(
+            map_readback_pod_vec::<[f32; 4]>(&device, &readback, 2),
+            Err(GaussianReliefReadbackError::SizeMismatch { .. })
+        ));
+        let out: Vec<[f32; 4]> = map_readback_pod_vec(&device, &readback, 1).expect("strict readback");
+        assert!(out[0].iter().all(|v| v.is_finite()));
+        let expected = fit.sample(Vec2::new(0.9, 0.8), [0.01, 0.002, 0.008]).unwrap();
+        assert!((out[0][0] - expected.height_m).abs() < 1e-6);
     }
 }
