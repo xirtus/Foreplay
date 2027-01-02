@@ -214,6 +214,82 @@ pub struct RtProvingGroundScorecard {
 /// CLI flag enabling `RealVideoPostConfig::alpine_cinema()` on `RayPipeline`.
 pub const REAL_VIDEO_FLAG: &str = "--real-video";
 
+/// CLI flag scrubbing physical solar elevation and azimuth (`0.0..=24.0` hours).
+pub const SUN_HOUR_FLAG: &str = "--sun-hour";
+
+/// CLI flag enabling the unified Dream Stack hero preset (`RealVideoPostConfig::alpine_cinema()`
+/// + `enable_haar_nrc = true` + structured JSON frame-time/VRAM telemetry).
+pub const DREAM_STACK_FLAG: &str = "--dream-stack";
+
+/// Physical solar direction, color, intensity, and sky ambient for a given local solar hour.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct SolarAtmosphereState {
+    pub sun_hour: f32,
+    pub elevation_deg: f32,
+    pub azimuth_deg: f32,
+    /// Unit vector pointing from scene toward the sun/moon light source.
+    pub dir_to_light: Vec3,
+    /// Unit light travel direction (pointing from light source onto the scene).
+    pub light_travel_dir: Vec3,
+    pub sun_color: [f32; 3],
+    pub sun_intensity: f32,
+    pub sky_ambient: [f32; 3],
+    pub sky_ambient_intensity: f32,
+}
+
+/// Structured per-frame telemetry emitted as JSON when `--dream-stack` is enabled.
+#[derive(Clone, Debug, Serialize)]
+pub struct DreamStackTelemetry {
+    pub dream_stack_enabled: bool,
+    pub real_video_enabled: bool,
+    pub haar_nrc_enabled: bool,
+    pub sun_hour: Option<f32>,
+    pub sun_elevation_deg: Option<f32>,
+    pub sun_azimuth_deg: Option<f32>,
+    pub frame_index: u32,
+    pub total_frame_ms: f64,
+    pub rt_shadow_pass_ms: f64,
+    pub rt_gi_pass_ms: f64,
+    pub denoiser_ms: f64,
+    pub rt_vram_bytes: u64,
+    pub rt_vram_mib: f64,
+    pub real_video_post_active: bool,
+    pub mean_luminance: Option<f64>,
+    pub non_finite_pixels: Option<usize>,
+}
+
+/// Measure HDR mean luminance and non-finite pixel count when a CPU HDR readback is present.
+///
+/// Returns `(None, None)` on `ZeroCopyGpuOnly` frames where `hdr_rgba32f` is empty (so JSON
+/// telemetry emits `null` rather than falsely claiming a black finite frame).
+#[must_use]
+fn hdr_telemetry_metrics(hdr_rgba32f: &[f32]) -> (Option<f64>, Option<usize>) {
+    if hdr_rgba32f.len() < 4 {
+        (None, None)
+    } else {
+        let metrics = summarize_hdr(hdr_rgba32f);
+        (Some(metrics.mean_luma), Some(metrics.non_finite_count))
+    }
+}
+
+fn is_value_taking_cli_flag(token: &str) -> bool {
+    matches!(
+        token,
+        "--capture"
+            | "--rt-capture"
+            | "--rt-gaussian-relief"
+            | "--paved-replay"
+            | "--terrain-benchmark"
+            | "--terrain-recipe"
+            | "--terrain-live"
+            | "--terrain-live-review"
+            | "--rocky-shore-capture"
+            | "--rocky-shore-frames"
+            | "--rocky-shore-compare"
+            | "--sun-hour"
+    )
+}
+
 /// Parse `--real-video` from CLI arguments without false positives inside values or after `--`.
 #[must_use]
 pub fn real_video_enabled_from_args<I, S>(args: I) -> bool
@@ -231,20 +307,7 @@ where
         if token == "--" {
             break;
         }
-        if matches!(
-            token,
-            "--capture"
-                | "--rt-capture"
-                | "--rt-gaussian-relief"
-                | "--paved-replay"
-                | "--terrain-benchmark"
-                | "--terrain-recipe"
-                | "--terrain-live"
-                | "--terrain-live-review"
-                | "--rocky-shore-capture"
-                | "--rocky-shore-frames"
-                | "--rocky-shore-compare"
-        ) {
+        if is_value_taking_cli_flag(token) {
             skip_next = true;
             continue;
         }
@@ -255,10 +318,196 @@ where
     false
 }
 
+/// Parse `--dream-stack` from CLI arguments without false positives inside values or after `--`.
+#[must_use]
+pub fn dream_stack_enabled_from_args<I, S>(args: I) -> bool
+where
+    I: IntoIterator<Item = S>,
+    S: AsRef<str>,
+{
+    let mut skip_next = false;
+    for arg in args {
+        let token = arg.as_ref();
+        if skip_next {
+            skip_next = false;
+            continue;
+        }
+        if token == "--" {
+            break;
+        }
+        if is_value_taking_cli_flag(token) {
+            skip_next = true;
+            continue;
+        }
+        if token == DREAM_STACK_FLAG {
+            return true;
+        }
+    }
+    false
+}
+
+/// Parse `--sun-hour <0..24>` (or `--sun-hour=<0..24>`) from CLI arguments.
+///
+/// Returns `None` when absent, non-finite, or outside `[0.0, 24.0]`.
+#[must_use]
+pub fn sun_hour_from_args<I, S>(args: I) -> Option<f32>
+where
+    I: IntoIterator<Item = S>,
+    S: AsRef<str>,
+{
+    let parse_valid = |raw: &str| -> Option<f32> {
+        let v = raw.parse::<f32>().ok()?;
+        (v.is_finite() && (0.0..=24.0).contains(&v)).then_some(v)
+    };
+    let mut iter = args.into_iter();
+    let mut skip_next = false;
+    while let Some(arg) = iter.next() {
+        let token = arg.as_ref();
+        if skip_next {
+            skip_next = false;
+            continue;
+        }
+        if token == "--" {
+            break;
+        }
+        if token == SUN_HOUR_FLAG {
+            let next = iter.next()?;
+            return parse_valid(next.as_ref());
+        }
+        if let Some(val) = token.strip_prefix("--sun-hour=") {
+            return parse_valid(val);
+        }
+        if is_value_taking_cli_flag(token) {
+            skip_next = true;
+        }
+    }
+    None
+}
+
 /// Returns `true` when `--real-video` was passed on the process command line.
 #[must_use]
 pub fn real_video_enabled() -> bool {
     real_video_enabled_from_args(std::env::args().skip(1))
+}
+
+/// Returns `true` when `--dream-stack` was passed on the process command line.
+#[must_use]
+pub fn dream_stack_enabled() -> bool {
+    dream_stack_enabled_from_args(std::env::args().skip(1))
+}
+
+/// Returns the parsed `--sun-hour <0..24>` override when passed on the process command line.
+#[must_use]
+pub fn sun_hour_override() -> Option<f32> {
+    sun_hour_from_args(std::env::args().skip(1))
+}
+
+/// Compute physical solar elevation, azimuth, transmittance tint, and sky ambient for `hour` in `[0, 24]`.
+#[must_use]
+pub fn solar_state_for_hour(hour: f32) -> SolarAtmosphereState {
+    let h = if hour.is_finite() {
+        hour.rem_euclid(24.0)
+    } else {
+        12.0
+    };
+    let hour_angle = (h - 12.0) * (std::f32::consts::PI / 12.0);
+    let lat = 38.0_f32.to_radians();
+    let dec = 20.0_f32.to_radians();
+    let sin_el = (lat.sin() * dec.sin() + lat.cos() * dec.cos() * hour_angle.cos()).clamp(-1.0, 1.0);
+    let el_rad = sin_el.asin();
+    let cos_el = el_rad.cos().max(1.0e-4);
+    let cos_az = ((dec.sin() - lat.sin() * sin_el) / (lat.cos() * cos_el)).clamp(-1.0, 1.0);
+    let mut az_rad = cos_az.acos();
+    if hour_angle.sin() > 0.0 {
+        az_rad = std::f32::consts::TAU - az_rad;
+    }
+
+    let raw_to_sun = Vec3::new(
+        el_rad.cos() * az_rad.sin(),
+        el_rad.sin(),
+        el_rad.cos() * az_rad.cos(),
+    )
+    .normalize_or_zero();
+    let elevation_deg = el_rad.to_degrees();
+    let azimuth_deg = az_rad.to_degrees();
+
+    let (dir_to_light, sun_color, sun_intensity, sky_ambient, sky_ambient_intensity) =
+        if elevation_deg <= 0.0 {
+            // Night: cool silver-blue moonlight from an elevated arc so shadows remain well-defined.
+            let moon_dir = Vec3::new(-0.32, 0.58, -0.75).normalize();
+            (
+                moon_dir,
+                [0.34, 0.46, 0.72],
+                0.42,
+                [0.014, 0.022, 0.042],
+                0.045,
+            )
+        } else {
+            // Smooth atmospheric air-mass tint from warm golden hour (0..25 deg) to crisp zenith.
+            let t = (elevation_deg / 28.0).clamp(0.0, 1.0);
+            let s = t * t * (3.0 - 2.0 * t);
+            let lerp3 = |a: [f32; 3], b: [f32; 3]| -> [f32; 3] {
+                [
+                    a[0] + (b[0] - a[0]) * s,
+                    a[1] + (b[1] - a[1]) * s,
+                    a[2] + (b[2] - a[2]) * s,
+                ]
+            };
+            let sun_rgb = lerp3([1.0, 0.54, 0.22], [1.0, 0.97, 0.91]);
+            let sky_rgb = lerp3([0.20, 0.12, 0.08], [0.10, 0.16, 0.28]);
+            let intensity = 1.35 + (3.65 - 1.35) * s;
+            let amb_i = 0.09 + (0.15 - 0.09) * s;
+            (raw_to_sun, sun_rgb, intensity, sky_rgb, amb_i)
+        };
+
+    SolarAtmosphereState {
+        sun_hour: h,
+        elevation_deg,
+        azimuth_deg,
+        dir_to_light,
+        light_travel_dir: (-dir_to_light).normalize_or_zero(),
+        sun_color,
+        sun_intensity,
+        sky_ambient,
+        sky_ambient_intensity,
+    }
+}
+
+/// Apply a `--sun-hour` solar state to directional scene lights and sky ambient configuration.
+pub fn apply_sun_hour_to_lights_and_config(
+    sun_hour: f32,
+    inside_bunker: bool,
+    lights: &mut Vec<ClusteredLight3D>,
+    cfg: &mut UnifiedPipelineConfig,
+) -> SolarAtmosphereState {
+    let solar = solar_state_for_hour(sun_hour);
+    let eff_intensity = if inside_bunker {
+        (solar.sun_intensity * 0.35).max(0.20)
+    } else {
+        solar.sun_intensity
+    };
+    let sun_light = ClusteredLight3D::directional(
+        solar.light_travel_dir.to_array(),
+        solar.sun_color,
+        eff_intensity,
+        true,
+    );
+    if let Some(first) = lights.first_mut() {
+        *first = sun_light;
+    } else {
+        lights.push(sun_light);
+    }
+    if !inside_bunker {
+        cfg.scene.gi =
+            GiEnvironment::minimal_ambient(solar.sky_ambient, solar.sky_ambient_intensity);
+        cfg.scene.clear_color = [
+            solar.sky_ambient[0],
+            solar.sky_ambient[1],
+            solar.sky_ambient[2],
+            1.0,
+        ];
+    }
+    solar
 }
 
 /// Toggle `RealVideoPostConfig` on `ray_pipe` with zero churn when default-OFF.
@@ -380,18 +629,24 @@ pub struct InteractiveRaysRunner {
     enabled: bool,
     real_video_enabled: bool,
     real_video_applied: bool,
+    dream_stack_enabled: bool,
+    sun_hour: Option<f32>,
     backend: RayBackendKind,
     device: Option<WgpuRenderDevice>,
     prev_camera: Option<PerspectiveCamera3D>,
     frame_index: u32,
     last_stats: Option<InteractiveRayStats>,
+    last_dream_stack_telemetry: Option<DreamStackTelemetry>,
     cached_world_items: Vec<HardwareDrawItem3D>,
 }
 
 impl InteractiveRaysRunner {
     #[must_use]
     pub fn new(enabled: bool) -> Self {
-        Self::new_with_real_video(enabled, real_video_enabled())
+        let dream = dream_stack_enabled();
+        Self::new_with_real_video(enabled, real_video_enabled() || dream)
+            .with_dream_stack(dream)
+            .with_sun_hour(sun_hour_override())
     }
 
     #[must_use]
@@ -400,11 +655,14 @@ impl InteractiveRaysRunner {
             enabled,
             real_video_enabled,
             real_video_applied: false,
+            dream_stack_enabled: false,
+            sun_hour: None,
             backend: RayBackendKind::WgpuRayQuery,
             device: None,
             prev_camera: None,
             frame_index: 0,
             last_stats: None,
+            last_dream_stack_telemetry: None,
             cached_world_items: Vec::new(),
         }
     }
@@ -420,14 +678,44 @@ impl InteractiveRaysRunner {
     }
 
     #[must_use]
+    pub const fn dream_stack_enabled(&self) -> bool {
+        self.dream_stack_enabled
+    }
+
+    #[must_use]
+    pub const fn sun_hour(&self) -> Option<f32> {
+        self.sun_hour
+    }
+
+    #[must_use]
     pub fn with_real_video(mut self, enabled: bool) -> Self {
         self.real_video_enabled = enabled;
         self
     }
 
     #[must_use]
+    pub fn with_dream_stack(mut self, enabled: bool) -> Self {
+        self.dream_stack_enabled = enabled;
+        if enabled {
+            self.real_video_enabled = true;
+        }
+        self
+    }
+
+    #[must_use]
+    pub fn with_sun_hour(mut self, sun_hour: Option<f32>) -> Self {
+        self.sun_hour = sun_hour.filter(|h| h.is_finite() && (0.0..=24.0).contains(h));
+        self
+    }
+
+    #[must_use]
     pub const fn last_stats(&self) -> Option<&InteractiveRayStats> {
         self.last_stats.as_ref()
+    }
+
+    #[must_use]
+    pub const fn last_dream_stack_telemetry(&self) -> Option<&DreamStackTelemetry> {
+        self.last_dream_stack_telemetry.as_ref()
     }
 
     pub fn toggle(&mut self) -> bool {
@@ -503,10 +791,22 @@ impl InteractiveRaysRunner {
         input.draw_items = draw_items;
         input.lights = weather_to_clustered_lights(weather, cam.inside_bunker);
         input.config = interactive_ray_pipeline_config(self.backend, time_s, self.frame_index);
+        if self.dream_stack_enabled {
+            input.config.rays.enable_haar_nrc = true;
+        }
+        let solar_state = self.sun_hour.map(|h| {
+            apply_sun_hour_to_lights_and_config(
+                h,
+                cam.inside_bunker,
+                &mut input.lights,
+                &mut input.config,
+            )
+        });
 
-        let real_video_cut_reset = if self.real_video_enabled || self.real_video_applied {
+        let real_video_on = self.real_video_enabled || self.dream_stack_enabled;
+        let real_video_cut_reset = if real_video_on || self.real_video_applied {
             let ray_pipe = device.unified_renderer_mut().ray_pipeline_mut();
-            let active = apply_real_video_post_config(ray_pipe, self.real_video_enabled);
+            let active = apply_real_video_post_config(ray_pipe, real_video_on);
             self.real_video_applied = active;
             let cut = active
                 && self
@@ -525,7 +825,7 @@ impl InteractiveRaysRunner {
             .render_scene_unified_hdr(&input)
             .map_err(|e| format!("Interactive Rays House frame error: {e}"))?;
 
-        let real_video_active = self.real_video_enabled
+        let real_video_active = real_video_on
             && device
                 .unified_renderer_mut()
                 .ray_pipeline()
@@ -533,7 +833,31 @@ impl InteractiveRaysRunner {
                     rp.real_video_post_config().enabled && rp.real_video_output_texture().is_some()
                 });
 
-        if self.real_video_enabled {
+        if self.dream_stack_enabled {
+            let (mean_luminance, non_finite_pixels) = hdr_telemetry_metrics(&out.hdr_rgba32f);
+            let telemetry = DreamStackTelemetry {
+                dream_stack_enabled: true,
+                real_video_enabled: real_video_on,
+                haar_nrc_enabled: input.config.rays.enable_haar_nrc,
+                sun_hour: solar_state.map(|s| s.sun_hour),
+                sun_elevation_deg: solar_state.map(|s| s.elevation_deg),
+                sun_azimuth_deg: solar_state.map(|s| s.azimuth_deg),
+                frame_index: self.frame_index,
+                total_frame_ms: out.total_frame_ms,
+                rt_shadow_pass_ms: out.rt_shadow_pass_ms,
+                rt_gi_pass_ms: out.rt_gi_pass_ms,
+                denoiser_ms: out.denoiser_ms,
+                rt_vram_bytes: out.rt_vram_bytes,
+                rt_vram_mib: out.rt_vram_bytes as f64 / (1024.0 * 1024.0),
+                real_video_post_active: real_video_active,
+                mean_luminance,
+                non_finite_pixels,
+            };
+            if let Ok(json) = serde_json::to_string(&telemetry) {
+                println!("[DreamStackJSON] {json}");
+            }
+            self.last_dream_stack_telemetry = Some(telemetry);
+        } else if self.real_video_enabled {
             println!(
                 "[RealVideo] frame={} backend={:?} total={:.2}ms shadow={:.2}ms gi={:.2}ms denoise={:.2}ms post_active={} cut_reset={}",
                 self.frame_index,
@@ -635,7 +959,15 @@ fn execute_proving_ground(
     width: u32,
     height: u32,
 ) -> Result<RtProvingGroundScorecard, String> {
-    execute_proving_ground_with_options(capture_dir, width, height, real_video_enabled())
+    let dream_stack = dream_stack_enabled();
+    execute_proving_ground_full(
+        capture_dir,
+        width,
+        height,
+        real_video_enabled() || dream_stack,
+        dream_stack,
+        sun_hour_override(),
+    )
 }
 
 fn execute_proving_ground_with_options(
@@ -643,6 +975,17 @@ fn execute_proving_ground_with_options(
     width: u32,
     height: u32,
     real_video: bool,
+) -> Result<RtProvingGroundScorecard, String> {
+    execute_proving_ground_full(capture_dir, width, height, real_video, false, None)
+}
+
+fn execute_proving_ground_full(
+    capture_dir: Option<&Path>,
+    width: u32,
+    height: u32,
+    real_video: bool,
+    dream_stack: bool,
+    sun_hour: Option<f32>,
 ) -> Result<RtProvingGroundScorecard, String> {
     let t0 = Instant::now();
     let mut device = WgpuRenderDevice::new_or_fallback();
@@ -656,7 +999,15 @@ fn execute_proving_ground_with_options(
     let fprd = trained_fprd_preset();
     let m1 = run_m1_shadow_fixtures(&mut device, capture_dir, width, height)?;
     let m2 = run_m2_stress_suite(&mut device, capture_dir, width, height)?;
-    let m3 = run_m3_fernbank_route(&mut device, capture_dir, width, height, real_video)?;
+    let m3 = run_m3_fernbank_route_with_options(
+        &mut device,
+        capture_dir,
+        width,
+        height,
+        real_video || dream_stack,
+        dream_stack,
+        sun_hour,
+    )?;
 
     let all_passed = m1.passed && m2.passed && m3.passed;
     Ok(RtProvingGroundScorecard {
@@ -1705,6 +2056,18 @@ fn run_m3_fernbank_route(
     height: u32,
     real_video: bool,
 ) -> Result<M3RouteReport, String> {
+    run_m3_fernbank_route_with_options(device, capture_dir, width, height, real_video, false, None)
+}
+
+fn run_m3_fernbank_route_with_options(
+    device: &mut WgpuRenderDevice,
+    capture_dir: Option<&Path>,
+    width: u32,
+    height: u32,
+    real_video: bool,
+    dream_stack: bool,
+    sun_hour: Option<f32>,
+) -> Result<M3RouteReport, String> {
     let m3_dir = capture_dir.map(|d| d.join("m3"));
     if let Some(dir) = &m3_dir {
         std::fs::create_dir_all(dir)
@@ -1968,6 +2331,17 @@ fn run_m3_fernbank_route(
             st.inside_bunker,
             st.weather,
         );
+        if dream_stack {
+            inp.config.rays.enable_haar_nrc = true;
+        }
+        let solar_state = sun_hour.map(|h| {
+            apply_sun_hour_to_lights_and_config(
+                h,
+                st.inside_bunker,
+                &mut inp.lights,
+                &mut inp.config,
+            )
+        });
 
         let init_temp_c = cm_scene
             .cells
@@ -2060,6 +2434,30 @@ fn run_m3_fernbank_route(
             };
 
         let metrics = summarize_hdr(&out.hdr_rgba32f);
+        if dream_stack {
+            let (mean_luminance, non_finite_pixels) = hdr_telemetry_metrics(&out.hdr_rgba32f);
+            let telemetry = DreamStackTelemetry {
+                dream_stack_enabled: true,
+                real_video_enabled: real_video,
+                haar_nrc_enabled: inp.config.rays.enable_haar_nrc,
+                sun_hour: solar_state.map(|s| s.sun_hour),
+                sun_elevation_deg: solar_state.map(|s| s.elevation_deg),
+                sun_azimuth_deg: solar_state.map(|s| s.azimuth_deg),
+                frame_index: idx as u32,
+                total_frame_ms: out.total_frame_ms,
+                rt_shadow_pass_ms: out.rt_shadow_pass_ms,
+                rt_gi_pass_ms: out.rt_gi_pass_ms,
+                denoiser_ms: out.denoiser_ms,
+                rt_vram_bytes: out.rt_vram_bytes,
+                rt_vram_mib: out.rt_vram_bytes as f64 / (1024.0 * 1024.0),
+                real_video_post_active,
+                mean_luminance,
+                non_finite_pixels,
+            };
+            if let Ok(json) = serde_json::to_string(&telemetry) {
+                println!("[DreamStackJSON] {json}");
+            }
+        }
         if let Some(dir) = &m3_dir {
             save_unified_outputs(dir, &format!("station_{idx:02}_{}", st.name), &out)?;
             if let (Some([rv_w, rv_h]), Some(rv_bytes)) =
@@ -4885,5 +5283,270 @@ mod tests {
                 "expected camera-cut temporal reset on station transitions"
             );
         }
+    }
+
+    #[test]
+    fn dream_stack_and_sun_hour_cli_flag_parsing_defaults_and_solar_math() {
+        // Defaults remain OFF / None.
+        assert!(!dream_stack_enabled_from_args([] as [&str; 0]));
+        assert!(!dream_stack_enabled_from_args(["--rt-verify"]));
+        assert_eq!(sun_hour_from_args([] as [&str; 0]), None);
+        assert_eq!(sun_hour_from_args(["--rt-verify"]), None);
+
+        // Positive flag parsing & value-boundary safety.
+        assert!(dream_stack_enabled_from_args(["--dream-stack"]));
+        assert!(dream_stack_enabled_from_args([
+            "--sun-hour",
+            "17.5",
+            "--dream-stack",
+        ]));
+        assert!(!dream_stack_enabled_from_args([
+            "--rt-capture",
+            "--dream-stack",
+        ]));
+        assert!(!dream_stack_enabled_from_args(["--", "--dream-stack"]));
+        assert!(!real_video_enabled_from_args(["--sun-hour", "--real-video"]));
+
+        assert_eq!(sun_hour_from_args(["--sun-hour", "6.5"]), Some(6.5));
+        assert_eq!(sun_hour_from_args(["--sun-hour=12.0"]), Some(12.0));
+        assert_eq!(sun_hour_from_args(["--sun-hour", "0.0"]), Some(0.0));
+        assert_eq!(sun_hour_from_args(["--sun-hour", "24.0"]), Some(24.0));
+        assert_eq!(sun_hour_from_args(["--sun-hour", "-1.0"]), None);
+        assert_eq!(sun_hour_from_args(["--sun-hour", "25.0"]), None);
+        assert_eq!(sun_hour_from_args(["--sun-hour", "NaN"]), None);
+        assert_eq!(sun_hour_from_args(["--", "--sun-hour", "12.0"]), None);
+        assert_eq!(
+            sun_hour_from_args(["--rt-capture", "--sun-hour", "12.0"]),
+            None
+        );
+
+        // Physical solar elevation & intensity ordering: Noon > Golden Hour > Night.
+        let noon = solar_state_for_hour(12.0);
+        let golden = solar_state_for_hour(17.75);
+        let night = solar_state_for_hour(1.5);
+        assert!(noon.elevation_deg > 50.0);
+        assert!(golden.elevation_deg > 0.0 && golden.elevation_deg < noon.elevation_deg);
+        assert!(night.elevation_deg < 0.0);
+        assert!(noon.sun_intensity > golden.sun_intensity);
+        assert!(golden.sun_intensity > night.sun_intensity);
+        // Golden hour has warmer R/B ratio than midday zenith.
+        let golden_warmth = golden.sun_color[0] / golden.sun_color[2].max(1e-4);
+        let noon_warmth = noon.sun_color[0] / noon.sun_color[2].max(1e-4);
+        assert!(
+            golden_warmth > noon_warmth + 0.5,
+            "expected warmer golden-hour tint ({golden_warmth:.2} vs {noon_warmth:.2})"
+        );
+        for s in [noon, golden, night] {
+            assert!(s.dir_to_light.is_finite());
+            assert!((s.dir_to_light.length() - 1.0).abs() < 1e-4);
+            assert!(s.light_travel_dir.is_finite());
+            assert!((s.light_travel_dir.length() - 1.0).abs() < 1e-4);
+        }
+    }
+
+    #[test]
+    fn dream_stack_hero_sun_hour_scrub_metal_radiance_shift_and_zero_validation_errors() {
+        let mut device = WgpuRenderDevice::new_or_fallback();
+        if !device.is_hardware_accelerated() {
+            return;
+        }
+        let wdev = device.device().expect("metal device").clone();
+        let scope = wdev.push_error_scope(wgpu::ErrorFilter::Validation);
+
+        let world = IslandWorld::new(super::super::types::ISLAND_SEED);
+        let flora = flora_cache();
+        let matsynth = matsynth_bundle();
+        let fprd = trained_fprd_preset();
+        let (w, h) = (96u32, 64u32);
+        let aspect = (w as f32) / (h as f32);
+        let eye = HARBOR_VILLAGE_POS + Vec3::new(36.0, 14.0, -44.0);
+        let target = HARBOR_VILLAGE_POS + Vec3::new(-6.0, 2.5, 6.0);
+        let mut cam = PerspectiveCamera3D::new(eye, 56.0, aspect);
+        cam.near = 0.2;
+        cam.far = 650.0;
+        cam.look_at(target, Vec3::Y);
+
+        let base_scene = build_station_scene(
+            &device,
+            None,
+            &world,
+            flora,
+            matsynth,
+            &cam,
+            target,
+            WeatherPreset::CoastalSun,
+            false,
+            0,
+            0.0,
+        );
+
+        let mut render_at_hour = |hour: f32, frame_idx: u32| -> (DreamStackTelemetry, [f32; 3]) {
+            let mut inp = UnifiedRenderFrameInput::new(w, h, cam);
+            inp.draw_items = base_scene.draw_items.clone();
+            inp.draw_item_extras = base_scene.draw_extras.clone();
+            inp.multimeshes = base_scene.multimeshes.clone();
+            inp.lights = base_scene.lights.clone();
+            inp.decals = base_scene.decals.clone();
+            inp.decal_atlas = base_scene.decal_atlas.clone();
+            inp.config = route_ray_pipeline_config(
+                RayBackendKind::WgpuRayQuery,
+                frame_idx as f32 * 0.5,
+                frame_idx,
+                false,
+                WeatherPreset::CoastalSun,
+            );
+            inp.config.rays.enable_haar_nrc = true;
+            let solar = apply_sun_hour_to_lights_and_config(
+                hour,
+                false,
+                &mut inp.lights,
+                &mut inp.config,
+            );
+
+            {
+                let ray_pipe = device.unified_renderer_mut().ray_pipeline_mut();
+                ray_pipe.set_denoiser_weights(&fprd.weights);
+                apply_real_video_post_config(ray_pipe, true);
+                ray_pipe.reset_temporal_history();
+            }
+
+            let out = device
+                .render_scene_unified_hdr(&inp)
+                .expect("dream-stack hero frame must render cleanly");
+            let metrics = summarize_hdr(&out.hdr_rgba32f);
+            assert_eq!(
+                metrics.non_finite_count, 0,
+                "sun_hour={hour} produced non-finite HDR pixels"
+            );
+
+            let (mut r_sum, mut g_sum, mut b_sum) = (0.0f64, 0.0f64, 0.0f64);
+            let mut n_px = 0usize;
+            for px in out.hdr_rgba32f.chunks_exact(4) {
+                if px[0].is_finite() && px[1].is_finite() && px[2].is_finite() {
+                    r_sum += f64::from(px[0].max(0.0));
+                    g_sum += f64::from(px[1].max(0.0));
+                    b_sum += f64::from(px[2].max(0.0));
+                    n_px += 1;
+                }
+            }
+            let mean_rgb = [
+                (r_sum / n_px.max(1) as f64) as f32,
+                (g_sum / n_px.max(1) as f64) as f32,
+                (b_sum / n_px.max(1) as f64) as f32,
+            ];
+
+            let real_video_post_active = device
+                .unified_renderer_mut()
+                .ray_pipeline()
+                .is_some_and(|rp| {
+                    rp.real_video_post_config().enabled
+                        && rp
+                            .real_video_output_texture()
+                            .is_some_and(|t| t.width() == w && t.height() == h)
+                });
+            assert!(
+                real_video_post_active,
+                "dream-stack must activate real-video alpine_cinema post chain at sun_hour={hour}"
+            );
+
+            let (mean_luminance, non_finite_pixels) = hdr_telemetry_metrics(&out.hdr_rgba32f);
+            let telemetry = DreamStackTelemetry {
+                dream_stack_enabled: true,
+                real_video_enabled: true,
+                haar_nrc_enabled: inp.config.rays.enable_haar_nrc,
+                sun_hour: Some(solar.sun_hour),
+                sun_elevation_deg: Some(solar.elevation_deg),
+                sun_azimuth_deg: Some(solar.azimuth_deg),
+                frame_index: frame_idx,
+                total_frame_ms: out.total_frame_ms,
+                rt_shadow_pass_ms: out.rt_shadow_pass_ms,
+                rt_gi_pass_ms: out.rt_gi_pass_ms,
+                denoiser_ms: out.denoiser_ms,
+                rt_vram_bytes: out.rt_vram_bytes,
+                rt_vram_mib: out.rt_vram_bytes as f64 / (1024.0 * 1024.0),
+                real_video_post_active,
+                mean_luminance,
+                non_finite_pixels,
+            };
+            let json = serde_json::to_string(&telemetry).expect("telemetry JSON serialize");
+            assert!(json.contains("\"dream_stack_enabled\":true"));
+            assert!(json.contains("\"haar_nrc_enabled\":true"));
+            assert!(json.contains("\"non_finite_pixels\":0"));
+            println!("[DreamStackHeroTest] hour={hour:.2} json={json}");
+            (telemetry, mean_rgb)
+        };
+
+        let (noon_t, noon_rgb) = render_at_hour(12.0, 0);
+        let (golden_t, golden_rgb) = render_at_hour(17.75, 1);
+        let (night_t, _night_rgb) = render_at_hour(1.5, 2);
+
+        let noon_luma = noon_t.mean_luminance.expect("noon mean_luminance measured");
+        let golden_luma = golden_t
+            .mean_luminance
+            .expect("golden mean_luminance measured");
+        let night_luma = night_t
+            .mean_luminance
+            .expect("night mean_luminance measured");
+        assert!(
+            noon_luma > night_luma * 1.5,
+            "noon ({noon_luma}) must be significantly brighter than night ({night_luma})"
+        );
+        assert!(
+            golden_luma > night_luma * 1.2,
+            "golden hour ({golden_luma}) must be brighter than night ({night_luma})"
+        );
+        let golden_rb = golden_rgb[0] / golden_rgb[2].max(1e-4);
+        let noon_rb = noon_rgb[0] / noon_rgb[2].max(1e-4);
+        assert!(
+            golden_rb > noon_rb,
+            "golden hour R/B ({golden_rb:.3}) must be warmer than noon R/B ({noon_rb:.3})"
+        );
+
+        let val_err = pollster::block_on(scope.pop());
+        assert!(
+            val_err.is_none(),
+            "dream-stack hero sun-hour scrub produced wgpu validation error: {val_err:?}"
+        );
+    }
+
+    #[test]
+    fn dream_stack_telemetry_emits_null_when_hdr_readback_is_empty() {
+        // ZeroCopyGpuOnly frames have an empty hdr_rgba32f buffer -> unmeasured metrics must be None / JSON null.
+        let (empty_luma, empty_nf) = hdr_telemetry_metrics(&[]);
+        assert_eq!(empty_luma, None);
+        assert_eq!(empty_nf, None);
+        let unmeasured = DreamStackTelemetry {
+            dream_stack_enabled: true,
+            real_video_enabled: true,
+            haar_nrc_enabled: true,
+            sun_hour: Some(12.0),
+            sun_elevation_deg: Some(72.0),
+            sun_azimuth_deg: Some(180.0),
+            frame_index: 0,
+            total_frame_ms: 8.5,
+            rt_shadow_pass_ms: 0.2,
+            rt_gi_pass_ms: 0.4,
+            denoiser_ms: 1.1,
+            rt_vram_bytes: 1_048_576,
+            rt_vram_mib: 1.0,
+            real_video_post_active: true,
+            mean_luminance: empty_luma,
+            non_finite_pixels: empty_nf,
+        };
+        let json_empty = serde_json::to_string(&unmeasured).expect("serialize unmeasured");
+        assert!(
+            json_empty.contains("\"mean_luminance\":null")
+                && json_empty.contains("\"non_finite_pixels\":null"),
+            "empty hdr_rgba32f must serialize as JSON null, got: {json_empty}"
+        );
+
+        // Populated HDR buffer reports exact measured luminance and non-finite count.
+        let hdr = [0.5_f32, 0.5, 0.5, 1.0, f32::NAN, 0.0, 0.0, 1.0];
+        let (meas_luma, meas_nf) = hdr_telemetry_metrics(&hdr);
+        assert!(
+            meas_luma.is_some_and(|v| (v - 0.25).abs() < 1e-5),
+            "expected mean_luma=0.25 across 2 pixels (1 finite @ 0.5 + 1 NaN), got {meas_luma:?}"
+        );
+        assert_eq!(meas_nf, Some(1));
     }
 }
