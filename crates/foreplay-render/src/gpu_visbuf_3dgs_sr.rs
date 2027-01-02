@@ -469,9 +469,15 @@ pub fn build_visbuf_meshlets(
     (descs, flat_indices)
 }
 
-/// WGSL compute shader implementing Two-Phase GPU Meshlet Culling (`cs_cull_meshlets_hiz`)
-/// and Zero-Overdraw 64-Bit `VisBuffer` + Inline `.fntc` Material Resolve (`cs_resolve_visbuffer_pbr`).
-pub const GPU_VISBUF_CULL_RESOLVE_WGSL: &str = r#"
+/// Maximum storage buffers bound by any single shader module or compute/render stage in
+/// `gpu_visbuf_3dgs_sr` (WebGPU core limit is `8`).
+pub const GPU_VISBUF_3DGS_MAX_STORAGE_BUFFERS_PER_STAGE: u32 = 7;
+
+const _: () = assert!(GPU_VISBUF_3DGS_MAX_STORAGE_BUFFERS_PER_STAGE <= 8);
+
+/// WGSL compute shader implementing Two-Phase GPU Meshlet Culling (`cs_cull_meshlets_hiz`,
+/// 5 storage buffers <= 8 WebGPU core limit).
+pub const GPU_VISBUF_CULL_WGSL: &str = r#"
 struct GpuMeshletCullDesc {
     sphere: vec4<f32>,
     cone: vec4<f32>,
@@ -652,10 +658,19 @@ fn cs_cull_meshlets_hiz(@builtin(global_invocation_id) gid: vec3<u32>) {
         m.meshlet_info.w,
     );
 }
+"#;
 
-// ============================================================================
-// Pass 2: 64-Bit VisBuffer + Inline .fntc Material Resolve
-// ============================================================================
+/// WGSL compute shader implementing Zero-Overdraw 64-Bit `VisBuffer` + Inline `.fntc` Material
+/// Resolve (`cs_resolve_visbuffer_pbr`, 7 storage buffers <= 8 WebGPU core limit).
+pub const GPU_VISBUF_RESOLVE_WGSL: &str = r#"
+struct GpuMeshletCullDesc {
+    sphere: vec4<f32>,
+    cone: vec4<f32>,
+    bounds_min: vec4<f32>,
+    bounds_max: vec4<f32>,
+    draw_info: vec4<u32>,
+    meshlet_info: vec4<u32>,
+};
 
 struct GpuVisBufVertex {
     position: vec4<f32>,
@@ -685,15 +700,15 @@ struct ResolveStatsAtomic {
     procedural_pixels: atomic<u32>,
 };
 
-@group(0) @binding(10) var<uniform> u_resolve: ResolveUniforms;
-@group(0) @binding(11) var visbuf_tex: texture_2d<u32>;
-@group(0) @binding(12) var<storage, read> resolve_vertices: array<GpuVisBufVertex>;
-@group(0) @binding(13) var<storage, read> resolve_indices: array<u32>;
-@group(0) @binding(14) var<storage, read> resolve_meshlets: array<GpuMeshletCullDesc>;
-@group(0) @binding(15) var<storage, read> resolve_instances: array<GpuVisBufInstance>;
-@group(0) @binding(16) var<storage, read> fntc_mlp_packed: array<u32, 3144>;
-@group(0) @binding(17) var<storage, read_write> out_hdr_pixels: array<vec4<f32>>;
-@group(0) @binding(18) var<storage, read_write> out_resolve_stats: ResolveStatsAtomic;
+@group(0) @binding(0) var<uniform> u_resolve: ResolveUniforms;
+@group(0) @binding(1) var visbuf_tex: texture_2d<u32>;
+@group(0) @binding(2) var<storage, read> resolve_vertices: array<GpuVisBufVertex>;
+@group(0) @binding(3) var<storage, read> resolve_indices: array<u32>;
+@group(0) @binding(4) var<storage, read> resolve_meshlets: array<GpuMeshletCullDesc>;
+@group(0) @binding(5) var<storage, read> resolve_instances: array<GpuVisBufInstance>;
+@group(0) @binding(6) var<storage, read> fntc_mlp_packed: array<u32, 3144>;
+@group(0) @binding(7) var<storage, read_write> out_hdr_pixels: array<vec4<f32>>;
+@group(0) @binding(8) var<storage, read_write> out_resolve_stats: ResolveStatsAtomic;
 
 var<workgroup> wg_w0: array<u32, 512>;
 var<workgroup> wg_b0: array<u32, 32>;
@@ -1364,9 +1379,13 @@ impl HardwareVisBufferDispatcher {
             return;
         }
 
-        let compute_sm = device.create_shader_module(wgpu::ShaderModuleDescriptor {
-            label: Some("gpu_visbuf_cull_resolve_wgsl"),
-            source: wgpu::ShaderSource::Wgsl(GPU_VISBUF_CULL_RESOLVE_WGSL.into()),
+        let cull_sm = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+            label: Some("gpu_visbuf_cull_wgsl"),
+            source: wgpu::ShaderSource::Wgsl(GPU_VISBUF_CULL_WGSL.into()),
+        });
+        let resolve_sm = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+            label: Some("gpu_visbuf_resolve_wgsl"),
+            source: wgpu::ShaderSource::Wgsl(GPU_VISBUF_RESOLVE_WGSL.into()),
         });
         let raster_sm = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("gpu_visbuf_raster_wgsl"),
@@ -1396,7 +1415,7 @@ impl HardwareVisBufferDispatcher {
         let cull_pipeline = device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
             label: Some("cs_cull_meshlets_hiz"),
             layout: Some(&cull_layout),
-            module: &compute_sm,
+            module: &cull_sm,
             entry_point: Some("cs_cull_meshlets_hiz"),
             compilation_options: wgpu::PipelineCompilationOptions::default(),
             cache: None,
@@ -1457,20 +1476,20 @@ impl HardwareVisBufferDispatcher {
         let resolve_bgl = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("visbuf_resolve_bgl"),
             entries: &[
-                bgl_uniform(10, wgpu::ShaderStages::COMPUTE),
+                bgl_uniform(0, wgpu::ShaderStages::COMPUTE),
                 bgl_texture(
-                    11,
+                    1,
                     wgpu::ShaderStages::COMPUTE,
                     wgpu::TextureSampleType::Uint,
                     wgpu::TextureViewDimension::D2,
                 ),
-                bgl_storage(12, wgpu::ShaderStages::COMPUTE, true),
-                bgl_storage(13, wgpu::ShaderStages::COMPUTE, true),
-                bgl_storage(14, wgpu::ShaderStages::COMPUTE, true),
-                bgl_storage(15, wgpu::ShaderStages::COMPUTE, true),
-                bgl_storage(16, wgpu::ShaderStages::COMPUTE, true),
-                bgl_storage(17, wgpu::ShaderStages::COMPUTE, false),
-                bgl_storage(18, wgpu::ShaderStages::COMPUTE, false),
+                bgl_storage(2, wgpu::ShaderStages::COMPUTE, true),
+                bgl_storage(3, wgpu::ShaderStages::COMPUTE, true),
+                bgl_storage(4, wgpu::ShaderStages::COMPUTE, true),
+                bgl_storage(5, wgpu::ShaderStages::COMPUTE, true),
+                bgl_storage(6, wgpu::ShaderStages::COMPUTE, true),
+                bgl_storage(7, wgpu::ShaderStages::COMPUTE, false),
+                bgl_storage(8, wgpu::ShaderStages::COMPUTE, false),
             ],
         });
         let resolve_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
@@ -1481,7 +1500,7 @@ impl HardwareVisBufferDispatcher {
         let resolve_pipeline = device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
             label: Some("cs_resolve_visbuffer_pbr"),
             layout: Some(&resolve_layout),
-            module: &compute_sm,
+            module: &resolve_sm,
             entry_point: Some("cs_resolve_visbuffer_pbr"),
             compilation_options: wgpu::PipelineCompilationOptions::default(),
             cache: None,
@@ -1906,41 +1925,41 @@ impl HardwareVisBufferDispatcher {
                     layout: resolve_bgl,
                     entries: &[
                         wgpu::BindGroupEntry {
-                            binding: 10,
+                            binding: 0,
                             resource: v.buf("visbuf_resolve_uniforms").as_entire_binding(),
                         },
                         wgpu::BindGroupEntry {
-                            binding: 11,
+                            binding: 1,
                             resource: wgpu::BindingResource::TextureView(
                                 v.tex_view("visbuf_rg32uint"),
                             ),
                         },
                         wgpu::BindGroupEntry {
-                            binding: 12,
+                            binding: 2,
                             resource: v.buf("visbuf_vertices").as_entire_binding(),
                         },
                         wgpu::BindGroupEntry {
-                            binding: 13,
+                            binding: 3,
                             resource: v.buf("visbuf_indices").as_entire_binding(),
                         },
                         wgpu::BindGroupEntry {
-                            binding: 14,
+                            binding: 4,
                             resource: v.buf("visbuf_meshlets").as_entire_binding(),
                         },
                         wgpu::BindGroupEntry {
-                            binding: 15,
+                            binding: 5,
                             resource: v.buf("visbuf_instances").as_entire_binding(),
                         },
                         wgpu::BindGroupEntry {
-                            binding: 16,
+                            binding: 6,
                             resource: v.buf("visbuf_fntc_mlp").as_entire_binding(),
                         },
                         wgpu::BindGroupEntry {
-                            binding: 17,
+                            binding: 7,
                             resource: v.buf("visbuf_out_hdr").as_entire_binding(),
                         },
                         wgpu::BindGroupEntry {
-                            binding: 18,
+                            binding: 8,
                             resource: v.buf("visbuf_out_resolve_stats").as_entire_binding(),
                         },
                     ],
@@ -3327,9 +3346,14 @@ pub fn composite_3dgs_over_visbuffer(
     }
 }
 
-/// WGSL compute shader implementing 3D Gaussian Splatting EWA projection (`cs_project_3dgs_splats`)
-/// and depth-accurate `VisBuffer` alpha-transmittance compositing (`cs_composite_3dgs_visbuf`).
-pub const HYBRID_3DGS_COMPOSITE_WGSL: &str = r#"
+/// Backwards-compatible alias for [`GPU_VISBUF_RESOLVE_WGSL`] (the cull pass now lives in its
+/// own [`GPU_VISBUF_CULL_WGSL`] module so every module stays within WebGPU's 8-storage-buffer
+/// limit).
+pub const GPU_VISBUF_CULL_RESOLVE_WGSL: &str = GPU_VISBUF_RESOLVE_WGSL;
+
+/// WGSL compute shader implementing 3D Gaussian Splatting EWA projection (`cs_project_3dgs_splats`,
+/// 4 storage buffers <= 8 WebGPU core limit).
+pub const HYBRID_3DGS_PROJECT_WGSL: &str = r#"
 struct GpuGaussianSplat3D {
     pos_opacity: vec4<f32>,
     scale_pad: vec4<f32>,
@@ -3510,10 +3534,17 @@ fn cs_project_3dgs_splats(@builtin(global_invocation_id) gid: vec3<u32>) {
     );
     out_sort_keys[slot] = vec2<u32>(float_to_sortable_u32_wgsl(depth_view), slot);
 }
+"#;
 
-// ============================================================================
-// Depth-Accurate 3DGS + VisBuffer Alpha-Transmittance Composite Pass
-// ============================================================================
+/// WGSL compute shader implementing depth-accurate `VisBuffer` alpha-transmittance compositing
+/// (`cs_composite_3dgs_visbuf`, 5 storage buffers <= 8 WebGPU core limit).
+pub const HYBRID_3DGS_COMPOSITE_WGSL: &str = r#"
+struct ProjectedSplat2D {
+    center_depth: vec4<f32>,
+    conic_radius: vec4<f32>,
+    color_opacity: vec4<f32>,
+    sigma2d_and_id: vec4<f32>,
+};
 
 struct SplatCompUniforms {
     viewport_splats: vec4<u32>,
@@ -3526,12 +3557,12 @@ struct SplatCompStatsAtomic {
     _pad0: u32,
 };
 
-@group(0) @binding(10) var<uniform> u_splat_comp: SplatCompUniforms;
-@group(0) @binding(11) var<storage, read> sorted_splats: array<ProjectedSplat2D>;
-@group(0) @binding(12) var<storage, read> vis_depth_in: array<f32>;
-@group(0) @binding(13) var<storage, read> vis_hdr_in: array<vec4<f32>>;
-@group(0) @binding(14) var<storage, read_write> out_comp_hdr: array<vec4<f32>>;
-@group(0) @binding(15) var<storage, read_write> out_comp_stats: SplatCompStatsAtomic;
+@group(0) @binding(0) var<uniform> u_splat_comp: SplatCompUniforms;
+@group(0) @binding(1) var<storage, read> sorted_splats: array<ProjectedSplat2D>;
+@group(0) @binding(2) var<storage, read> vis_depth_in: array<f32>;
+@group(0) @binding(3) var<storage, read> vis_hdr_in: array<vec4<f32>>;
+@group(0) @binding(4) var<storage, read_write> out_comp_hdr: array<vec4<f32>>;
+@group(0) @binding(5) var<storage, read_write> out_comp_stats: SplatCompStatsAtomic;
 
 @compute @workgroup_size(8, 8, 1)
 fn cs_composite_3dgs_visbuf(@builtin(global_invocation_id) gid: vec3<u32>) {
@@ -3617,12 +3648,12 @@ pub fn composite_3dgs_over_visbuffer_gpu(
     let bgl = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
         label: Some("3dgs_comp_bgl"),
         entries: &[
-            bgl_uniform(10, wgpu::ShaderStages::COMPUTE),
-            bgl_storage(11, wgpu::ShaderStages::COMPUTE, true),
-            bgl_storage(12, wgpu::ShaderStages::COMPUTE, true),
-            bgl_storage(13, wgpu::ShaderStages::COMPUTE, true),
-            bgl_storage(14, wgpu::ShaderStages::COMPUTE, false),
-            bgl_storage(15, wgpu::ShaderStages::COMPUTE, false),
+            bgl_uniform(0, wgpu::ShaderStages::COMPUTE),
+            bgl_storage(1, wgpu::ShaderStages::COMPUTE, true),
+            bgl_storage(2, wgpu::ShaderStages::COMPUTE, true),
+            bgl_storage(3, wgpu::ShaderStages::COMPUTE, true),
+            bgl_storage(4, wgpu::ShaderStages::COMPUTE, false),
+            bgl_storage(5, wgpu::ShaderStages::COMPUTE, false),
         ],
     });
     let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
@@ -3707,27 +3738,27 @@ pub fn composite_3dgs_over_visbuffer_gpu(
         layout: &bgl,
         entries: &[
             wgpu::BindGroupEntry {
-                binding: 10,
+                binding: 0,
                 resource: u_buf.as_entire_binding(),
             },
             wgpu::BindGroupEntry {
-                binding: 11,
+                binding: 1,
                 resource: splat_buf.as_entire_binding(),
             },
             wgpu::BindGroupEntry {
-                binding: 12,
+                binding: 2,
                 resource: depth_buf.as_entire_binding(),
             },
             wgpu::BindGroupEntry {
-                binding: 13,
+                binding: 3,
                 resource: bg_buf.as_entire_binding(),
             },
             wgpu::BindGroupEntry {
-                binding: 14,
+                binding: 4,
                 resource: out_buf.as_entire_binding(),
             },
             wgpu::BindGroupEntry {
-                binding: 15,
+                binding: 5,
                 resource: stats_buf.as_entire_binding(),
             },
         ],
@@ -5176,9 +5207,13 @@ mod tests {
             return;
         };
         let scope = device.push_error_scope(wgpu::ErrorFilter::Validation);
-        let compute_sm = device.create_shader_module(wgpu::ShaderModuleDescriptor {
-            label: Some("validate_visbuf_cull_resolve"),
-            source: wgpu::ShaderSource::Wgsl(GPU_VISBUF_CULL_RESOLVE_WGSL.into()),
+        let cull_sm = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+            label: Some("validate_visbuf_cull"),
+            source: wgpu::ShaderSource::Wgsl(GPU_VISBUF_CULL_WGSL.into()),
+        });
+        let resolve_sm = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+            label: Some("validate_visbuf_resolve"),
+            source: wgpu::ShaderSource::Wgsl(GPU_VISBUF_RESOLVE_WGSL.into()),
         });
         let raster_sm = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("validate_visbuf_raster"),
@@ -5191,7 +5226,7 @@ mod tests {
         let _cull = device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
             label: Some("validate_cs_cull"),
             layout: None,
-            module: &compute_sm,
+            module: &cull_sm,
             entry_point: Some("cs_cull_meshlets_hiz"),
             compilation_options: Default::default(),
             cache: None,
@@ -5199,7 +5234,7 @@ mod tests {
         let _resolve = device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
             label: Some("validate_cs_resolve"),
             layout: None,
-            module: &compute_sm,
+            module: &resolve_sm,
             entry_point: Some("cs_resolve_visbuffer_pbr"),
             compilation_options: Default::default(),
             cache: None,
@@ -5220,7 +5255,8 @@ mod tests {
     #[test]
     fn gpu_visbuf_wgsl_validates_in_naga_and_binds_texture2d_u32_zero_copy() {
         for (name, src) in [
-            ("GPU_VISBUF_CULL_RESOLVE_WGSL", GPU_VISBUF_CULL_RESOLVE_WGSL),
+            ("GPU_VISBUF_CULL_WGSL", GPU_VISBUF_CULL_WGSL),
+            ("GPU_VISBUF_RESOLVE_WGSL", GPU_VISBUF_RESOLVE_WGSL),
             ("GPU_VISBUF_RASTER_WGSL", GPU_VISBUF_RASTER_WGSL),
             (
                 "WGSL_VISBUF_TO_RAYSHOUSE_SURFACE",
@@ -5243,7 +5279,7 @@ mod tests {
         }
         assert!(
             GPU_VISBUF_CULL_RESOLVE_WGSL
-                .contains("@group(0) @binding(11) var visbuf_tex: texture_2d<u32>;")
+                .contains("@group(0) @binding(1) var visbuf_tex: texture_2d<u32>;")
         );
         assert!(
             WGSL_VISBUF_TO_RAYSHOUSE_SURFACE
@@ -5718,14 +5754,18 @@ mod tests {
             return;
         };
         let scope = device.push_error_scope(wgpu::ErrorFilter::Validation);
-        let sm = device.create_shader_module(wgpu::ShaderModuleDescriptor {
-            label: Some("validate_hybrid_3dgs_wgsl"),
+        let proj_sm = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+            label: Some("validate_hybrid_3dgs_project_wgsl"),
+            source: wgpu::ShaderSource::Wgsl(HYBRID_3DGS_PROJECT_WGSL.into()),
+        });
+        let comp_sm = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+            label: Some("validate_hybrid_3dgs_composite_wgsl"),
             source: wgpu::ShaderSource::Wgsl(HYBRID_3DGS_COMPOSITE_WGSL.into()),
         });
         let _proj_pipe = device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
             label: Some("validate_cs_project_3dgs"),
             layout: None,
-            module: &sm,
+            module: &proj_sm,
             entry_point: Some("cs_project_3dgs_splats"),
             compilation_options: Default::default(),
             cache: None,
@@ -5733,7 +5773,7 @@ mod tests {
         let _comp_pipe = device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
             label: Some("validate_cs_composite_3dgs"),
             layout: None,
-            module: &sm,
+            module: &comp_sm,
             entry_point: Some("cs_composite_3dgs_visbuf"),
             compilation_options: Default::default(),
             cache: None,
@@ -6008,7 +6048,7 @@ mod tests {
 
         let sm = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("exec_proj_3dgs"),
-            source: wgpu::ShaderSource::Wgsl(HYBRID_3DGS_COMPOSITE_WGSL.into()),
+            source: wgpu::ShaderSource::Wgsl(HYBRID_3DGS_PROJECT_WGSL.into()),
         });
         let bgl = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("exec_proj_3dgs_bgl"),
@@ -6402,6 +6442,295 @@ mod tests {
         assert!(
             max_diff < 1e-3,
             "Resident ForeplaySR ping-pong parity drifted: {max_diff}"
+        );
+    }
+
+    #[test]
+    fn gpu_visbuf_and_3dgs_validate_and_execute_under_strict_webgpu_default_limits() {
+        // 1. Static WGSL budget check across every shader module in `gpu_visbuf_3dgs_sr`.
+        for (name, src, expected) in [
+            ("GPU_VISBUF_CULL_WGSL", GPU_VISBUF_CULL_WGSL, 5usize),
+            ("GPU_VISBUF_RESOLVE_WGSL", GPU_VISBUF_RESOLVE_WGSL, 7usize),
+            (
+                "GPU_VISBUF_CULL_RESOLVE_WGSL",
+                GPU_VISBUF_CULL_RESOLVE_WGSL,
+                7usize,
+            ),
+            ("GPU_VISBUF_RASTER_WGSL", GPU_VISBUF_RASTER_WGSL, 5usize),
+            (
+                "WGSL_VISBUF_TO_RAYSHOUSE_SURFACE",
+                WGSL_VISBUF_TO_RAYSHOUSE_SURFACE,
+                6usize,
+            ),
+            ("HYBRID_3DGS_PROJECT_WGSL", HYBRID_3DGS_PROJECT_WGSL, 4usize),
+            (
+                "HYBRID_3DGS_COMPOSITE_WGSL",
+                HYBRID_3DGS_COMPOSITE_WGSL,
+                5usize,
+            ),
+            ("FOREPLAY_SR_WGSL", FOREPLAY_SR_WGSL, 7usize),
+        ] {
+            let storage_decls = src.matches("var<storage").count();
+            assert_eq!(
+                storage_decls, expected,
+                "{name} storage buffer count drifted ({storage_decls} != {expected})"
+            );
+            assert!(
+                storage_decls <= GPU_VISBUF_3DGS_MAX_STORAGE_BUFFERS_PER_STAGE as usize,
+                "{name} exceeds WebGPU core storage buffer limit ({storage_decls} > {GPU_VISBUF_3DGS_MAX_STORAGE_BUFFERS_PER_STAGE})"
+            );
+        }
+
+        // 2. Request a strict `wgpu::Limits::default()` device (`Features::empty()`,
+        //    `max_storage_buffers_per_shader_stage == 8`).
+        let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle());
+        let Ok(adapter) = pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
+            power_preference: wgpu::PowerPreference::HighPerformance,
+            compatible_surface: None,
+            force_fallback_adapter: false,
+            apply_limit_buckets: false,
+        })) else {
+            return;
+        };
+        let strict_limits = wgpu::Limits::default();
+        assert_eq!(strict_limits.max_storage_buffers_per_shader_stage, 8);
+        let (device, queue) = pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor {
+            label: Some("gpu_visbuf_3dgs_strict_webgpu_limits"),
+            required_features: wgpu::Features::empty(),
+            required_limits: strict_limits,
+            memory_hints: wgpu::MemoryHints::default(),
+            trace: wgpu::Trace::Off,
+            experimental_features: wgpu::ExperimentalFeatures::disabled(),
+        }))
+        .expect("strict wgpu::Limits::default() device creation should succeed");
+        assert_eq!(device.limits().max_storage_buffers_per_shader_stage, 8);
+
+        // 3. Validate all VisBuf + 3DGS + ForeplaySR pipelines with auto-layout and explicit
+        //    layouts under `ErrorFilter::Validation`.
+        let scope = device.push_error_scope(wgpu::ErrorFilter::Validation);
+        for (label, src, entry) in [
+            ("strict_cull", GPU_VISBUF_CULL_WGSL, "cs_cull_meshlets_hiz"),
+            (
+                "strict_resolve",
+                GPU_VISBUF_RESOLVE_WGSL,
+                "cs_resolve_visbuffer_pbr",
+            ),
+            (
+                "strict_bridge",
+                WGSL_VISBUF_TO_RAYSHOUSE_SURFACE,
+                "cs_visbuf_to_rayshouse_surface",
+            ),
+            (
+                "strict_3dgs_project",
+                HYBRID_3DGS_PROJECT_WGSL,
+                "cs_project_3dgs_splats",
+            ),
+            (
+                "strict_3dgs_composite",
+                HYBRID_3DGS_COMPOSITE_WGSL,
+                "cs_composite_3dgs_visbuf",
+            ),
+            ("strict_sr_taau", FOREPLAY_SR_WGSL, "cs_foreplay_sr_taau"),
+            ("strict_sr_rcas", FOREPLAY_SR_WGSL, "cs_foreplay_sr_rcas"),
+        ] {
+            let sm = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+                label: Some(label),
+                source: wgpu::ShaderSource::Wgsl(src.into()),
+            });
+            let _ = device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
+                label: Some(label),
+                layout: None,
+                module: &sm,
+                entry_point: Some(entry),
+                compilation_options: Default::default(),
+                cache: None,
+            });
+        }
+
+        // 4. Live execution of Cull + Hardware VisBuffer Raster + PBR/.fntc Resolve under strict
+        //    `wgpu::Limits::default()`.
+        let mut cam = PerspectiveCamera3D::new(Vec3::new(0.0, 0.0, 4.0), 60.0, 1.0);
+        cam.look_at(Vec3::ZERO, Vec3::Y);
+        let (verts, indices) = make_quad_mesh(0.0, 1.2);
+        let (meshlets, flat_indices) =
+            build_visbuf_meshlets(&verts, &indices, 0, 0, Mat4::IDENTITY);
+        let instances = [GpuVisBufInstance {
+            albedo_roughness: [0.25, 0.65, 0.9, 0.3],
+            emissive_metallic: [0.0, 0.0, 0.0, 0.2],
+            material_params: [0, 3, 0, 0],
+            ..Default::default()
+        }];
+        let prev_hiz = HiZPyramid::build_from_depth(&[1.0; 32 * 32], 32, 32);
+        let light_dir = Vec3::new(-0.3, -0.5, -0.8).normalize();
+        let mut dispatcher = HardwareVisBufferDispatcher::new(make_test_fntc_weights());
+        let _ = dispatcher
+            .render_visbuf_resident(
+                &device,
+                &queue,
+                32,
+                32,
+                &cam,
+                &prev_hiz,
+                &meshlets,
+                &verts,
+                &flat_indices,
+                &instances,
+                light_dir,
+                [1.0, 0.96, 0.9],
+                2.5,
+            )
+            .expect("resident visbuf execution under strict 8-storage limit");
+        let vis_out = dispatcher
+            .readback_resident_frame(&device, &queue)
+            .expect("resident visbuf readback under strict 8-storage limit");
+        assert!(vis_out.resolve_stats.pixels_shaded > 0);
+        assert!(
+            vis_out
+                .hdr_rgba
+                .iter()
+                .all(|p| p.iter().all(|c| c.is_finite())),
+            "VisBuf resolve produced non-finite HDR pixel under strict limits"
+        );
+        let vis_depths: Vec<f32> = vis_out.visbuf_texels.iter().map(|t| t.depth()).collect();
+
+        // 5. Live execution of 3DGS composite pass on the strict `wgpu::Limits::default()` device.
+        let splat = ProjectedSplat2D {
+            center_depth: [16.0, 16.0, 0.5, 0.25],
+            conic_radius: [0.16, 0.0, 0.16, 10.0],
+            color_opacity: [0.9, 0.3, 0.1, 0.75],
+            sigma2d_and_id: [6.25, 0.0, 6.25, 0.0],
+        };
+        let cpu_comp = composite_3dgs_over_visbuffer(
+            &[splat],
+            &vis_depths,
+            &vis_out.hdr_rgba,
+            32,
+            32,
+        );
+        let comp_sm = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+            label: Some("strict_3dgs_comp_exec"),
+            source: wgpu::ShaderSource::Wgsl(HYBRID_3DGS_COMPOSITE_WGSL.into()),
+        });
+        let comp_bgl = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some("strict_3dgs_comp_bgl"),
+            entries: &[
+                bgl_uniform(0, wgpu::ShaderStages::COMPUTE),
+                bgl_storage(1, wgpu::ShaderStages::COMPUTE, true),
+                bgl_storage(2, wgpu::ShaderStages::COMPUTE, true),
+                bgl_storage(3, wgpu::ShaderStages::COMPUTE, true),
+                bgl_storage(4, wgpu::ShaderStages::COMPUTE, false),
+                bgl_storage(5, wgpu::ShaderStages::COMPUTE, false),
+            ],
+        });
+        let comp_pl = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+            label: Some("strict_3dgs_comp_pl"),
+            bind_group_layouts: &[Some(&comp_bgl)],
+            immediate_size: 0,
+        });
+        let comp_pipe = device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
+            label: Some("strict_3dgs_comp_pipe"),
+            layout: Some(&comp_pl),
+            module: &comp_sm,
+            entry_point: Some("cs_composite_3dgs_visbuf"),
+            compilation_options: Default::default(),
+            cache: None,
+        });
+        let u_comp_buf = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: Some("strict_3dgs_u"),
+            contents: bytemuck::cast_slice(&[32u32, 32, 1, 0]),
+            usage: wgpu::BufferUsages::UNIFORM,
+        });
+        let splat_buf = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: Some("strict_3dgs_splats"),
+            contents: bytemuck::bytes_of(&splat),
+            usage: wgpu::BufferUsages::STORAGE,
+        });
+        let depth_buf = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: Some("strict_3dgs_depth"),
+            contents: bytemuck::cast_slice(&vis_depths),
+            usage: wgpu::BufferUsages::STORAGE,
+        });
+        let bg_buf = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: Some("strict_3dgs_bg"),
+            contents: bytemuck::cast_slice(&vis_out.hdr_rgba),
+            usage: wgpu::BufferUsages::STORAGE,
+        });
+        let hdr_bytes = (32 * 32 * std::mem::size_of::<[f32; 4]>()) as u64;
+        let out_buf = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("strict_3dgs_out"),
+            size: hdr_bytes,
+            usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_SRC,
+            mapped_at_creation: false,
+        });
+        let stats_buf = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: Some("strict_3dgs_stats"),
+            contents: bytemuck::cast_slice(&[0u32; 4]),
+            usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_SRC,
+        });
+        let comp_bg = device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("strict_3dgs_bg_bind"),
+            layout: &comp_bgl,
+            entries: &[
+                wgpu::BindGroupEntry {
+                    binding: 0,
+                    resource: u_comp_buf.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 1,
+                    resource: splat_buf.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 2,
+                    resource: depth_buf.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 3,
+                    resource: bg_buf.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 4,
+                    resource: out_buf.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 5,
+                    resource: stats_buf.as_entire_binding(),
+                },
+            ],
+        });
+        let staging_out = create_readback_buf(&device, "strict_3dgs_staging", hdr_bytes);
+        let mut enc = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
+            label: Some("strict_3dgs_enc"),
+        });
+        {
+            let mut pass = enc.begin_compute_pass(&wgpu::ComputePassDescriptor {
+                label: Some("strict_3dgs_pass"),
+                timestamp_writes: None,
+            });
+            pass.set_pipeline(&comp_pipe);
+            pass.set_bind_group(0, &comp_bg, &[]);
+            pass.dispatch_workgroups(4, 4, 1);
+        }
+        enc.copy_buffer_to_buffer(&out_buf, 0, &staging_out, 0, hdr_bytes);
+        queue.submit(Some(enc.finish()));
+        let raw = read_mapped_bytes(&device, &staging_out, hdr_bytes as usize)
+            .expect("3dgs composite readback");
+        let gpu_hdr: &[[f32; 4]] = bytemuck::cast_slice(&raw);
+        let mut max_diff = 0.0_f32;
+        for (g, c) in gpu_hdr.iter().zip(&cpu_comp.hdr_rgba) {
+            assert!(g.iter().all(|v| v.is_finite()));
+            for ch in 0..3 {
+                max_diff = max_diff.max((g[ch] - c[ch]).abs());
+            }
+        }
+        assert!(
+            max_diff < 1e-4,
+            "Strict-limits 3DGS GPU vs CPU composite mismatch: {max_diff}"
+        );
+
+        let err = pollster::block_on(scope.pop());
+        assert!(
+            err.is_none(),
+            "Strict wgpu::Limits::default() validation error: {err:?}"
         );
     }
 }
