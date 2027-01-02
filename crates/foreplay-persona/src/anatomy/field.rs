@@ -82,26 +82,36 @@ impl Grid {
     pub fn fill_with(&mut self, f: &(dyn Fn(Vec3) -> f32 + Sync)) {
         let [nx, ny, _] = self.dims;
         let slab = nx * ny;
+        if slab == 0 || self.values.is_empty() {
+            return;
+        }
+        let origin = self.origin;
+        let step_x = self.axes.x_axis * self.voxel;
+        let step_y = self.axes.y_axis * self.voxel;
+        let step_z = self.axes.z_axis * self.voxel;
         let threads = std::thread::available_parallelism().map_or(4, |n| n.get());
-        let mut values = std::mem::take(&mut self.values);
-        let chunk = values.len().div_ceil(threads * 8).div_ceil(slab).max(1) * slab;
-        let me = &*self;
-        let parts = std::sync::Mutex::new(values.chunks_mut(chunk).enumerate().collect::<Vec<_>>());
+        let chunk = self.values.len().div_ceil(threads * 8).div_ceil(slab).max(1) * slab;
+        let parts =
+            std::sync::Mutex::new(self.values.chunks_mut(chunk).enumerate().collect::<Vec<_>>());
         std::thread::scope(|s| {
             for _ in 0..threads {
                 s.spawn(|| loop {
                     let item = parts.lock().ok().and_then(|mut p| p.pop());
                     let Some((ci, part)) = item else { break };
-                    let base = ci * chunk;
-                    for (o, v) in part.iter_mut().enumerate() {
-                        let idx = base + o;
-                        let (k, j, i) = (idx / slab, (idx % slab) / nx, idx % nx);
-                        *v = f(me.world(i, j, k));
+                    let k0 = (ci * chunk) / slab;
+                    for (dk, slice_z) in part.chunks_mut(slab).enumerate() {
+                        let base_z = origin + step_z * (k0 + dk) as f32;
+                        for (j, row) in slice_z.chunks_mut(nx).enumerate() {
+                            let mut p = base_z + step_y * j as f32;
+                            for v in row {
+                                *v = f(p);
+                                p += step_x;
+                            }
+                        }
                     }
                 });
             }
         });
-        self.values = values;
     }
 }
 
@@ -154,23 +164,29 @@ fn closest_on_triangle(p: Vec3, a: Vec3, b: Vec3, c: Vec3) -> (Vec3, f32, f32, f
 /// foot cut above the ankle, a hand cut at the forearm with `y` across the
 /// palm).
 pub fn mesh_sdf(grid: &mut Grid, pos: &[Vec3], tris: &[[u32; 3]], band: f32) {
-    let vox = grid.voxel;
-    let to_local = |p: Vec3| grid.axes.transpose() * (p - grid.origin) / vox;
-    let lp: Vec<Vec3> = pos.iter().map(|&p| to_local(p)).collect();
-    let mut vn = vec![Vec3::ZERO; pos.len()];
-    for t in tris {
-        let (a, b, c) = (lp[t[0] as usize], lp[t[1] as usize], lp[t[2] as usize]);
-        let n = (b - a).cross(c - a);
-        for &i in t {
-            vn[i as usize] += n;
-        }
-    }
     let [nx, ny, nz] = grid.dims;
-    let bandv = band / vox;
-    let mut dist = vec![bandv; grid.values.len()];
+    let vox = grid.voxel;
+    if nx == 0 || ny == 0 || nz == 0 || !vox.is_finite() || vox <= 0.0 {
+        return;
+    }
+    let inv_vox = 1.0 / vox;
+    let axes_t = grid.axes.transpose();
+    let origin = grid.origin;
+    let lp: Vec<Vec3> = pos
+        .iter()
+        .map(|&p| (axes_t * (p - origin)) * inv_vox)
+        .collect();
+    let bandv = if band.is_finite() && band > 0.0 {
+        band * inv_vox
+    } else {
+        0.0
+    };
+    let mut dist_sq = vec![bandv * bandv; grid.values.len()];
     for t in tris {
         let (a, b, c) = (lp[t[0] as usize], lp[t[1] as usize], lp[t[2] as usize]);
-        let lo = (a.min(b).min(c) - Vec3::splat(bandv)).max(Vec3::ZERO).floor();
+        let lo = (a.min(b).min(c) - Vec3::splat(bandv))
+            .max(Vec3::ZERO)
+            .floor();
         let hi = (a.max(b).max(c) + Vec3::splat(bandv)).ceil();
         if hi.x < 0.0 || hi.y < 0.0 || hi.z < 0.0 {
             continue;
@@ -181,14 +197,16 @@ pub fn mesh_sdf(grid: &mut Grid, pos: &[Vec3], tris: &[[u32; 3]], band: f32) {
             (hi.z as usize).min(nz - 1),
         );
         for k in lo.z as usize..=k1 {
+            let k_off = k * ny;
             for j in lo.y as usize..=j1 {
+                let row_off = (k_off + j) * nx;
                 for i in lo.x as usize..=i1 {
                     let p = Vec3::new(i as f32, j as f32, k as f32);
                     let (q, ..) = closest_on_triangle(p, a, b, c);
-                    let d = (p - q).length();
-                    let at = (k * ny + j) * nx + i;
-                    if d < dist[at] {
-                        dist[at] = d;
+                    let d2 = (p - q).length_squared();
+                    let at = row_off + i;
+                    if d2 < dist_sq[at] {
+                        dist_sq[at] = d2;
                     }
                 }
             }
@@ -196,7 +214,10 @@ pub fn mesh_sdf(grid: &mut Grid, pos: &[Vec3], tris: &[[u32; 3]], band: f32) {
     }
     // Inside test: crossings of the column below each sample.
     let cell = 4.0_f32;
-    let (bx, bz) = ((nx as f32 / cell).ceil() as usize + 1, (nz as f32 / cell).ceil() as usize + 1);
+    let (bx, bz) = (
+        (nx as f32 / cell).ceil() as usize + 1,
+        (nz as f32 / cell).ceil() as usize + 1,
+    );
     let mut bins: Vec<Vec<u32>> = vec![Vec::new(); bx * bz];
     for (ti, t) in tris.iter().enumerate() {
         let (a, b, c) = (lp[t[0] as usize], lp[t[1] as usize], lp[t[2] as usize]);
@@ -241,7 +262,7 @@ pub fn mesh_sdf(grid: &mut Grid, pos: &[Vec3], tris: &[[u32; 3]], band: f32) {
                 }
                 let at = (k * ny + j) * nx + i;
                 let s = if below % 2 == 1 { -1.0 } else { 1.0 };
-                grid.values[at] = s * dist[at] * vox;
+                grid.values[at] = s * dist_sq[at].sqrt() * vox;
             }
         }
     }
