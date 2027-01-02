@@ -6,7 +6,20 @@
 
 use crate::KeyCode;
 use serde::{Deserialize, Serialize};
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, HashMap};
+
+/// Compact interned identifier for an action inside [`InputServer`].
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)]
+pub struct ActionId(pub u16);
+
+impl ActionId {
+    /// Dense array index corresponding to this action id.
+    #[inline]
+    #[must_use]
+    pub const fn index(self) -> usize {
+        self.0 as usize
+    }
+}
 
 /// Type alias for platform key code identifier.
 pub type KeyCodeId = KeyCode;
@@ -158,9 +171,17 @@ impl Default for ActionConfig {
 }
 
 /// Central registry mapping abstract action names to physical input triggers (Godot 4 `InputMap`).
-#[derive(Clone, PartialEq, Debug, Default, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub struct InputMap {
     actions: BTreeMap<String, ActionConfig>,
+    #[serde(skip)]
+    revision: u64,
+}
+
+impl PartialEq for InputMap {
+    fn eq(&self, other: &Self) -> bool {
+        self.actions == other.actions
+    }
 }
 
 impl InputMap {
@@ -253,12 +274,17 @@ impl InputMap {
 
     /// Add an action if it does not already exist.
     pub fn add_action(&mut self, action: impl Into<String>, deadzone: f32) {
-        self.actions
-            .entry(action.into())
-            .or_insert_with(|| ActionConfig {
+        let mut inserted = false;
+        self.actions.entry(action.into()).or_insert_with(|| {
+            inserted = true;
+            ActionConfig {
                 deadzone: deadzone.clamp(0.0, 1.0),
                 triggers: Vec::new(),
-            });
+            }
+        });
+        if inserted {
+            self.revision = self.revision.wrapping_add(1);
+        }
     }
 
     /// Check whether an action exists in the map.
@@ -269,13 +295,18 @@ impl InputMap {
 
     /// Erase an action from the map.
     pub fn erase_action(&mut self, action: &str) -> bool {
-        self.actions.remove(action).is_some()
+        let removed = self.actions.remove(action).is_some();
+        if removed {
+            self.revision = self.revision.wrapping_add(1);
+        }
+        removed
     }
 
     /// Add an input trigger to an action.
     pub fn action_add_trigger(&mut self, action: &str, trigger: InputTrigger) {
         if let Some(config) = self.actions.get_mut(action) {
             config.triggers.push(trigger);
+            self.revision = self.revision.wrapping_add(1);
         }
     }
 
@@ -295,6 +326,7 @@ impl InputMap {
     pub fn action_set_deadzone(&mut self, action: &str, deadzone: f32) {
         if let Some(config) = self.actions.get_mut(action) {
             config.deadzone = deadzone.clamp(0.0, 1.0);
+            self.revision = self.revision.wrapping_add(1);
         }
     }
 
@@ -437,6 +469,232 @@ pub enum InputEvent {
     },
 }
 
+const KEY_CODE_COUNT: usize = 51;
+const GAMEPAD_BTN_STD_COUNT: usize = 19;
+const GAMEPAD_AXIS_STD_COUNT: usize = 8;
+
+#[inline]
+const fn keycode_index(key: KeyCodeId) -> usize {
+    match key {
+        KeyCode::KeyA => 0,
+        KeyCode::KeyB => 1,
+        KeyCode::KeyC => 2,
+        KeyCode::KeyD => 3,
+        KeyCode::KeyE => 4,
+        KeyCode::KeyF => 5,
+        KeyCode::KeyG => 6,
+        KeyCode::KeyH => 7,
+        KeyCode::KeyI => 8,
+        KeyCode::KeyJ => 9,
+        KeyCode::KeyK => 10,
+        KeyCode::KeyL => 11,
+        KeyCode::KeyM => 12,
+        KeyCode::KeyN => 13,
+        KeyCode::KeyO => 14,
+        KeyCode::KeyP => 15,
+        KeyCode::KeyQ => 16,
+        KeyCode::KeyR => 17,
+        KeyCode::KeyS => 18,
+        KeyCode::KeyT => 19,
+        KeyCode::KeyU => 20,
+        KeyCode::KeyV => 21,
+        KeyCode::KeyW => 22,
+        KeyCode::KeyX => 23,
+        KeyCode::KeyY => 24,
+        KeyCode::KeyZ => 25,
+        KeyCode::Num0 => 26,
+        KeyCode::Num1 => 27,
+        KeyCode::Num2 => 28,
+        KeyCode::Num3 => 29,
+        KeyCode::Num4 => 30,
+        KeyCode::Num5 => 31,
+        KeyCode::Num6 => 32,
+        KeyCode::Num7 => 33,
+        KeyCode::Num8 => 34,
+        KeyCode::Num9 => 35,
+        KeyCode::Space => 36,
+        KeyCode::Enter => 37,
+        KeyCode::Escape => 38,
+        KeyCode::Tab => 39,
+        KeyCode::Backspace => 40,
+        KeyCode::ShiftLeft => 41,
+        KeyCode::ShiftRight => 42,
+        KeyCode::ControlLeft => 43,
+        KeyCode::ControlRight => 44,
+        KeyCode::AltLeft => 45,
+        KeyCode::AltRight => 46,
+        KeyCode::ArrowUp => 47,
+        KeyCode::ArrowDown => 48,
+        KeyCode::ArrowLeft => 49,
+        KeyCode::ArrowRight => 50,
+    }
+}
+
+#[inline]
+const fn mouse_std_index(button: MouseButtonId) -> Option<usize> {
+    match button {
+        MouseButtonId::Left => Some(0),
+        MouseButtonId::Right => Some(1),
+        MouseButtonId::Middle => Some(2),
+        MouseButtonId::Other(_) => None,
+    }
+}
+
+#[inline]
+const fn gamepad_btn_std_index(button: GamepadButtonId) -> Option<usize> {
+    match button {
+        GamepadButtonId::South => Some(0),
+        GamepadButtonId::East => Some(1),
+        GamepadButtonId::North => Some(2),
+        GamepadButtonId::West => Some(3),
+        GamepadButtonId::C => Some(4),
+        GamepadButtonId::Z => Some(5),
+        GamepadButtonId::LeftTrigger => Some(6),
+        GamepadButtonId::LeftTrigger2 => Some(7),
+        GamepadButtonId::RightTrigger => Some(8),
+        GamepadButtonId::RightTrigger2 => Some(9),
+        GamepadButtonId::Select => Some(10),
+        GamepadButtonId::Start => Some(11),
+        GamepadButtonId::Mode => Some(12),
+        GamepadButtonId::LeftThumb => Some(13),
+        GamepadButtonId::RightThumb => Some(14),
+        GamepadButtonId::DPadUp => Some(15),
+        GamepadButtonId::DPadDown => Some(16),
+        GamepadButtonId::DPadLeft => Some(17),
+        GamepadButtonId::DPadRight => Some(18),
+        GamepadButtonId::Unknown(_) => None,
+    }
+}
+
+#[inline]
+const fn gamepad_axis_std_index(axis: GamepadAxisId) -> Option<usize> {
+    match axis {
+        GamepadAxisId::LeftStickX => Some(0),
+        GamepadAxisId::LeftStickY => Some(1),
+        GamepadAxisId::LeftZ => Some(2),
+        GamepadAxisId::RightStickX => Some(3),
+        GamepadAxisId::RightStickY => Some(4),
+        GamepadAxisId::RightZ => Some(5),
+        GamepadAxisId::DPadX => Some(6),
+        GamepadAxisId::DPadY => Some(7),
+        GamepadAxisId::Unknown(_) => None,
+    }
+}
+
+/// Inline zero-allocation per-pad float storage for up to 4 concurrent pads (desktop + dual XR
+/// controllers), falling back to a tiny `Vec` if more than 4 distinct pad IDs are active.
+#[derive(Clone, Debug, Default)]
+struct PadValues {
+    inline: [(u32, f32); 4],
+    inline_len: u8,
+    overflow: Vec<(u32, f32)>,
+}
+
+impl PadValues {
+    #[inline]
+    fn set(&mut self, pad: u32, value: f32) -> bool {
+        let len = usize::from(self.inline_len);
+        for slot in &mut self.inline[..len] {
+            if slot.0 == pad {
+                if slot.1.to_bits() == value.to_bits() {
+                    return false;
+                }
+                slot.1 = value;
+                return true;
+            }
+        }
+        for slot in &mut self.overflow {
+            if slot.0 == pad {
+                if slot.1.to_bits() == value.to_bits() {
+                    return false;
+                }
+                slot.1 = value;
+                return true;
+            }
+        }
+        if value == 0.0 {
+            return false;
+        }
+        if len < self.inline.len() {
+            self.inline[len] = (pad, value);
+            self.inline_len += 1;
+        } else {
+            self.overflow.push((pad, value));
+        }
+        true
+    }
+
+    #[inline]
+    fn get(&self, pad: u32) -> f32 {
+        let len = usize::from(self.inline_len);
+        for &(p, v) in &self.inline[..len] {
+            if p == pad {
+                return v;
+            }
+        }
+        for &(p, v) in &self.overflow {
+            if p == pad {
+                return v;
+            }
+        }
+        0.0
+    }
+
+    #[inline]
+    fn max_positive(&self) -> f32 {
+        let mut max_s = 0.0_f32;
+        let len = usize::from(self.inline_len);
+        for &(_, v) in &self.inline[..len] {
+            if v > max_s {
+                max_s = v;
+            }
+        }
+        for &(_, v) in &self.overflow {
+            if v > max_s {
+                max_s = v;
+            }
+        }
+        max_s
+    }
+
+    #[inline]
+    fn max_projected(&self, dir_sign: f32) -> f32 {
+        let mut max_proj = 0.0_f32;
+        let len = usize::from(self.inline_len);
+        for &(_, v) in &self.inline[..len] {
+            let proj = v * dir_sign;
+            if proj > max_proj {
+                max_proj = proj;
+            }
+        }
+        for &(_, v) in &self.overflow {
+            let proj = v * dir_sign;
+            if proj > max_proj {
+                max_proj = proj;
+            }
+        }
+        max_proj
+    }
+}
+
+fn set_unknown_pad_value(
+    list: &mut Vec<(u32, PadValues)>,
+    raw_id: u32,
+    pad: u32,
+    value: f32,
+) -> bool {
+    if let Some((_, vals)) = list.iter_mut().find(|(id, _)| *id == raw_id) {
+        vals.set(pad, value)
+    } else if value == 0.0 {
+        false
+    } else {
+        let mut vals = PadValues::default();
+        let changed = vals.set(pad, value);
+        list.push((raw_id, vals));
+        changed
+    }
+}
+
 #[derive(Clone, Copy, PartialEq, Debug, Default)]
 struct ActionRuntimeState {
     strength: f32,
@@ -445,16 +703,46 @@ struct ActionRuntimeState {
     just_released: bool,
 }
 
+#[derive(Clone, Copy, Debug)]
+struct CompiledAction {
+    deadzone: f32,
+    trigger_start: usize,
+    trigger_len: usize,
+}
+
 /// Central frame-stateful input server managing action transitions and vector computation (Godot 4 `Input`).
+///
+/// Internally interns action names into dense [`ActionId`] slots with a flat reverse trigger index
+/// and dirty-action bitset so steady-state `feed_event` and batched XR sync run with zero heap
+/// allocations and O(affected actions) work.
 #[derive(Clone, Debug)]
 pub struct InputServer {
     map: InputMap,
-    action_states: BTreeMap<String, ActionRuntimeState>,
-    // Raw state caches
-    pressed_keys: BTreeSet<KeyCodeId>,
-    pressed_mouse_buttons: BTreeSet<MouseButtonId>,
-    gamepad_buttons: BTreeMap<(u32, GamepadButtonId), f32>,
-    gamepad_axes: BTreeMap<(u32, GamepadAxisId), f32>,
+    synced_map_revision: u64,
+    action_ids: HashMap<String, ActionId>,
+    action_names: Vec<String>,
+    action_states: Vec<ActionRuntimeState>,
+    compiled_actions: Vec<CompiledAction>,
+    compiled_triggers: Vec<InputTrigger>,
+    reverse_pool: Vec<ActionId>,
+    key_ranges: [(usize, usize); KEY_CODE_COUNT],
+    modifier_range: (usize, usize),
+    mouse_std_ranges: [(usize, usize); 3],
+    mouse_other_ranges: HashMap<u16, (usize, usize)>,
+    gamepad_btn_std_ranges: [(usize, usize); GAMEPAD_BTN_STD_COUNT],
+    gamepad_btn_unknown_ranges: HashMap<u32, (usize, usize)>,
+    gamepad_axis_std_ranges: [(usize, usize); GAMEPAD_AXIS_STD_COUNT],
+    gamepad_axis_unknown_ranges: HashMap<u32, (usize, usize)>,
+    dirty_words: Vec<u64>,
+    any_dirty: bool,
+    // Zero-allocation raw state caches
+    pressed_keys_mask: u64,
+    pressed_mouse_std_mask: u8,
+    pressed_mouse_other: Vec<u16>,
+    gamepad_buttons_std: [PadValues; GAMEPAD_BTN_STD_COUNT],
+    gamepad_buttons_unknown: Vec<(u32, PadValues)>,
+    gamepad_axes_std: [PadValues; GAMEPAD_AXIS_STD_COUNT],
+    gamepad_axes_unknown: Vec<(u32, PadValues)>,
     ctrl_down: bool,
     shift_down: bool,
     alt_down: bool,
@@ -471,19 +759,40 @@ impl InputServer {
     /// Initialize input server with the given input map.
     #[must_use]
     pub fn new(map: InputMap) -> Self {
+        let initial_rev = map.revision.wrapping_sub(1);
         let mut server = Self {
             map,
-            action_states: BTreeMap::new(),
-            pressed_keys: BTreeSet::new(),
-            pressed_mouse_buttons: BTreeSet::new(),
-            gamepad_buttons: BTreeMap::new(),
-            gamepad_axes: BTreeMap::new(),
+            synced_map_revision: initial_rev,
+            action_ids: HashMap::new(),
+            action_names: Vec::new(),
+            action_states: Vec::new(),
+            compiled_actions: Vec::new(),
+            compiled_triggers: Vec::new(),
+            reverse_pool: Vec::new(),
+            key_ranges: [(0, 0); KEY_CODE_COUNT],
+            modifier_range: (0, 0),
+            mouse_std_ranges: [(0, 0); 3],
+            mouse_other_ranges: HashMap::new(),
+            gamepad_btn_std_ranges: [(0, 0); GAMEPAD_BTN_STD_COUNT],
+            gamepad_btn_unknown_ranges: HashMap::new(),
+            gamepad_axis_std_ranges: [(0, 0); GAMEPAD_AXIS_STD_COUNT],
+            gamepad_axis_unknown_ranges: HashMap::new(),
+            dirty_words: Vec::new(),
+            any_dirty: false,
+            pressed_keys_mask: 0,
+            pressed_mouse_std_mask: 0,
+            pressed_mouse_other: Vec::new(),
+            gamepad_buttons_std: std::array::from_fn(|_| PadValues::default()),
+            gamepad_buttons_unknown: Vec::new(),
+            gamepad_axes_std: std::array::from_fn(|_| PadValues::default()),
+            gamepad_axes_unknown: Vec::new(),
             ctrl_down: false,
             shift_down: false,
             alt_down: false,
             meta_down: false,
         };
-        server.recalculate_all_actions();
+        server.rebuild_index();
+        server.flush_dirty_actions();
         server
     }
 
@@ -498,18 +807,236 @@ impl InputServer {
         &mut self.map
     }
 
+    /// Resolve an action name to its compact [`ActionId`] for zero-hash indexed queries.
+    #[inline]
+    #[must_use]
+    pub fn resolve_action(&self, action: &str) -> Option<ActionId> {
+        self.action_ids.get(action).copied()
+    }
+
     /// Begin a new engine frame.
     ///
     /// Clears single-frame transition flags (`just_pressed` and `just_released`).
     pub fn begin_frame(&mut self) {
-        for state in self.action_states.values_mut() {
+        if self.synced_map_revision != self.map.revision {
+            self.rebuild_index();
+        }
+        for state in &mut self.action_states {
             state.just_pressed = false;
             state.just_released = false;
         }
     }
 
-    /// Feed a raw hardware input event into the server and update affected actions.
+    /// Feed a raw hardware input event into the server and immediately update affected actions.
     pub fn feed_event(&mut self, event: InputEvent) {
+        self.apply_event_internal(event, false);
+    }
+
+    /// Feed a raw hardware input event into the server, deferring action recomputation until
+    /// [`Self::flush_batched_events`] is called (ideal for multi-binding per-frame XR/HID sync).
+    #[inline]
+    pub fn feed_event_batched(&mut self, event: InputEvent) {
+        self.apply_event_internal(event, true);
+    }
+
+    /// Recompute every action affected by prior [`Self::feed_event_batched`] calls in a single
+    /// cache-friendly pass with zero heap allocations.
+    #[inline]
+    pub fn flush_batched_events(&mut self) {
+        if self.synced_map_revision != self.map.revision {
+            self.rebuild_index();
+        }
+        if self.any_dirty {
+            self.flush_dirty_actions();
+        }
+    }
+
+    fn rebuild_index(&mut self) {
+        let mut prev_states: HashMap<String, ActionRuntimeState> =
+            HashMap::with_capacity(self.action_names.len());
+        for (name, state) in self.action_names.drain(..).zip(self.action_states.drain(..)) {
+            prev_states.insert(name, state);
+        }
+
+        let count = self.map.actions.len().min(u16::MAX as usize);
+        self.action_ids.clear();
+        self.action_ids.reserve(count);
+        self.action_names.reserve(count);
+        self.action_states.reserve(count);
+        self.compiled_actions.clear();
+        self.compiled_actions.reserve(count);
+        self.compiled_triggers.clear();
+
+        let mut key_buckets: [Vec<ActionId>; KEY_CODE_COUNT] = std::array::from_fn(|_| Vec::new());
+        let mut modifier_bucket: Vec<ActionId> = Vec::new();
+        let mut mouse_std_buckets: [Vec<ActionId>; 3] = std::array::from_fn(|_| Vec::new());
+        let mut mouse_other_buckets: HashMap<u16, Vec<ActionId>> = HashMap::new();
+        let mut pad_btn_std_buckets: [Vec<ActionId>; GAMEPAD_BTN_STD_COUNT] =
+            std::array::from_fn(|_| Vec::new());
+        let mut pad_btn_unknown_buckets: HashMap<u32, Vec<ActionId>> = HashMap::new();
+        let mut pad_axis_std_buckets: [Vec<ActionId>; GAMEPAD_AXIS_STD_COUNT] =
+            std::array::from_fn(|_| Vec::new());
+        let mut pad_axis_unknown_buckets: HashMap<u32, Vec<ActionId>> = HashMap::new();
+
+        for (idx, (action_name, config)) in self.map.actions.iter().take(count).enumerate() {
+            let id = ActionId(idx as u16);
+            self.action_ids.insert(action_name.clone(), id);
+            self.action_names.push(action_name.clone());
+            self.action_states
+                .push(prev_states.remove(action_name).unwrap_or_default());
+
+            let trigger_start = self.compiled_triggers.len();
+            for trigger in &config.triggers {
+                self.compiled_triggers.push(trigger.clone());
+                match *trigger {
+                    InputTrigger::Key {
+                        key,
+                        ctrl,
+                        shift,
+                        alt,
+                        meta,
+                    } => {
+                        key_buckets[keycode_index(key)].push(id);
+                        if ctrl || shift || alt || meta {
+                            modifier_bucket.push(id);
+                        }
+                    }
+                    InputTrigger::MouseButton(button) => {
+                        if let Some(m_idx) = mouse_std_index(button) {
+                            mouse_std_buckets[m_idx].push(id);
+                        } else if let MouseButtonId::Other(other) = button {
+                            mouse_other_buckets.entry(other).or_default().push(id);
+                        }
+                    }
+                    InputTrigger::GamepadButton { button, .. } => {
+                        if let Some(b_idx) = gamepad_btn_std_index(button) {
+                            pad_btn_std_buckets[b_idx].push(id);
+                        } else if let GamepadButtonId::Unknown(raw) = button {
+                            pad_btn_unknown_buckets.entry(raw).or_default().push(id);
+                        }
+                    }
+                    InputTrigger::GamepadAxis { axis, .. } => {
+                        if let Some(a_idx) = gamepad_axis_std_index(axis) {
+                            pad_axis_std_buckets[a_idx].push(id);
+                        } else if let GamepadAxisId::Unknown(raw) = axis {
+                            pad_axis_unknown_buckets.entry(raw).or_default().push(id);
+                        }
+                    }
+                }
+            }
+            let trigger_len = self.compiled_triggers.len() - trigger_start;
+            self.compiled_actions.push(CompiledAction {
+                deadzone: config.deadzone,
+                trigger_start,
+                trigger_len,
+            });
+        }
+
+        self.reverse_pool.clear();
+        let append_bucket = |pool: &mut Vec<ActionId>, mut bucket: Vec<ActionId>| -> (usize, usize) {
+            if bucket.is_empty() {
+                return (0, 0);
+            }
+            bucket.sort_unstable();
+            bucket.dedup();
+            let start = pool.len();
+            pool.extend_from_slice(&bucket);
+            (start, pool.len())
+        };
+
+        for (i, bucket) in key_buckets.into_iter().enumerate() {
+            self.key_ranges[i] = append_bucket(&mut self.reverse_pool, bucket);
+        }
+        self.modifier_range = append_bucket(&mut self.reverse_pool, modifier_bucket);
+
+        for (i, bucket) in mouse_std_buckets.into_iter().enumerate() {
+            self.mouse_std_ranges[i] = append_bucket(&mut self.reverse_pool, bucket);
+        }
+        self.mouse_other_ranges.clear();
+        for (other, bucket) in mouse_other_buckets {
+            let range = append_bucket(&mut self.reverse_pool, bucket);
+            self.mouse_other_ranges.insert(other, range);
+        }
+
+        for (i, bucket) in pad_btn_std_buckets.into_iter().enumerate() {
+            self.gamepad_btn_std_ranges[i] = append_bucket(&mut self.reverse_pool, bucket);
+        }
+        self.gamepad_btn_unknown_ranges.clear();
+        for (raw, bucket) in pad_btn_unknown_buckets {
+            let range = append_bucket(&mut self.reverse_pool, bucket);
+            self.gamepad_btn_unknown_ranges.insert(raw, range);
+        }
+
+        for (i, bucket) in pad_axis_std_buckets.into_iter().enumerate() {
+            self.gamepad_axis_std_ranges[i] = append_bucket(&mut self.reverse_pool, bucket);
+        }
+        self.gamepad_axis_unknown_ranges.clear();
+        for (raw, bucket) in pad_axis_unknown_buckets {
+            let range = append_bucket(&mut self.reverse_pool, bucket);
+            self.gamepad_axis_unknown_ranges.insert(raw, range);
+        }
+
+        let words = self.action_states.len().div_ceil(64);
+        self.dirty_words.clear();
+        self.dirty_words.resize(words, 0);
+        for idx in 0..self.action_states.len() {
+            self.dirty_words[idx >> 6] |= 1u64 << (idx & 63);
+        }
+        self.any_dirty = !self.action_states.is_empty();
+        self.synced_map_revision = self.map.revision;
+    }
+
+    #[inline]
+    fn mark_range_dirty(&mut self, range: (usize, usize)) {
+        let (start, end) = range;
+        if start >= end {
+            return;
+        }
+        self.any_dirty = true;
+        for i in start..end {
+            let idx = self.reverse_pool[i].index();
+            self.dirty_words[idx >> 6] |= 1u64 << (idx & 63);
+        }
+    }
+
+    #[inline]
+    fn recalculate_range_now(&mut self, range: (usize, usize)) {
+        let (start, end) = range;
+        for i in start..end {
+            let id = self.reverse_pool[i];
+            self.recalculate_action(id);
+        }
+    }
+
+    fn flush_dirty_actions(&mut self) {
+        for word_idx in 0..self.dirty_words.len() {
+            let mut bits = self.dirty_words[word_idx];
+            if bits == 0 {
+                continue;
+            }
+            self.dirty_words[word_idx] = 0;
+            let base = word_idx << 6;
+            while bits != 0 {
+                let tz = bits.trailing_zeros() as usize;
+                bits &= bits - 1;
+                let action_idx = base + tz;
+                if action_idx < self.action_states.len() {
+                    self.recalculate_action(ActionId(action_idx as u16));
+                }
+            }
+        }
+        self.any_dirty = false;
+    }
+
+    #[inline]
+    fn apply_event_internal(&mut self, event: InputEvent, defer_recompute: bool) {
+        if matches!(event, InputEvent::MouseMotion { .. }) {
+            return;
+        }
+        if self.synced_map_revision != self.map.revision {
+            self.rebuild_index();
+        }
+
         match event {
             InputEvent::Key {
                 key,
@@ -519,22 +1046,90 @@ impl InputServer {
                 alt,
                 meta,
             } => {
+                let mods_changed = (ctrl != self.ctrl_down)
+                    || (shift != self.shift_down)
+                    || (alt != self.alt_down)
+                    || (meta != self.meta_down);
                 self.ctrl_down = ctrl;
                 self.shift_down = shift;
                 self.alt_down = alt;
                 self.meta_down = meta;
 
+                let k_idx = keycode_index(key);
+                let bit = 1u64 << k_idx;
+                let was_pressed = (self.pressed_keys_mask & bit) != 0;
                 if pressed {
-                    self.pressed_keys.insert(key);
+                    self.pressed_keys_mask |= bit;
                 } else {
-                    self.pressed_keys.remove(&key);
+                    self.pressed_keys_mask &= !bit;
+                }
+                let key_changed = was_pressed != pressed;
+
+                if !key_changed && !mods_changed && !self.any_dirty {
+                    return;
+                }
+                if defer_recompute || self.any_dirty || (key_changed && mods_changed) {
+                    if key_changed {
+                        self.mark_range_dirty(self.key_ranges[k_idx]);
+                    }
+                    if mods_changed {
+                        self.mark_range_dirty(self.modifier_range);
+                    }
+                    if !defer_recompute {
+                        self.flush_dirty_actions();
+                    }
+                } else if key_changed {
+                    self.recalculate_range_now(self.key_ranges[k_idx]);
+                } else {
+                    self.recalculate_range_now(self.modifier_range);
                 }
             }
             InputEvent::MouseButton { button, pressed } => {
-                if pressed {
-                    self.pressed_mouse_buttons.insert(button);
+                let (changed, range) = if let Some(m_idx) = mouse_std_index(button) {
+                    let bit = 1u8 << m_idx;
+                    let was = (self.pressed_mouse_std_mask & bit) != 0;
+                    if pressed {
+                        self.pressed_mouse_std_mask |= bit;
+                    } else {
+                        self.pressed_mouse_std_mask &= !bit;
+                    }
+                    (was != pressed, self.mouse_std_ranges[m_idx])
+                } else if let MouseButtonId::Other(other) = button {
+                    let changed = if pressed {
+                        if self.pressed_mouse_other.contains(&other) {
+                            false
+                        } else {
+                            self.pressed_mouse_other.push(other);
+                            true
+                        }
+                    } else if let Some(pos) =
+                        self.pressed_mouse_other.iter().position(|&b| b == other)
+                    {
+                        self.pressed_mouse_other.swap_remove(pos);
+                        true
+                    } else {
+                        false
+                    };
+                    (
+                        changed,
+                        self.mouse_other_ranges.get(&other).copied().unwrap_or((0, 0)),
+                    )
                 } else {
-                    self.pressed_mouse_buttons.remove(&button);
+                    (false, (0, 0))
+                };
+
+                if !changed && !self.any_dirty {
+                    return;
+                }
+                if defer_recompute || self.any_dirty {
+                    if changed {
+                        self.mark_range_dirty(range);
+                    }
+                    if !defer_recompute {
+                        self.flush_dirty_actions();
+                    }
+                } else {
+                    self.recalculate_range_now(range);
                 }
             }
             InputEvent::MouseMotion { .. } => {}
@@ -545,7 +1140,7 @@ impl InputServer {
                 strength,
             } => {
                 let st = if pressed {
-                    if strength > 0.0 {
+                    if strength.is_finite() && strength > 0.0 {
                         strength.clamp(0.0, 1.0)
                     } else {
                         1.0
@@ -553,50 +1148,115 @@ impl InputServer {
                 } else {
                     0.0
                 };
-                self.gamepad_buttons.insert((pad, button), st);
-            }
-            InputEvent::GamepadAxis { pad, axis, value } => {
-                self.gamepad_axes
-                    .insert((pad, axis), value.clamp(-1.0, 1.0));
-            }
-        }
+                let (changed, range) = if let Some(b_idx) = gamepad_btn_std_index(button) {
+                    (
+                        self.gamepad_buttons_std[b_idx].set(pad, st),
+                        self.gamepad_btn_std_ranges[b_idx],
+                    )
+                } else if let GamepadButtonId::Unknown(raw) = button {
+                    let changed = set_unknown_pad_value(&mut self.gamepad_buttons_unknown, raw, pad, st);
+                    (
+                        changed,
+                        self.gamepad_btn_unknown_ranges
+                            .get(&raw)
+                            .copied()
+                            .unwrap_or((0, 0)),
+                    )
+                } else {
+                    (false, (0, 0))
+                };
 
-        self.recalculate_all_actions();
-    }
-
-    fn recalculate_all_actions(&mut self) {
-        for (action_name, config) in &self.map.actions {
-            let mut max_strength = 0.0_f32;
-
-            for trigger in &config.triggers {
-                let s = self.evaluate_trigger_strength(trigger);
-                if s > max_strength {
-                    max_strength = s;
+                if !changed && !self.any_dirty {
+                    return;
+                }
+                if defer_recompute || self.any_dirty {
+                    if changed {
+                        self.mark_range_dirty(range);
+                    }
+                    if !defer_recompute {
+                        self.flush_dirty_actions();
+                    }
+                } else {
+                    self.recalculate_range_now(range);
                 }
             }
+            InputEvent::GamepadAxis { pad, axis, value } => {
+                let clean = if value.is_finite() {
+                    value.clamp(-1.0, 1.0)
+                } else {
+                    0.0
+                };
+                let (changed, range) = if let Some(a_idx) = gamepad_axis_std_index(axis) {
+                    (
+                        self.gamepad_axes_std[a_idx].set(pad, clean),
+                        self.gamepad_axis_std_ranges[a_idx],
+                    )
+                } else if let GamepadAxisId::Unknown(raw) = axis {
+                    let changed = set_unknown_pad_value(&mut self.gamepad_axes_unknown, raw, pad, clean);
+                    (
+                        changed,
+                        self.gamepad_axis_unknown_ranges
+                            .get(&raw)
+                            .copied()
+                            .unwrap_or((0, 0)),
+                    )
+                } else {
+                    (false, (0, 0))
+                };
 
-            let effective_strength = if max_strength >= config.deadzone {
-                max_strength
-            } else {
-                0.0
-            };
-
-            let is_now_pressed = effective_strength > 0.0;
-            let current_entry = self.action_states.entry(action_name.clone()).or_default();
-
-            if is_now_pressed && !current_entry.is_pressed {
-                current_entry.just_pressed = true;
-            } else if !is_now_pressed && current_entry.is_pressed {
-                current_entry.just_released = true;
+                if !changed && !self.any_dirty {
+                    return;
+                }
+                if defer_recompute || self.any_dirty {
+                    if changed {
+                        self.mark_range_dirty(range);
+                    }
+                    if !defer_recompute {
+                        self.flush_dirty_actions();
+                    }
+                } else {
+                    self.recalculate_range_now(range);
+                }
             }
-
-            current_entry.is_pressed = is_now_pressed;
-            current_entry.strength = effective_strength;
         }
     }
 
+    #[inline]
+    fn recalculate_action(&mut self, id: ActionId) {
+        let idx = id.index();
+        let compiled = self.compiled_actions[idx];
+        let mut max_strength = 0.0_f32;
+
+        let end = compiled.trigger_start + compiled.trigger_len;
+        for t_idx in compiled.trigger_start..end {
+            let s = self.evaluate_trigger_strength(&self.compiled_triggers[t_idx]);
+            if s > max_strength {
+                max_strength = s;
+            }
+        }
+
+        let effective_strength = if max_strength >= compiled.deadzone {
+            max_strength
+        } else {
+            0.0
+        };
+
+        let is_now_pressed = effective_strength > 0.0;
+        let current_entry = &mut self.action_states[idx];
+
+        if is_now_pressed && !current_entry.is_pressed {
+            current_entry.just_pressed = true;
+        } else if !is_now_pressed && current_entry.is_pressed {
+            current_entry.just_released = true;
+        }
+
+        current_entry.is_pressed = is_now_pressed;
+        current_entry.strength = effective_strength;
+    }
+
+    #[inline]
     fn evaluate_trigger_strength(&self, trigger: &InputTrigger) -> f32 {
-        match trigger {
+        match *trigger {
             InputTrigger::Key {
                 key,
                 ctrl,
@@ -604,44 +1264,44 @@ impl InputServer {
                 alt,
                 meta,
             } => {
-                if !self.pressed_keys.contains(key) {
+                if (self.pressed_keys_mask & (1u64 << keycode_index(key))) == 0 {
                     return 0.0;
                 }
-                if *ctrl && !self.ctrl_down {
-                    return 0.0;
-                }
-                if *shift && !self.shift_down {
-                    return 0.0;
-                }
-                if *alt && !self.alt_down {
-                    return 0.0;
-                }
-                if *meta && !self.meta_down {
+                if (ctrl && !self.ctrl_down)
+                    || (shift && !self.shift_down)
+                    || (alt && !self.alt_down)
+                    || (meta && !self.meta_down)
+                {
                     return 0.0;
                 }
                 1.0
             }
             InputTrigger::MouseButton(button) => {
-                if self.pressed_mouse_buttons.contains(button) {
-                    1.0
+                let pressed = if let Some(m_idx) = mouse_std_index(button) {
+                    (self.pressed_mouse_std_mask & (1u8 << m_idx)) != 0
+                } else if let MouseButtonId::Other(other) = button {
+                    self.pressed_mouse_other.contains(&other)
                 } else {
-                    0.0
-                }
+                    false
+                };
+                if pressed { 1.0 } else { 0.0 }
             }
             InputTrigger::GamepadButton { pad, button } => {
-                if let Some(p) = pad {
-                    self.gamepad_buttons
-                        .get(&(*p, *button))
-                        .copied()
-                        .unwrap_or(0.0)
+                let values = if let Some(b_idx) = gamepad_btn_std_index(button) {
+                    &self.gamepad_buttons_std[b_idx]
+                } else if let GamepadButtonId::Unknown(raw) = button {
+                    let Some((_, vals)) = self.gamepad_buttons_unknown.iter().find(|(id, _)| *id == raw)
+                    else {
+                        return 0.0;
+                    };
+                    vals
                 } else {
-                    let mut max_s = 0.0_f32;
-                    for ((_, b), &s) in &self.gamepad_buttons {
-                        if b == button && s > max_s {
-                            max_s = s;
-                        }
-                    }
-                    max_s
+                    return 0.0;
+                };
+                if let Some(p) = pad {
+                    values.get(p)
+                } else {
+                    values.max_positive()
                 }
             }
             InputTrigger::GamepadAxis {
@@ -649,23 +1309,23 @@ impl InputServer {
                 axis,
                 direction,
             } => {
-                let dir_sign = if *direction >= 0.0 { 1.0 } else { -1.0 };
-                let val = if let Some(p) = pad {
-                    self.gamepad_axes.get(&(*p, *axis)).copied().unwrap_or(0.0)
+                let dir_sign = if direction >= 0.0 { 1.0 } else { -1.0 };
+                let values = if let Some(a_idx) = gamepad_axis_std_index(axis) {
+                    &self.gamepad_axes_std[a_idx]
+                } else if let GamepadAxisId::Unknown(raw) = axis {
+                    let Some((_, vals)) = self.gamepad_axes_unknown.iter().find(|(id, _)| *id == raw)
+                    else {
+                        return 0.0;
+                    };
+                    vals
                 } else {
-                    let mut max_val = 0.0_f32;
-                    for ((_, a), &v) in &self.gamepad_axes {
-                        if a == axis {
-                            let projected = v * dir_sign;
-                            if projected > max_val {
-                                max_val = projected;
-                            }
-                        }
-                    }
-                    max_val * dir_sign
+                    return 0.0;
                 };
-
-                let deflection = val * dir_sign;
+                let deflection = if let Some(p) = pad {
+                    values.get(p) * dir_sign
+                } else {
+                    values.max_projected(dir_sign)
+                };
                 if deflection > 0.0 {
                     deflection.clamp(0.0, 1.0)
                 } else {
@@ -675,32 +1335,72 @@ impl InputServer {
         }
     }
 
-    /// Returns `true` if the action is currently pressed.
+    /// Returns `true` if the interned action is currently pressed.
+    #[inline]
     #[must_use]
-    pub fn is_action_pressed(&self, action: &str) -> bool {
-        self.action_states.get(action).is_some_and(|s| s.is_pressed)
+    pub fn is_action_id_pressed(&self, id: ActionId) -> bool {
+        self.action_states
+            .get(id.index())
+            .is_some_and(|s| s.is_pressed)
     }
 
-    /// Returns `true` only on the frame step the action was initially pressed.
+    /// Returns `true` only on the frame step the interned action was initially pressed.
+    #[inline]
     #[must_use]
-    pub fn is_action_just_pressed(&self, action: &str) -> bool {
+    pub fn is_action_id_just_pressed(&self, id: ActionId) -> bool {
         self.action_states
-            .get(action)
+            .get(id.index())
             .is_some_and(|s| s.just_pressed)
     }
 
-    /// Returns `true` only on the frame step the action was released.
+    /// Returns `true` only on the frame step the interned action was released.
+    #[inline]
     #[must_use]
-    pub fn is_action_just_released(&self, action: &str) -> bool {
+    pub fn is_action_id_just_released(&self, id: ActionId) -> bool {
         self.action_states
-            .get(action)
+            .get(id.index())
             .is_some_and(|s| s.just_released)
     }
 
+    /// Returns interned action strength in range `0.0..=1.0`.
+    #[inline]
+    #[must_use]
+    pub fn get_action_id_strength(&self, id: ActionId) -> f32 {
+        self.action_states
+            .get(id.index())
+            .map_or(0.0, |s| s.strength)
+    }
+
+    /// Returns `true` if the action is currently pressed.
+    #[inline]
+    #[must_use]
+    pub fn is_action_pressed(&self, action: &str) -> bool {
+        self.resolve_action(action)
+            .is_some_and(|id| self.is_action_id_pressed(id))
+    }
+
+    /// Returns `true` only on the frame step the action was initially pressed.
+    #[inline]
+    #[must_use]
+    pub fn is_action_just_pressed(&self, action: &str) -> bool {
+        self.resolve_action(action)
+            .is_some_and(|id| self.is_action_id_just_pressed(id))
+    }
+
+    /// Returns `true` only on the frame step the action was released.
+    #[inline]
+    #[must_use]
+    pub fn is_action_just_released(&self, action: &str) -> bool {
+        self.resolve_action(action)
+            .is_some_and(|id| self.is_action_id_just_released(id))
+    }
+
     /// Returns action strength in range `0.0..=1.0`.
+    #[inline]
     #[must_use]
     pub fn get_action_strength(&self, action: &str) -> f32 {
-        self.action_states.get(action).map_or(0.0, |s| s.strength)
+        self.resolve_action(action)
+            .map_or(0.0, |id| self.get_action_id_strength(id))
     }
 
     /// Computes 1D axis deflection (`positive_action_strength - negative_action_strength`).
@@ -1006,5 +1706,72 @@ mod tests {
         });
         assert!(server.is_action_pressed("fire"));
         assert!((server.get_action_strength("fire") - 0.9).abs() < 1e-4);
+    }
+
+    #[test]
+    fn test_input_server_map_mut_sync_action_id_and_batched_parity() {
+        let mut map = InputMap::with_godot_defaults();
+        map.add_action("boost", 0.4);
+        map.action_add_trigger(
+            "boost",
+            InputTrigger::gamepad_button(Some(1), GamepadButtonId::RightTrigger),
+        );
+        let mut server = InputServer::new(map);
+
+        let boost_id = server.resolve_action("boost").expect("interned action id");
+        assert!(!server.is_action_id_pressed(boost_id));
+
+        // MouseMotion must be a pure no-op on action state
+        for i in 0..500 {
+            server.feed_event(InputEvent::MouseMotion {
+                delta: [i as f32 * 0.1, -0.5],
+                position: [100.0, 200.0],
+            });
+        }
+        assert!(!server.is_action_id_pressed(boost_id));
+
+        // Batched sync: multiple events flushed once
+        server.begin_frame();
+        server.feed_event_batched(InputEvent::GamepadButton {
+            pad: 1,
+            button: GamepadButtonId::RightTrigger,
+            pressed: true,
+            strength: 0.75,
+        });
+        server.feed_event_batched(InputEvent::GamepadAxis {
+            pad: 0,
+            axis: GamepadAxisId::LeftStickX,
+            value: 0.85,
+        });
+        server.flush_batched_events();
+        assert!(server.is_action_id_pressed(boost_id));
+        assert!(server.is_action_id_just_pressed(boost_id));
+        assert!((server.get_action_id_strength(boost_id) - 0.75).abs() < 1e-6);
+        assert!(server.is_action_pressed("ui_right"));
+        assert!(server.is_action_just_pressed("ui_right"));
+
+        // Dynamic map_mut mutation (deadzone raised above 0.75 + new action added)
+        server.begin_frame();
+        server.map_mut().action_set_deadzone("boost", 0.9);
+        server.map_mut().add_action("dash", 0.2);
+        server
+            .map_mut()
+            .action_add_trigger("dash", InputTrigger::key(KeyCode::ShiftLeft));
+        server.feed_event(InputEvent::Key {
+            key: KeyCode::ShiftLeft,
+            pressed: true,
+            ctrl: false,
+            shift: true,
+            alt: false,
+            meta: false,
+        });
+        let dash_id = server.resolve_action("dash").expect("new action indexed");
+        assert!(server.is_action_id_pressed(dash_id));
+        assert!(server.is_action_id_just_pressed(dash_id));
+        assert!(
+            !server.is_action_pressed("boost"),
+            "raised deadzone must drop boost below threshold"
+        );
+        assert!(server.is_action_just_released("boost"));
     }
 }

@@ -6,8 +6,15 @@
 //! handheld, and WebGPU hosts — with zero `unsafe` code and zero per-frame heap allocations
 //! on hot paths.
 
-use crate::HostTarget;
+use crate::{HostTarget, MAX_RING_CAPACITY};
 use thiserror::Error;
+
+fn clamp_ring_capacity(capacity: usize) -> usize {
+    capacity
+        .clamp(8, MAX_RING_CAPACITY)
+        .checked_next_power_of_two()
+        .unwrap_or(MAX_RING_CAPACITY)
+}
 
 /// SexOS GPUDirect BAR1 page granularity (64 KiB).
 pub const GPUDIRECT_PAGE_BYTES: u64 = 65_536;
@@ -242,10 +249,11 @@ pub struct PdxPartnerChannel {
 }
 
 impl PdxPartnerChannel {
-    /// Create a pre-allocated partner channel with `capacity` rounded up to a power of two (min 8).
+    /// Create a pre-allocated partner channel with `capacity` rounded up to a power of two
+    /// (clamped to `8..=MAX_RING_CAPACITY`).
     #[must_use]
     pub fn new(host: HostTarget, capacity: usize) -> Self {
-        let cap = capacity.max(8).next_power_of_two();
+        let cap = clamp_ring_capacity(capacity);
         Self {
             host,
             ring: vec![PdxMessage::default(); cap],
@@ -855,10 +863,11 @@ pub struct UsermodeHidRing {
 }
 
 impl UsermodeHidRing {
-    /// Create a pre-allocated HID ring with `capacity` rounded up to a power of two (min 8).
+    /// Create a pre-allocated HID ring with `capacity` rounded up to a power of two
+    /// (clamped to `8..=MAX_RING_CAPACITY`).
     #[must_use]
     pub fn new(host: HostTarget, capacity: usize) -> Self {
-        let cap = capacity.max(8).next_power_of_two();
+        let cap = clamp_ring_capacity(capacity);
         Self {
             host,
             ring: vec![HidSample::default(); cap],
@@ -1254,5 +1263,19 @@ mod tests {
             }),
             Err(SexOsSyscallError::UnboundKernelBridge)
         );
+    }
+
+    #[test]
+    fn sexos_rings_guard_adversarial_capacities_against_overflow_and_oom() {
+        let caps: [usize; 6] = [0, 1, 7, 65_536, 1 << 31, usize::MAX];
+        for &cap in &caps {
+            let pdx = PdxPartnerChannel::new(HostTarget::SexOsSilkUserspace, cap);
+            assert!(pdx.capacity().is_power_of_two());
+            assert!((8..=MAX_RING_CAPACITY).contains(&pdx.capacity()));
+
+            let hid = UsermodeHidRing::new(HostTarget::SexOsSilkUserspace, cap);
+            assert!(hid.capacity().is_power_of_two());
+            assert!((8..=MAX_RING_CAPACITY).contains(&hid.capacity()));
+        }
     }
 }

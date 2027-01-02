@@ -772,6 +772,13 @@ impl ShadingRate {
     }
 }
 
+/// Maximum VRS foveation tile count along a single eye axis.
+pub const MAX_VRS_TILES_PER_AXIS: u32 = 1024;
+
+/// Maximum total VRS foveation tiles allocated per eye (`512x512 = 262_144` tiles) preventing
+/// release overflow and OOM DoS on adversarial tile dimensions.
+pub const MAX_VRS_TILES: usize = 262_144;
+
 /// Variable-rate shading foveation gaze-focus mask output for an eye render target.
 #[derive(Clone, PartialEq, Debug, Serialize, Deserialize)]
 pub struct FoveationMask {
@@ -788,7 +795,9 @@ impl FoveationMask {
         if tx >= self.tiles_x || ty >= self.tiles_y {
             return None;
         }
-        let idx = (ty as usize) * (self.tiles_x as usize) + (tx as usize);
+        let idx = (ty as usize)
+            .checked_mul(self.tiles_x as usize)
+            .and_then(|row| row.checked_add(tx as usize))?;
         self.rates.get(idx).copied()
     }
 
@@ -878,6 +887,9 @@ impl FoveationProfile {
 
     /// Generates the per-tile variable-rate shading mask centered on `gaze_uv_override`
     /// (or `self.gaze_uv` adjusted by `vertical_offset`).
+    ///
+    /// Dimensions are safely clamped to `1..=MAX_VRS_TILES_PER_AXIS` and total tiles to
+    /// `MAX_VRS_TILES` using checked arithmetic so `rates.len() == tiles_x * tiles_y` always holds.
     #[must_use]
     pub fn generate_vrs_mask(
         &self,
@@ -885,19 +897,45 @@ impl FoveationProfile {
         tiles_y: u32,
         gaze_uv_override: Option<[f32; 2]>,
     ) -> FoveationMask {
-        let tx_count = tiles_x.max(1);
-        let ty_count = tiles_y.max(1);
+        let tx_count = tiles_x.clamp(1, MAX_VRS_TILES_PER_AXIS);
+        let max_ty = (MAX_VRS_TILES / (tx_count as usize))
+            .clamp(1, MAX_VRS_TILES_PER_AXIS as usize) as u32;
+        let ty_count = tiles_y.clamp(1, max_ty);
         let base_uv = gaze_uv_override.unwrap_or(self.gaze_uv);
+        let base_u = if base_uv[0].is_finite() {
+            base_uv[0]
+        } else {
+            0.5
+        };
+        let base_v = if base_uv[1].is_finite() {
+            base_uv[1]
+        } else {
+            0.5
+        };
+        let v_off = if self.vertical_offset.is_finite() {
+            self.vertical_offset
+        } else {
+            0.0
+        };
         let focal_uv = [
-            base_uv[0].clamp(0.05, 0.95),
-            (base_uv[1] + self.vertical_offset * 0.25).clamp(0.05, 0.95),
+            base_u.clamp(0.05, 0.95),
+            (base_v + v_off * 0.25).clamp(0.05, 0.95),
         ];
 
         let (r_inner, r_mid) = self.ring_radii();
-        let gx = self.aspect_gain[0].max(0.25);
-        let gy = self.aspect_gain[1].max(0.25);
+        let gx = if self.aspect_gain[0].is_finite() {
+            self.aspect_gain[0].max(0.25)
+        } else {
+            1.0
+        };
+        let gy = if self.aspect_gain[1].is_finite() {
+            self.aspect_gain[1].max(0.25)
+        } else {
+            1.0
+        };
 
-        let mut rates = Vec::with_capacity((tx_count as usize) * (ty_count as usize));
+        let total_tiles = (tx_count as usize).checked_mul(ty_count as usize).unwrap_or(1);
+        let mut rates = Vec::with_capacity(total_tiles);
         for ty in 0..ty_count {
             let v = (ty as f32 + 0.5) / (ty_count as f32);
             let dy = (v - focal_uv[1]) * gy;
@@ -2373,7 +2411,7 @@ pub struct XRServer {
     pub action_sets: BTreeMap<String, XrActionSet>,
     pub interaction_profiles: BTreeMap<String, XrInteractionProfile>,
     pub active_hand_profiles: [Option<String>; 2],
-    action_states: BTreeMap<(String, String, Option<XrHandSide>), XrActionValue>,
+    action_states: BTreeMap<String, BTreeMap<String, [Option<XrActionValue>; 3]>>,
     haptic_queue: VecDeque<XrHapticPulse>,
     active_haptics: [Option<XrHapticPulse>; 2],
     interfaces: BTreeMap<String, Box<dyn XRInterface>>,
@@ -2734,6 +2772,15 @@ impl XRServer {
         }
     }
 
+    #[inline]
+    const fn action_hand_slot(hand: Option<XrHandSide>) -> usize {
+        match hand {
+            None => 0,
+            Some(XrHandSide::Left) => 1,
+            Some(XrHandSide::Right) => 2,
+        }
+    }
+
     /// Updates a runtime OpenXR action value (e.g. from OpenXR controller polling or simulation).
     pub fn set_action_value(
         &mut self,
@@ -2751,7 +2798,59 @@ impl XRServer {
         {
             return Err(XrError::UnknownAction(set_key, act_key));
         }
-        self.action_states.insert((set_key, act_key, hand), value);
+        let slot = Self::action_hand_slot(hand);
+        if let Some(set_map) = self.action_states.get_mut(&set_key) {
+            if let Some(slots) = set_map.get_mut(&act_key) {
+                slots[slot] = Some(value);
+            } else {
+                let mut slots = [None, None, None];
+                slots[slot] = Some(value);
+                set_map.insert(act_key, slots);
+            }
+        } else {
+            let mut set_map = BTreeMap::new();
+            let mut slots = [None, None, None];
+            slots[slot] = Some(value);
+            set_map.insert(act_key, slots);
+            self.action_states.insert(set_key, set_map);
+        }
+        Ok(())
+    }
+
+    /// Zero-allocation steady-state update of an already-registered runtime OpenXR action value.
+    pub fn set_action_value_borrowed(
+        &mut self,
+        action_set: &str,
+        action_name: &str,
+        hand: Option<XrHandSide>,
+        value: XrActionValue,
+    ) -> Result<(), XrError> {
+        if !self
+            .action_sets
+            .get(action_set)
+            .is_some_and(|s| s.actions.contains_key(action_name))
+        {
+            return Err(XrError::UnknownAction(
+                action_set.to_string(),
+                action_name.to_string(),
+            ));
+        }
+        let slot = Self::action_hand_slot(hand);
+        if let Some(set_map) = self.action_states.get_mut(action_set) {
+            if let Some(slots) = set_map.get_mut(action_name) {
+                slots[slot] = Some(value);
+                return Ok(());
+            }
+            let mut slots = [None, None, None];
+            slots[slot] = Some(value);
+            set_map.insert(action_name.to_string(), slots);
+            return Ok(());
+        }
+        let mut set_map = BTreeMap::new();
+        let mut slots = [None, None, None];
+        slots[slot] = Some(value);
+        set_map.insert(action_name.to_string(), slots);
+        self.action_states.insert(action_set.to_string(), set_map);
         Ok(())
     }
 
@@ -2762,125 +2861,128 @@ impl XRServer {
         action_name: &str,
         hand: Option<XrHandSide>,
     ) -> Option<&XrActionValue> {
-        self.action_states
-            .get(&(action_set.to_string(), action_name.to_string(), hand))
+        let slots = self.action_states.get(action_set)?.get(action_name)?;
+        slots[Self::action_hand_slot(hand)].as_ref()
+    }
+
+    fn apply_profile_to_server(&self, profile: &XrInteractionProfile, server: &mut InputServer) {
+        for binding in &profile.bindings {
+            let Some(set) = self.action_sets.get(binding.action_set.as_str()) else {
+                continue;
+            };
+            if !set.enabled {
+                continue;
+            }
+            let Some(slots) = self
+                .action_states
+                .get(binding.action_set.as_str())
+                .and_then(|set_map| set_map.get(binding.action_name.as_str()))
+            else {
+                continue;
+            };
+            let hand_idx = Self::action_hand_slot(binding.hand);
+            let Some(val) = slots[hand_idx].as_ref().or(slots[0].as_ref()) else {
+                continue;
+            };
+
+            let pad = binding.hand.map_or(XR_PAD_LEFT, XrHandSide::default_pad_id);
+            let dz = set
+                .actions
+                .get(binding.action_name.as_str())
+                .map_or(0.0, |a| a.deadzone);
+
+            match *val {
+                XrActionValue::Bool(pressed) => {
+                    for trig in &binding.input_triggers {
+                        if let InputTrigger::GamepadButton { button, .. } = *trig {
+                            server.feed_event_batched(InputEvent::GamepadButton {
+                                pad,
+                                button,
+                                pressed,
+                                strength: if pressed { 1.0 } else { 0.0 },
+                            });
+                        }
+                    }
+                }
+                XrActionValue::Float(strength) => {
+                    let clean = if strength.is_finite() {
+                        strength.clamp(0.0, 1.0)
+                    } else {
+                        0.0
+                    };
+                    let pressed = clean >= dz && clean > 0.0;
+                    for trig in &binding.input_triggers {
+                        if let InputTrigger::GamepadButton { button, .. } = *trig {
+                            server.feed_event_batched(InputEvent::GamepadButton {
+                                pad,
+                                button,
+                                pressed,
+                                strength: clean,
+                            });
+                        }
+                    }
+                }
+                XrActionValue::Vector2(xy) => {
+                    let (ax, ay) = match binding.hand {
+                        Some(XrHandSide::Right) => {
+                            (GamepadAxisId::RightStickX, GamepadAxisId::RightStickY)
+                        }
+                        _ => (GamepadAxisId::LeftStickX, GamepadAxisId::LeftStickY),
+                    };
+                    let vx = if xy[0].is_finite() {
+                        xy[0].clamp(-1.0, 1.0)
+                    } else {
+                        0.0
+                    };
+                    let vy = if xy[1].is_finite() {
+                        xy[1].clamp(-1.0, 1.0)
+                    } else {
+                        0.0
+                    };
+                    server.feed_event_batched(InputEvent::GamepadAxis {
+                        pad,
+                        axis: ax,
+                        value: vx,
+                    });
+                    server.feed_event_batched(InputEvent::GamepadAxis {
+                        pad,
+                        axis: ay,
+                        value: vy,
+                    });
+                }
+                XrActionValue::Pose(_) => {}
+            }
+        }
     }
 
     /// Translates active OpenXR action samples through bound [`XrInteractionProfile`] triggers
-    /// into [`InputEvent`] updates inside [`InputServer`].
+    /// into batched [`InputEvent`] updates inside [`InputServer`] with zero steady-state heap
+    /// allocations and a single dirty-action flush per frame.
     pub fn sync_inputs_to_server(&self, server: &mut InputServer) {
-        let mut profiles_to_apply: Vec<&XrInteractionProfile> = Vec::new();
+        let mut active: [Option<&XrInteractionProfile>; 2] = [None, None];
+        let mut active_len = 0usize;
         for active_path in self.active_hand_profiles.iter().flatten() {
-            if let Some(p) = self.interaction_profiles.get(active_path)
-                && !profiles_to_apply
+            if let Some(p) = self.interaction_profiles.get(active_path.as_str())
+                && !active[..active_len]
                     .iter()
+                    .flatten()
                     .any(|x| x.profile_path == p.profile_path)
             {
-                profiles_to_apply.push(p);
+                active[active_len] = Some(p);
+                active_len += 1;
             }
         }
-        if profiles_to_apply.is_empty() {
-            profiles_to_apply.extend(self.interaction_profiles.values());
-        }
 
-        for profile in profiles_to_apply {
-            for binding in &profile.bindings {
-                let Some(set) = self.action_sets.get(&binding.action_set) else {
-                    continue;
-                };
-                if !set.enabled {
-                    continue;
-                }
-                let val = self
-                    .action_states
-                    .get(&(
-                        binding.action_set.clone(),
-                        binding.action_name.clone(),
-                        binding.hand,
-                    ))
-                    .or_else(|| {
-                        self.action_states.get(&(
-                            binding.action_set.clone(),
-                            binding.action_name.clone(),
-                            None,
-                        ))
-                    });
-                let Some(val) = val else {
-                    continue;
-                };
-
-                let pad = binding.hand.map_or(XR_PAD_LEFT, XrHandSide::default_pad_id);
-                let dz = set
-                    .actions
-                    .get(&binding.action_name)
-                    .map_or(0.0, |a| a.deadzone);
-
-                match val {
-                    XrActionValue::Bool(pressed) => {
-                        let pressed = *pressed;
-                        for trig in &binding.input_triggers {
-                            if let InputTrigger::GamepadButton { button, .. } = trig {
-                                server.feed_event(InputEvent::GamepadButton {
-                                    pad,
-                                    button: *button,
-                                    pressed,
-                                    strength: if pressed { 1.0 } else { 0.0 },
-                                });
-                            }
-                        }
-                    }
-                    XrActionValue::Float(strength) => {
-                        let strength = *strength;
-                        let clean = if strength.is_finite() {
-                            strength.clamp(0.0, 1.0)
-                        } else {
-                            0.0
-                        };
-                        let pressed = clean >= dz && clean > 0.0;
-                        for trig in &binding.input_triggers {
-                            if let InputTrigger::GamepadButton { button, .. } = trig {
-                                server.feed_event(InputEvent::GamepadButton {
-                                    pad,
-                                    button: *button,
-                                    pressed,
-                                    strength: clean,
-                                });
-                            }
-                        }
-                    }
-                    XrActionValue::Vector2(xy) => {
-                        let xy = *xy;
-                        let (ax, ay) = match binding.hand {
-                            Some(XrHandSide::Right) => {
-                                (GamepadAxisId::RightStickX, GamepadAxisId::RightStickY)
-                            }
-                            _ => (GamepadAxisId::LeftStickX, GamepadAxisId::LeftStickY),
-                        };
-                        let vx = if xy[0].is_finite() {
-                            xy[0].clamp(-1.0, 1.0)
-                        } else {
-                            0.0
-                        };
-                        let vy = if xy[1].is_finite() {
-                            xy[1].clamp(-1.0, 1.0)
-                        } else {
-                            0.0
-                        };
-                        server.feed_event(InputEvent::GamepadAxis {
-                            pad,
-                            axis: ax,
-                            value: vx,
-                        });
-                        server.feed_event(InputEvent::GamepadAxis {
-                            pad,
-                            axis: ay,
-                            value: vy,
-                        });
-                    }
-                    XrActionValue::Pose(_) => {}
-                }
+        if active_len > 0 {
+            for profile in active[..active_len].iter().flatten() {
+                self.apply_profile_to_server(profile, server);
+            }
+        } else {
+            for profile in self.interaction_profiles.values() {
+                self.apply_profile_to_server(profile, server);
             }
         }
+        server.flush_batched_events();
     }
 
     // ------------------------------------------------------------------------
@@ -3466,6 +3568,603 @@ mod tests {
         assert_eq!(
             unbound_web.begin_session(),
             Err(XrError::UnsupportedHost(crate::HostTarget::WebGpuBrowser))
+        );
+    }
+
+    #[test]
+    fn vrs_foveation_mask_adversarial_dimensions_zero_panics_and_bounded() {
+        let profile = FoveationProfile {
+            level: FoveationLevel::High,
+            dynamic: true,
+            vertical_offset: f32::NAN,
+            gaze_uv: [f32::INFINITY, f32::NEG_INFINITY],
+            aspect_gain: [f32::NAN, -5.0],
+        };
+        let edges: [u32; 5] = [0, 1, 65_536, 1 << 31, u32::MAX];
+        for &tx in &edges {
+            for &ty in &edges {
+                let mask = profile.generate_vrs_mask(tx, ty, Some([f32::NAN, 0.5]));
+                assert!(mask.tiles_x >= 1 && mask.tiles_x <= MAX_VRS_TILES_PER_AXIS);
+                assert!(mask.tiles_y >= 1 && mask.tiles_y <= MAX_VRS_TILES_PER_AXIS);
+                assert_eq!(
+                    mask.rates.len(),
+                    (mask.tiles_x as usize) * (mask.tiles_y as usize)
+                );
+                assert!(mask.rates.len() <= MAX_VRS_TILES);
+                assert!(mask.focal_uv.iter().all(|v| v.is_finite()));
+                assert!(mask.rate_at(0, 0).is_some());
+                assert!(mask.rate_at(mask.tiles_x - 1, mask.tiles_y - 1).is_some());
+                assert_eq!(mask.rate_at(u32::MAX, u32::MAX), None);
+            }
+        }
+
+        // Crafted FoveationMask with overflowing dims must not panic in rate_at
+        let crafted = FoveationMask {
+            tiles_x: u32::MAX,
+            tiles_y: u32::MAX,
+            focal_uv: [0.5, 0.5],
+            rates: vec![ShadingRate::Rate1x1],
+        };
+        assert_eq!(crafted.rate_at(u32::MAX - 1, u32::MAX - 1), None);
+    }
+
+    #[test]
+    #[ignore]
+    fn bench_w14b_platform() {
+        use crate::KeyCode;
+        use std::collections::BTreeSet;
+        use std::hint::black_box;
+        use std::time::Instant;
+
+        // Faithful BEFORE baseline reproducing pre-fix InputServer + XRServer::sync_inputs_to_server
+        #[derive(Clone, Copy, Default)]
+        struct LegacyActionState {
+            strength: f32,
+            is_pressed: bool,
+            just_pressed: bool,
+            just_released: bool,
+        }
+
+        struct LegacyInputServer {
+            actions: BTreeMap<String, (f32, Vec<InputTrigger>)>,
+            action_states: BTreeMap<String, LegacyActionState>,
+            pressed_keys: BTreeSet<KeyCode>,
+            pressed_mouse_buttons: BTreeSet<crate::MouseButtonId>,
+            gamepad_buttons: BTreeMap<(u32, GamepadButtonId), f32>,
+            gamepad_axes: BTreeMap<(u32, GamepadAxisId), f32>,
+            ctrl_down: bool,
+            shift_down: bool,
+            alt_down: bool,
+            meta_down: bool,
+        }
+
+        impl LegacyInputServer {
+            fn from_map(map: &InputMap, action_names: &[String]) -> Self {
+                let mut actions = BTreeMap::new();
+                for name in action_names {
+                    actions.insert(
+                        name.clone(),
+                        (
+                            map.action_get_deadzone(name),
+                            map.triggers_for(name).to_vec(),
+                        ),
+                    );
+                }
+                let mut s = Self {
+                    actions,
+                    action_states: BTreeMap::new(),
+                    pressed_keys: BTreeSet::new(),
+                    pressed_mouse_buttons: BTreeSet::new(),
+                    gamepad_buttons: BTreeMap::new(),
+                    gamepad_axes: BTreeMap::new(),
+                    ctrl_down: false,
+                    shift_down: false,
+                    alt_down: false,
+                    meta_down: false,
+                };
+                s.recalculate_all_actions();
+                s
+            }
+
+            fn begin_frame(&mut self) {
+                for state in self.action_states.values_mut() {
+                    state.just_pressed = false;
+                    state.just_released = false;
+                }
+            }
+
+            fn feed_event(&mut self, event: InputEvent) {
+                match event {
+                    InputEvent::Key {
+                        key,
+                        pressed,
+                        ctrl,
+                        shift,
+                        alt,
+                        meta,
+                    } => {
+                        self.ctrl_down = ctrl;
+                        self.shift_down = shift;
+                        self.alt_down = alt;
+                        self.meta_down = meta;
+                        if pressed {
+                            self.pressed_keys.insert(key);
+                        } else {
+                            self.pressed_keys.remove(&key);
+                        }
+                    }
+                    InputEvent::MouseButton { button, pressed } => {
+                        if pressed {
+                            self.pressed_mouse_buttons.insert(button);
+                        } else {
+                            self.pressed_mouse_buttons.remove(&button);
+                        }
+                    }
+                    InputEvent::MouseMotion { .. } => {}
+                    InputEvent::GamepadButton {
+                        pad,
+                        button,
+                        pressed,
+                        strength,
+                    } => {
+                        let st = if pressed {
+                            if strength > 0.0 {
+                                strength.clamp(0.0, 1.0)
+                            } else {
+                                1.0
+                            }
+                        } else {
+                            0.0
+                        };
+                        self.gamepad_buttons.insert((pad, button), st);
+                    }
+                    InputEvent::GamepadAxis { pad, axis, value } => {
+                        self.gamepad_axes
+                            .insert((pad, axis), value.clamp(-1.0, 1.0));
+                    }
+                }
+                self.recalculate_all_actions();
+            }
+
+            fn recalculate_all_actions(&mut self) {
+                for (action_name, (deadzone, triggers)) in &self.actions {
+                    let mut max_strength = 0.0_f32;
+                    for trigger in triggers {
+                        let s = self.eval_trigger(trigger);
+                        if s > max_strength {
+                            max_strength = s;
+                        }
+                    }
+                    let effective = if max_strength >= *deadzone {
+                        max_strength
+                    } else {
+                        0.0
+                    };
+                    let now_pressed = effective > 0.0;
+                    let entry = self.action_states.entry(action_name.clone()).or_default();
+                    if now_pressed && !entry.is_pressed {
+                        entry.just_pressed = true;
+                    } else if !now_pressed && entry.is_pressed {
+                        entry.just_released = true;
+                    }
+                    entry.is_pressed = now_pressed;
+                    entry.strength = effective;
+                }
+            }
+
+            fn eval_trigger(&self, trigger: &InputTrigger) -> f32 {
+                match trigger {
+                    InputTrigger::Key {
+                        key,
+                        ctrl,
+                        shift,
+                        alt,
+                        meta,
+                    } => {
+                        if !self.pressed_keys.contains(key) {
+                            return 0.0;
+                        }
+                        if (*ctrl && !self.ctrl_down)
+                            || (*shift && !self.shift_down)
+                            || (*alt && !self.alt_down)
+                            || (*meta && !self.meta_down)
+                        {
+                            return 0.0;
+                        }
+                        1.0
+                    }
+                    InputTrigger::MouseButton(b) => {
+                        if self.pressed_mouse_buttons.contains(b) {
+                            1.0
+                        } else {
+                            0.0
+                        }
+                    }
+                    InputTrigger::GamepadButton { pad, button } => {
+                        if let Some(p) = pad {
+                            self.gamepad_buttons
+                                .get(&(*p, *button))
+                                .copied()
+                                .unwrap_or(0.0)
+                        } else {
+                            let mut max_s = 0.0_f32;
+                            for ((_, b), &s) in &self.gamepad_buttons {
+                                if b == button && s > max_s {
+                                    max_s = s;
+                                }
+                            }
+                            max_s
+                        }
+                    }
+                    InputTrigger::GamepadAxis {
+                        pad,
+                        axis,
+                        direction,
+                    } => {
+                        let dir_sign = if *direction >= 0.0 { 1.0 } else { -1.0 };
+                        let val = if let Some(p) = pad {
+                            self.gamepad_axes.get(&(*p, *axis)).copied().unwrap_or(0.0)
+                        } else {
+                            let mut max_v = 0.0_f32;
+                            for ((_, a), &v) in &self.gamepad_axes {
+                                if a == axis {
+                                    let proj = v * dir_sign;
+                                    if proj > max_v {
+                                        max_v = proj;
+                                    }
+                                }
+                            }
+                            max_v * dir_sign
+                        };
+                        let defl = val * dir_sign;
+                        if defl > 0.0 { defl.clamp(0.0, 1.0) } else { 0.0 }
+                    }
+                }
+            }
+
+            fn strength(&self, action: &str) -> f32 {
+                self.action_states.get(action).map_or(0.0, |s| s.strength)
+            }
+        }
+
+        fn legacy_sync_xr(
+            xr: &XRServer,
+            legacy_states: &BTreeMap<(String, String, Option<XrHandSide>), XrActionValue>,
+            server: &mut LegacyInputServer,
+        ) {
+            let mut profiles_to_apply: Vec<&XrInteractionProfile> = Vec::new();
+            for active_path in xr.active_hand_profiles.iter().flatten() {
+                if let Some(p) = xr.interaction_profiles.get(active_path)
+                    && !profiles_to_apply
+                        .iter()
+                        .any(|x| x.profile_path == p.profile_path)
+                {
+                    profiles_to_apply.push(p);
+                }
+            }
+            if profiles_to_apply.is_empty() {
+                profiles_to_apply.extend(xr.interaction_profiles.values());
+            }
+            for profile in profiles_to_apply {
+                for binding in &profile.bindings {
+                    let Some(set) = xr.action_sets.get(&binding.action_set) else {
+                        continue;
+                    };
+                    if !set.enabled {
+                        continue;
+                    }
+                    let val = legacy_states
+                        .get(&(
+                            binding.action_set.clone(),
+                            binding.action_name.clone(),
+                            binding.hand,
+                        ))
+                        .or_else(|| {
+                            legacy_states.get(&(
+                                binding.action_set.clone(),
+                                binding.action_name.clone(),
+                                None,
+                            ))
+                        });
+                    let Some(val) = val else {
+                        continue;
+                    };
+                    let pad = binding.hand.map_or(XR_PAD_LEFT, XrHandSide::default_pad_id);
+                    let dz = set
+                        .actions
+                        .get(&binding.action_name)
+                        .map_or(0.0, |a| a.deadzone);
+                    match val {
+                        XrActionValue::Bool(pressed) => {
+                            let pressed = *pressed;
+                            for trig in &binding.input_triggers {
+                                if let InputTrigger::GamepadButton { button, .. } = trig {
+                                    server.feed_event(InputEvent::GamepadButton {
+                                        pad,
+                                        button: *button,
+                                        pressed,
+                                        strength: if pressed { 1.0 } else { 0.0 },
+                                    });
+                                }
+                            }
+                        }
+                        XrActionValue::Float(strength) => {
+                            let clean = if strength.is_finite() {
+                                strength.clamp(0.0, 1.0)
+                            } else {
+                                0.0
+                            };
+                            let pressed = clean >= dz && clean > 0.0;
+                            for trig in &binding.input_triggers {
+                                if let InputTrigger::GamepadButton { button, .. } = trig {
+                                    server.feed_event(InputEvent::GamepadButton {
+                                        pad,
+                                        button: *button,
+                                        pressed,
+                                        strength: clean,
+                                    });
+                                }
+                            }
+                        }
+                        XrActionValue::Vector2(xy) => {
+                            let (ax, ay) = match binding.hand {
+                                Some(XrHandSide::Right) => {
+                                    (GamepadAxisId::RightStickX, GamepadAxisId::RightStickY)
+                                }
+                                _ => (GamepadAxisId::LeftStickX, GamepadAxisId::LeftStickY),
+                            };
+                            server.feed_event(InputEvent::GamepadAxis {
+                                pad,
+                                axis: ax,
+                                value: xy[0].clamp(-1.0, 1.0),
+                            });
+                            server.feed_event(InputEvent::GamepadAxis {
+                                pad,
+                                axis: ay,
+                                value: xy[1].clamp(-1.0, 1.0),
+                            });
+                        }
+                        XrActionValue::Pose(_) => {}
+                    }
+                }
+            }
+        }
+
+        // Setup: 40 actions, 30 XR bindings, 1,000 MouseMotion/frame x 120 frames
+        const FRAMES: usize = 120;
+        const MOUSE_EVENTS_PER_FRAME: usize = 1_000;
+        const NUM_XR_BINDINGS: usize = 30;
+        const NUM_ACTIONS: usize = 40;
+
+        let buttons = [
+            GamepadButtonId::South,
+            GamepadButtonId::East,
+            GamepadButtonId::North,
+            GamepadButtonId::West,
+            GamepadButtonId::LeftTrigger,
+            GamepadButtonId::LeftTrigger2,
+            GamepadButtonId::RightTrigger,
+            GamepadButtonId::RightTrigger2,
+            GamepadButtonId::Select,
+            GamepadButtonId::Start,
+            GamepadButtonId::LeftThumb,
+            GamepadButtonId::RightThumb,
+            GamepadButtonId::DPadUp,
+            GamepadButtonId::DPadDown,
+            GamepadButtonId::DPadLeft,
+        ];
+
+        let mut xr = XRServer::new();
+        let mut gameplay = XrActionSet::new("gameplay", 1);
+        let mut profile = XrInteractionProfile::new("/interaction_profiles/foreplay/bench_30");
+        let mut xr_binding_names: Vec<String> = Vec::with_capacity(NUM_XR_BINDINGS);
+        let mut action_names: Vec<String> = Vec::with_capacity(NUM_ACTIONS);
+
+        for i in 0..NUM_XR_BINDINGS {
+            let name = format!("xr_action_{i:02}");
+            let hand = if i % 2 == 0 {
+                XrHandSide::Left
+            } else {
+                XrHandSide::Right
+            };
+            let btn = buttons[i % buttons.len()];
+            let pad = Some(hand.default_pad_id());
+            if i == 0 || i == 1 {
+                let axis_names = [
+                    format!("{name}_neg_x"),
+                    format!("{name}_pos_x"),
+                    format!("{name}_neg_y"),
+                    format!("{name}_pos_y"),
+                ];
+                gameplay.add_action(XrActionSpec::new(&name, XrActionType::Vector2).with_deadzone(0.15));
+                profile.bind_vector2_path(
+                    "gameplay",
+                    &name,
+                    format!(
+                        "/user/hand/{}/input/thumbstick",
+                        if i == 0 { "left" } else { "right" }
+                    ),
+                    axis_names.clone(),
+                );
+                action_names.extend(axis_names);
+            } else if i % 3 == 0 {
+                gameplay.add_action(XrActionSpec::new(&name, XrActionType::Float).with_deadzone(0.1));
+                profile.bindings.push(XrBindingEntry {
+                    action_set: "gameplay".to_string(),
+                    action_name: name.clone(),
+                    openxr_path: format!("/user/hand/left/input/trig_{i}"),
+                    hand: Some(hand),
+                    input_triggers: vec![InputTrigger::gamepad_button(pad, btn)],
+                    vector_axis_actions: None,
+                });
+            } else {
+                gameplay.add_action(XrActionSpec::new(&name, XrActionType::Bool));
+                profile.bindings.push(XrBindingEntry {
+                    action_set: "gameplay".to_string(),
+                    action_name: name.clone(),
+                    openxr_path: format!("/user/hand/right/input/btn_{i}"),
+                    hand: Some(hand),
+                    input_triggers: vec![InputTrigger::gamepad_button(pad, btn)],
+                    vector_axis_actions: None,
+                });
+            }
+            xr_binding_names.push(name.clone());
+            action_names.push(name);
+        }
+
+        xr.register_action_set(gameplay);
+        let profile_path = profile.profile_path.clone();
+        xr.register_interaction_profile(profile);
+        xr.activate_interaction_profile(XrHandSide::Left, profile_path.clone());
+        xr.activate_interaction_profile(XrHandSide::Right, profile_path);
+
+        let mut map = InputMap::new();
+        xr.sync_actions_to_input_map(&mut map);
+        let extra_keys = [
+            KeyCode::KeyW,
+            KeyCode::KeyA,
+            KeyCode::KeyS,
+            KeyCode::KeyD,
+            KeyCode::Space,
+            KeyCode::ShiftLeft,
+            KeyCode::ControlLeft,
+            KeyCode::KeyE,
+            KeyCode::KeyR,
+            KeyCode::KeyF,
+        ];
+        let mut extra_idx = 0usize;
+        while action_names.len() < NUM_ACTIONS {
+            let name = format!("kb_action_{extra_idx:02}");
+            map.add_action(&name, 0.5);
+            map.action_add_trigger(
+                &name,
+                InputTrigger::key(extra_keys[extra_idx % extra_keys.len()]),
+            );
+            action_names.push(name);
+            extra_idx += 1;
+        }
+        assert_eq!(action_names.len(), NUM_ACTIONS);
+
+        // Pre-register initial states on both XRServer and legacy mirror
+        let mut legacy_states: BTreeMap<(String, String, Option<XrHandSide>), XrActionValue> =
+            BTreeMap::new();
+        for (i, name) in xr_binding_names.iter().enumerate() {
+            let hand = Some(if i % 2 == 0 {
+                XrHandSide::Left
+            } else {
+                XrHandSide::Right
+            });
+            let init_val = if i == 0 || i == 1 {
+                XrActionValue::Vector2([0.0, 0.0])
+            } else if i % 3 == 0 {
+                XrActionValue::Float(0.0)
+            } else {
+                XrActionValue::Bool(false)
+            };
+            xr.set_action_value("gameplay", name, hand, init_val.clone())
+                .unwrap();
+            legacy_states.insert(("gameplay".to_string(), name.clone(), hand), init_val);
+        }
+
+        // Benchmark BEFORE
+        let mut legacy_server = LegacyInputServer::from_map(&map, &action_names);
+        let mut before_checksum = 0.0_f64;
+        let t_before = Instant::now();
+        for frame in 0..FRAMES {
+            legacy_server.begin_frame();
+            for m in 0..MOUSE_EVENTS_PER_FRAME {
+                let d = black_box(((frame + m) & 7) as f32 * 0.25);
+                legacy_server.feed_event(InputEvent::MouseMotion {
+                    delta: [d, -d],
+                    position: [640.0 + d, 360.0 - d],
+                });
+            }
+            // Mutate dynamic XR inputs every frame
+            let stick_x = ((frame as f32) * 0.13).sin();
+            let stick_y = ((frame as f32) * 0.17).cos();
+            let trig = ((frame % 20) as f32) / 20.0;
+            let pressed = (frame & 1) == 0;
+            legacy_states.insert(
+                ("gameplay".to_string(), xr_binding_names[0].clone(), Some(XrHandSide::Left)),
+                XrActionValue::Vector2([stick_x, stick_y]),
+            );
+            legacy_states.insert(
+                ("gameplay".to_string(), xr_binding_names[3].clone(), Some(XrHandSide::Right)),
+                XrActionValue::Float(trig),
+            );
+            legacy_states.insert(
+                ("gameplay".to_string(), xr_binding_names[4].clone(), Some(XrHandSide::Left)),
+                XrActionValue::Bool(pressed),
+            );
+            legacy_sync_xr(&xr, &legacy_states, &mut legacy_server);
+            for name in &action_names {
+                before_checksum += f64::from(black_box(legacy_server.strength(name)));
+            }
+        }
+        let before_ns = t_before.elapsed().as_nanos() as f64;
+        let before_ns_per_frame = before_ns / (FRAMES as f64);
+
+        // Benchmark AFTER
+        let mut fast_server = InputServer::new(map);
+        let interned_ids: Vec<_> = action_names
+            .iter()
+            .map(|n| fast_server.resolve_action(n).expect("interned"))
+            .collect();
+        let mut after_checksum = 0.0_f64;
+        let t_after = Instant::now();
+        for frame in 0..FRAMES {
+            fast_server.begin_frame();
+            for m in 0..MOUSE_EVENTS_PER_FRAME {
+                let d = black_box(((frame + m) & 7) as f32 * 0.25);
+                fast_server.feed_event(InputEvent::MouseMotion {
+                    delta: [d, -d],
+                    position: [640.0 + d, 360.0 - d],
+                });
+            }
+            let stick_x = ((frame as f32) * 0.13).sin();
+            let stick_y = ((frame as f32) * 0.17).cos();
+            let trig = ((frame % 20) as f32) / 20.0;
+            let pressed = (frame & 1) == 0;
+            xr.set_action_value_borrowed(
+                "gameplay",
+                &xr_binding_names[0],
+                Some(XrHandSide::Left),
+                XrActionValue::Vector2([stick_x, stick_y]),
+            )
+            .unwrap();
+            xr.set_action_value_borrowed(
+                "gameplay",
+                &xr_binding_names[3],
+                Some(XrHandSide::Right),
+                XrActionValue::Float(trig),
+            )
+            .unwrap();
+            xr.set_action_value_borrowed(
+                "gameplay",
+                &xr_binding_names[4],
+                Some(XrHandSide::Left),
+                XrActionValue::Bool(pressed),
+            )
+            .unwrap();
+            xr.sync_inputs_to_server(&mut fast_server);
+            for &id in &interned_ids {
+                after_checksum += f64::from(black_box(fast_server.get_action_id_strength(id)));
+            }
+        }
+        let after_ns = t_after.elapsed().as_nanos() as f64;
+        let after_ns_per_frame = after_ns / (FRAMES as f64);
+        let speedup = before_ns_per_frame / after_ns_per_frame.max(1.0);
+
+        assert!(
+            (before_checksum - after_checksum).abs() < 1e-3,
+            "BEFORE ({before_checksum}) and AFTER ({after_checksum}) action checksums diverged"
+        );
+        assert!(after_checksum > 10.0, "benchmark checksum must reflect live dynamic input");
+
+        println!(
+            "bench_w14b_platform (1000 MouseMotion + 30 XR bindings x 40 actions x 120 frames):\n  BEFORE: {before_ns_per_frame:.1} ns/frame ({:.2} ms total)\n  AFTER:  {after_ns_per_frame:.1} ns/frame ({:.3} ms total)\n  SPEEDUP: {speedup:.2}x (checksum={after_checksum:.3})",
+            before_ns / 1e6,
+            after_ns / 1e6,
         );
     }
 }

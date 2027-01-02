@@ -13,9 +13,10 @@ use std::{
     sync::{
         Arc, Mutex,
         atomic::{AtomicBool, Ordering},
-        mpsc::{self, Receiver},
+        mpsc::{self, Receiver, TryRecvError},
     },
     thread::{self, JoinHandle},
+    time::Instant,
 };
 
 #[cfg(not(any(target_arch = "wasm32", target_os = "hermit")))]
@@ -23,6 +24,8 @@ const MAX_LINE: u64 = 65_536;
 const TIMEOUT: Duration = Duration::from_secs(2);
 #[cfg(not(any(target_arch = "wasm32", target_os = "hermit")))]
 const DATAGRAM_CAPACITY: usize = 256;
+#[cfg(not(any(target_arch = "wasm32", target_os = "hermit")))]
+const MAX_CONCURRENT_TCP_CLIENTS: usize = 4;
 pub const MAX_LOCAL_DATAGRAM_BYTES: usize = 4096;
 #[cfg(not(any(target_arch = "wasm32", target_os = "hermit")))]
 type DatagramQueue = Arc<Mutex<VecDeque<Vec<u8>>>>;
@@ -48,6 +51,7 @@ pub struct LocalControl {
     commands: Receiver<LocalRequest>,
     stopped: Arc<AtomicBool>,
     datagram_reader: Option<JoinHandle<()>>,
+    command_reader: Option<JoinHandle<()>>,
     udp_port: u16,
     command_port: u16,
 }
@@ -99,31 +103,25 @@ impl LocalControl {
                 receive_datagrams(udp, udp_queue, &udp_stop, &*udp_wake);
             })?;
         let stop = stopped.clone();
-        let command_reader = thread::Builder::new()
+        let command_reader = match thread::Builder::new()
             .name("local-control-tcp".into())
             .spawn(move || {
-                while !stop.load(Ordering::Acquire) {
-                    match listener.accept() {
-                        Ok((stream, _)) => {
-                            let _ = serve(stream, &sender, &*wake, reply_timeout);
-                        }
-                        Err(error) if error.kind() == io::ErrorKind::WouldBlock => {
-                            thread::sleep(Duration::from_millis(4));
-                        }
-                        Err(_) => break,
-                    }
-                }
-            });
-        if let Err(error) = command_reader {
-            stopped.store(true, Ordering::Release);
-            let _ = datagram_reader.join();
-            return Err(error);
-        }
+                serve_tcp_multiplexed(listener, &sender, &*wake, &stop, reply_timeout);
+            }) {
+            Ok(handle) => handle,
+            Err(error) => {
+                stopped.store(true, Ordering::Release);
+                wake_udp_socket(udp_port);
+                let _ = datagram_reader.join();
+                return Err(error);
+            }
+        };
         Ok(Self {
             datagrams,
             commands,
             stopped,
             datagram_reader: Some(datagram_reader),
+            command_reader: Some(command_reader),
             udp_port,
             command_port,
         })
@@ -158,9 +156,20 @@ impl LocalControl {
 impl Drop for LocalControl {
     fn drop(&mut self) {
         self.stopped.store(true, Ordering::Release);
+        wake_udp_socket(self.udp_port);
+        if let Some(reader) = self.command_reader.take() {
+            let _ = reader.join();
+        }
         if let Some(reader) = self.datagram_reader.take() {
             let _ = reader.join();
         }
+    }
+}
+
+#[cfg(not(any(target_arch = "wasm32", target_os = "hermit")))]
+fn wake_udp_socket(udp_port: u16) {
+    if let Ok(sock) = UdpSocket::bind((Ipv4Addr::LOCALHOST, 0)) {
+        let _ = sock.send_to(&[], (Ipv4Addr::LOCALHOST, udp_port));
     }
 }
 
@@ -215,6 +224,9 @@ fn receive_datagrams(
     while !stop.load(Ordering::Acquire) {
         match udp.recv(&mut buffer) {
             Ok(len) if len <= MAX_LOCAL_DATAGRAM_BYTES => {
+                if stop.load(Ordering::Acquire) {
+                    break;
+                }
                 let mut queue = datagrams
                     .lock()
                     .unwrap_or_else(|poisoned| poisoned.into_inner());
@@ -277,23 +289,218 @@ fn configure(stream: &TcpStream) -> io::Result<()> {
 }
 
 #[cfg(not(any(target_arch = "wasm32", target_os = "hermit")))]
-fn serve(
-    mut stream: TcpStream,
+enum TcpClientState {
+    Reading {
+        stream: TcpStream,
+        buf: Vec<u8>,
+        deadline: Instant,
+    },
+    WaitingReply {
+        stream: TcpStream,
+        response: Receiver<Vec<u8>>,
+        deadline: Instant,
+    },
+    Writing {
+        stream: TcpStream,
+        out: Vec<u8>,
+        written: usize,
+        deadline: Instant,
+    },
+}
+
+#[cfg(not(any(target_arch = "wasm32", target_os = "hermit")))]
+fn step_tcp_client(
+    state: TcpClientState,
     sender: &SyncSender<LocalRequest>,
     wake: &impl Fn(),
     reply_timeout: Duration,
-) -> io::Result<()> {
-    configure(&stream)?;
-    let bytes = read_line(&stream)?;
-    let (reply, response) = mpsc::sync_channel(1);
-    sender
-        .try_send(LocalRequest { bytes, reply })
-        .map_err(|_| io::Error::new(io::ErrorKind::WouldBlock, "Local editor is busy"))?;
-    wake();
-    let line = response
-        .recv_timeout(reply_timeout)
-        .map_err(|_| io::Error::new(io::ErrorKind::TimedOut, "Local editor did not respond"))?;
-    send_line(&mut stream, &line)
+    now: Instant,
+) -> (Option<TcpClientState>, bool) {
+    match state {
+        TcpClientState::Reading {
+            mut stream,
+            mut buf,
+            deadline,
+        } => {
+            if now >= deadline {
+                return (None, true);
+            }
+            let mut chunk = [0u8; 4096];
+            let mut progressed = false;
+            loop {
+                let max_remaining = (MAX_LINE as usize + 1).saturating_sub(buf.len());
+                if max_remaining == 0 {
+                    return (None, true);
+                }
+                let read_cap = chunk.len().min(max_remaining);
+                match stream.read(&mut chunk[..read_cap]) {
+                    Ok(0) => return (None, true),
+                    Ok(n) => {
+                        progressed = true;
+                        let start = buf.len();
+                        buf.extend_from_slice(&chunk[..n]);
+                        if let Some(rel_nl) = buf[start..].iter().position(|&b| b == b'\n') {
+                            let nl_idx = start + rel_nl;
+                            if nl_idx as u64 >= MAX_LINE {
+                                return (None, true);
+                            }
+                            buf.truncate(nl_idx);
+                            let (reply, response) = mpsc::sync_channel(1);
+                            if sender.try_send(LocalRequest { bytes: buf, reply }).is_err() {
+                                return (None, true);
+                            }
+                            wake();
+                            return (
+                                Some(TcpClientState::WaitingReply {
+                                    stream,
+                                    response,
+                                    deadline: Instant::now() + reply_timeout,
+                                }),
+                                true,
+                            );
+                        }
+                        if buf.len() as u64 > MAX_LINE {
+                            return (None, true);
+                        }
+                    }
+                    Err(error) if error.kind() == io::ErrorKind::Interrupted => continue,
+                    Err(error) if error.kind() == io::ErrorKind::WouldBlock => {
+                        return (
+                            Some(TcpClientState::Reading {
+                                stream,
+                                buf,
+                                deadline,
+                            }),
+                            progressed,
+                        );
+                    }
+                    Err(_) => return (None, true),
+                }
+            }
+        }
+        TcpClientState::WaitingReply {
+            stream,
+            response,
+            deadline,
+        } => match response.try_recv() {
+            Ok(mut line) => {
+                if line.len() as u64 >= MAX_LINE || line.contains(&b'\n') {
+                    return (None, true);
+                }
+                line.push(b'\n');
+                (
+                    Some(TcpClientState::Writing {
+                        stream,
+                        out: line,
+                        written: 0,
+                        deadline: Instant::now() + TIMEOUT,
+                    }),
+                    true,
+                )
+            }
+            Err(TryRecvError::Empty) => {
+                if now >= deadline {
+                    (None, true)
+                } else {
+                    (
+                        Some(TcpClientState::WaitingReply {
+                            stream,
+                            response,
+                            deadline,
+                        }),
+                        false,
+                    )
+                }
+            }
+            Err(TryRecvError::Disconnected) => (None, true),
+        },
+        TcpClientState::Writing {
+            mut stream,
+            out,
+            mut written,
+            deadline,
+        } => {
+            if now >= deadline {
+                return (None, true);
+            }
+            let mut progressed = false;
+            while written < out.len() {
+                match stream.write(&out[written..]) {
+                    Ok(0) => return (None, true),
+                    Ok(n) => {
+                        progressed = true;
+                        written += n;
+                    }
+                    Err(error) if error.kind() == io::ErrorKind::Interrupted => continue,
+                    Err(error) if error.kind() == io::ErrorKind::WouldBlock => {
+                        return (
+                            Some(TcpClientState::Writing {
+                                stream,
+                                out,
+                                written,
+                                deadline,
+                            }),
+                            progressed,
+                        );
+                    }
+                    Err(_) => return (None, true),
+                }
+            }
+            (None, true)
+        }
+    }
+}
+
+#[cfg(not(any(target_arch = "wasm32", target_os = "hermit")))]
+fn serve_tcp_multiplexed(
+    listener: TcpListener,
+    sender: &SyncSender<LocalRequest>,
+    wake: &impl Fn(),
+    stop: &AtomicBool,
+    reply_timeout: Duration,
+) {
+    let mut clients: [Option<TcpClientState>; MAX_CONCURRENT_TCP_CLIENTS] = [None, None, None, None];
+    while !stop.load(Ordering::Acquire) {
+        let mut progressed = false;
+        for slot in &mut clients {
+            if slot.is_some() {
+                continue;
+            }
+            match listener.accept() {
+                Ok((stream, _)) => {
+                    if stream.set_nonblocking(true).is_ok() {
+                        *slot = Some(TcpClientState::Reading {
+                            stream,
+                            buf: Vec::new(),
+                            deadline: Instant::now() + TIMEOUT,
+                        });
+                        progressed = true;
+                    }
+                }
+                Err(error) if error.kind() == io::ErrorKind::Interrupted => continue,
+                Err(error) if error.kind() == io::ErrorKind::WouldBlock => break,
+                Err(_) => return,
+            }
+        }
+
+        let mut active_count = 0usize;
+        let now = Instant::now();
+        for slot in &mut clients {
+            if let Some(client) = slot.take() {
+                let (next, moved) = step_tcp_client(client, sender, wake, reply_timeout, now);
+                progressed |= moved;
+                if next.is_some() {
+                    active_count += 1;
+                }
+                *slot = next;
+            }
+        }
+
+        if !progressed {
+            let sleep_ms = if active_count == 0 { 4 } else { 1 };
+            thread::sleep(Duration::from_millis(sleep_ms));
+        }
+    }
 }
 
 pub fn request_local_control(port: u16, line: &[u8]) -> io::Result<Vec<u8>> {
@@ -407,5 +614,77 @@ mod tests {
         assert_eq!(request.bytes, b"request");
         request.reply.send(b"response".to_vec()).unwrap();
         assert_eq!(read_line(&client).unwrap(), b"response");
+    }
+
+    #[cfg(not(any(target_arch = "wasm32", target_os = "hermit")))]
+    #[test]
+    fn stalled_tcp_client_does_not_head_of_line_block_valid_rpcs() {
+        let control = LocalControl::bind(0, 0).unwrap();
+        let (_, port) = control.ports().unwrap();
+
+        // Connect a stalled client that sends 0 bytes and holds the socket open.
+        let _stalled = TcpStream::connect((Ipv4Addr::LOCALHOST, port)).unwrap();
+        thread::sleep(Duration::from_millis(15));
+
+        let started = Instant::now();
+        let rpc_handle = thread::spawn(move || request_local_control(port, b"ping-fast"));
+
+        let deadline = Instant::now() + Duration::from_millis(500);
+        let req = loop {
+            if let Some(req) = control.command() {
+                break req;
+            }
+            assert!(
+                Instant::now() < deadline,
+                "stalled TCP client blocked valid RPC from reaching LocalControl"
+            );
+            thread::sleep(Duration::from_millis(1));
+        };
+        assert_eq!(req.bytes, b"ping-fast");
+        req.reply.send(b"pong-fast".to_vec()).unwrap();
+
+        let reply = rpc_handle.join().unwrap().unwrap();
+        let elapsed = started.elapsed();
+        assert_eq!(reply, b"pong-fast");
+        assert!(
+            elapsed < Duration::from_millis(100),
+            "valid RPC took {:?} with stalled peer (expected < 100ms, not >= 2000ms HoL stall)",
+            elapsed
+        );
+
+        // Dropping LocalControl while stalled client is still connected must join promptly.
+        let drop_start = Instant::now();
+        drop(control);
+        assert!(
+            drop_start.elapsed() < Duration::from_millis(250),
+            "Drop stalled for {:?}",
+            drop_start.elapsed()
+        );
+    }
+
+    #[cfg(not(any(target_arch = "wasm32", target_os = "hermit")))]
+    #[test]
+    fn drop_closes_tcp_listener_immediately_20_of_20_rebinds() {
+        for iter in 0..20 {
+            let control = LocalControl::bind(0, 0).unwrap();
+            let (udp_port, command_port) = control.ports().unwrap();
+            drop(control);
+
+            let rebound_tcp = TcpListener::bind((Ipv4Addr::LOCALHOST, command_port));
+            assert!(
+                rebound_tcp.is_ok(),
+                "iter {iter}: TCP port {command_port} still in use after Drop: {:?}",
+                rebound_tcp.err()
+            );
+            drop(rebound_tcp);
+
+            let rebound_udp = UdpSocket::bind((Ipv4Addr::LOCALHOST, udp_port));
+            assert!(
+                rebound_udp.is_ok(),
+                "iter {iter}: UDP port {udp_port} still in use after Drop: {:?}",
+                rebound_udp.err()
+            );
+            drop(rebound_udp);
+        }
     }
 }
