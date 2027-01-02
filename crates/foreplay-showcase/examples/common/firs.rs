@@ -176,16 +176,64 @@ impl Pads {
         (at, n, tris)
     }
 }
+/// A way as the forest crate packs it into 32 bits.
+fn normal(o: u32) -> Vec3 {
+    let f = |x: u32| f32::from(x as u16 as i16) / 32767.0;
+    let (x, z) = (f(o), f(o >> 16));
+    let y = 1.0 - x.abs() - z.abs();
+    let q = if y < 0.0 { v((1.0 - z.abs()) * x.signum(), y, (1.0 - x.abs()) * z.signum()) } else { v(x, y, z) };
+    q.normalize_or(Vec3::Y)
+}
+
+/// How far the boughs of a tree reach with their snow, for every height and every way out from its trunk.
+pub struct Reach(Vec<[f32; Reach::WAYS]>);
+
+impl Reach {
+    const WAYS: usize = 48;
+    /// Metres from one height to the next; the lowest one is as far under the foot as boughs can hang.
+    const STEP: f32 = 0.1;
+    const LOW: f32 = -1.0;
+
+    pub fn of(m: &grow::TreeModel) -> Self {
+        let mut far = vec![];
+        for l in &m.leaves {
+            // A shoot from its foot to its tip, with the needles and the snow on both sides.
+            for along in [0.0, 0.5, 1.0] {
+                let p = Vec3::from(l.pos) + normal(l.axis) * (along * l.size);
+                let k = ((p.y - Self::LOW) / Self::STEP).max(0.0) as usize;
+                if k >= far.len() {
+                    far.resize(k + 1, [0.0f32; Self::WAYS]);
+                }
+                let way = &mut far[k][Self::way(p)];
+                *way = way.max(p.with_y(0.0).length() + 0.3 * l.size);
+            }
+        }
+        Self(far)
+    }
+
+    fn way(p: Vec3) -> usize {
+        ((p.x.atan2(p.z) / std::f32::consts::TAU).rem_euclid(1.0) * Self::WAYS as f32) as usize % Self::WAYS
+    }
+
+    /// Whether there is `room` metres of air round `eye`, seen from the foot of the tree. A bough may be anywhere in its
+    /// layer and its sector, so the nearest part of both counts.
+    pub fn free(&self, eye: Vec3, room: f32) -> bool {
+        let half = 0.5 * std::f32::consts::TAU / Self::WAYS as f32;
+        self.0.iter().enumerate().all(|(k, ways)| {
+            let up = ((Self::LOW + (k as f32 + 0.5) * Self::STEP - eye.y).abs() - 0.5 * Self::STEP).max(0.0);
+            up >= room || ways.iter().enumerate().all(|(w, far)| {
+                let (sin, cos) = ((w as f32 + 0.5) * 2.0 * half).sin_cos();
+                let out = v(sin, 0.0, cos);
+                let on = eye.dot(out).clamp(0.0, *far);
+                (eye.with_y(0.0) - out * on).length() - on * half >= (room * room - up * up).sqrt()
+            })
+        })
+    }
+}
+
 /// One tree of the forest crate with a winter's snow on it; near ones have every needle, far ones the
 /// outlines of their shoots.
 pub fn tree(sp: &foreplay_flora::species::Species, m: &grow::TreeModel, near: usize) -> Scene {
-    let normal = |o: u32| {
-        let f = |x: u32| f32::from(x as u16 as i16) / 32767.0;
-        let (x, z) = (f(o), f(o >> 16));
-        let y = 1.0 - x.abs() - z.abs();
-        let q = if y < 0.0 { v((1.0 - z.abs()) * x.signum(), y, (1.0 - x.abs()) * z.signum()) } else { v(x, y, z) };
-        q.normalize_or(Vec3::Y)
-    };
     let mut s = Scene::default();
     let index = &m.bark_index[..m.bark_counts[near] as usize];
     let p: Vec<Vec3> = m.bark.iter().map(|b| b.pos.into()).collect();
@@ -262,6 +310,11 @@ mod tests {
         assert!(edges.iter().all(|((a, b), many)| *many == 1 && edges.contains_key(&(*b, *a))));
         assert_eq!(at.len() as i64 - edges.len() as i64 / 2 + tris.len() as i64, 2, "one pad");
         let fir = grow::grow(&species::FIR, 32);
+        // No air within its boughs, enough of it some metres away.
+        let reach = Reach::of(&fir);
+        assert!(!reach.free(v(0.8, 2.0, 0.0), 0.5) && reach.free(v(9.0, 2.0, 0.0), 0.5));
+        let tip = |l: &grow::Leaf| Vec3::from(l.pos) + normal(l.axis) * l.size;
+        assert!(fir.leaves.iter().step_by(997).all(|l| !reach.free(tip(l), 0.15)), "the tip of a shoot is no air");
         assert!(tree(&species::FIR, &fir, 2).len() > 10_000);
     }
 }
