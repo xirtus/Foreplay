@@ -28,7 +28,10 @@ pub const CRANIAL_AXES_SCALE: Vec3 = Vec3::new(0.86, 1.12, 0.98);
 
 const FPGM_HEADER_LEN: usize = 7 + 4 + 4 + 12; // magic + version + count + color_rgb
 const FPGM_STRAND_HEADER_LEN: usize = 1 + 2 + 12 + 4 + 4; // zone + count + normal + 2 radii
-const GOLDEN_ANGLE: f32 = 2.399_963_2;
+const SCALP_HAIRLINE_BASE: f32 = 0.04;
+const SCALP_HAIRLINE_AMP: f32 = 0.38;
+/// Fractional golden-angle turn (`1 - 1 / phi == GOLDEN_ANGLE / TAU`).
+const GOLDEN_TURN: f64 = 0.381_966_011_250_105_1;
 
 /// Anatomical hair growth zone.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -761,6 +764,25 @@ pub fn extract_groom_from_sculpted_mesh(
     }
 }
 
+fn scalp_hairline_y(dir: Vec3) -> f32 {
+    SCALP_HAIRLINE_BASE + SCALP_HAIRLINE_AMP * dir.x.atan2(dir.z).cos()
+}
+
+/// Solves the equal-area azimuth CDF for the anatomical scalp cap
+/// `y in [hairline_y(phi), 1.0]` using Newton-Raphson iterations.
+fn scalp_azimuth_from_cdf(u: f32) -> f32 {
+    const SPAN: f32 = 1.0 - SCALP_HAIRLINE_BASE;
+    const RATIO: f32 = SCALP_HAIRLINE_AMP / SPAN;
+    let target = u * TAU - PI;
+    let mut phi = target;
+    for _ in 0..5 {
+        let err = (phi - RATIO * phi.sin()) - target;
+        let deriv = 1.0 - RATIO * phi.cos();
+        phi -= err / deriv;
+    }
+    phi
+}
+
 fn generate_scalp_zone(
     head_center: Vec3,
     head_radius: f32,
@@ -778,35 +800,30 @@ fn generate_scalp_zone(
     let whorl_dir = whorl_direction(recipe.whorl_pos_xz);
     let segments = scalp_segment_count(recipe.scalp_length_m);
 
-    // Oversample a Fibonacci sphere and retain points above the anatomical hairline.
-    let mut roots = Vec::with_capacity(count);
-    let mut sample_idx = 0_usize;
-    let max_samples = count.saturating_mul(8).max(64);
-    while roots.len() < count && sample_idx < max_samples {
-        let t = (sample_idx as f32 + 0.5) / (max_samples as f32);
-        let y = 1.0 - 2.0 * t;
+    // Distribute roots across the full anatomical scalp cap (crown, forehead,
+    // sides, and nape) via an equal-area warped Fibonacci lattice so every
+    // sample lies above the hairline without clustering on the crown.
+    for idx in 0..count {
+        let t = (idx as f32 + 0.5) / (count as f32);
+        let u = ((idx as f64) * GOLDEN_TURN).rem_euclid(1.0) as f32;
+        let phi = scalp_azimuth_from_cdf(u);
+        let span = (1.0 - SCALP_HAIRLINE_BASE) - SCALP_HAIRLINE_AMP * phi.cos();
+        let y = 1.0 - t * span;
         let radial = (1.0 - y * y).max(0.0).sqrt();
-        let theta = GOLDEN_ANGLE * (sample_idx as f32);
-        let d = Vec3::new(theta.cos() * radial, y, theta.sin() * radial).normalize_or_zero();
-        sample_idx += 1;
+        let d = Vec3::new(radial * phi.sin(), y, radial * phi.cos()).normalize_or_zero();
 
-        let az = d.x.atan2(d.z);
-        let hairline_y = 0.04 + 0.38 * az.cos();
-        if d.y >= hairline_y {
-            let jitter = Vec3::new(
-                rng.next_signed_f32() * 0.035,
-                rng.next_signed_f32() * 0.025,
-                rng.next_signed_f32() * 0.035,
-            );
-            let dir = (d + jitter).normalize_or_zero();
-            let az_j = dir.x.atan2(dir.z);
-            if dir.y >= 0.04 + 0.38 * az_j.cos() {
-                roots.push(dir);
-            }
-        }
-    }
+        let jitter = Vec3::new(
+            rng.next_signed_f32() * 0.035,
+            rng.next_signed_f32() * 0.025,
+            rng.next_signed_f32() * 0.035,
+        );
+        let jittered = (d + jitter).normalize_or_zero();
+        let dir = if jittered.y >= scalp_hairline_y(jittered) {
+            jittered
+        } else {
+            d
+        };
 
-    for (idx, dir) in roots.into_iter().enumerate() {
         let root = head_center + dir * radii + ellipsoid_normal(dir * radii, radii) * clearance;
         let strand = build_scalp_strand(
             root,
@@ -1497,6 +1514,8 @@ impl<'a> ByteCursor<'a> {
 mod tests {
     use super::*;
 
+    const GOLDEN_ANGLE: f32 = 2.399_963_2;
+
     fn test_head() -> (Vec3, f32) {
         (Vec3::new(0.0, 1.65, 0.0), 0.10)
     }
@@ -1622,6 +1641,68 @@ mod tests {
             crown_swirl_samples > 0,
             "expected non-zero tangential whorl swirl near crown"
         );
+    }
+
+    #[test]
+    fn scalp_roots_cover_full_hairline_region() {
+        let (center, radius) = test_head();
+        let radii = cranial_radii(radius);
+        for recipe in [
+            GroomRecipe::default(),
+            GroomRecipe::short_crop(),
+            GroomRecipe::full_beard(),
+        ] {
+            let groom = AnatomicalGroom::generate(center, radius, &recipe);
+            let mut scalp_count = 0_usize;
+            let mut min_y = f32::INFINITY;
+            let mut max_y = f32::NEG_INFINITY;
+            let mut front_lower = 0_usize;
+            let mut side_lower = 0_usize;
+            let mut back_lower = 0_usize;
+
+            for strand in &groom.strands {
+                if strand.zone != GroomZone::Scalp {
+                    continue;
+                }
+                scalp_count += 1;
+                let local = strand.points[0] - center;
+                let dir = Vec3::new(local.x / radii.x, local.y / radii.y, local.z / radii.z)
+                    .normalize_or_zero();
+                let hl = scalp_hairline_y(dir);
+                assert!(
+                    dir.y + 0.005 >= hl,
+                    "scalp root below hairline: y={}, hairline_y={hl}",
+                    dir.y
+                );
+                min_y = min_y.min(dir.y);
+                max_y = max_y.max(dir.y);
+                if dir.z > 0.5 && dir.y < 0.65 {
+                    front_lower += 1;
+                }
+                if dir.x.abs() > 0.5 && dir.y < 0.45 {
+                    side_lower += 1;
+                }
+                if dir.z < -0.5 && dir.y < -0.10 {
+                    back_lower += 1;
+                }
+            }
+
+            assert_eq!(scalp_count, recipe.scalp_strand_count);
+            assert!(max_y > 0.90, "expected crown roots, got max_y={max_y}");
+            assert!(min_y < -0.15, "expected nape roots, got min_y={min_y}");
+            assert!(
+                front_lower > 10,
+                "expected forehead roots, got {front_lower}"
+            );
+            assert!(
+                side_lower > 20,
+                "expected temple/side roots, got {side_lower}"
+            );
+            assert!(
+                back_lower > 10,
+                "expected lower back roots, got {back_lower}"
+            );
+        }
     }
 
     #[test]
