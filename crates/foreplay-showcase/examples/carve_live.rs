@@ -3722,27 +3722,22 @@ fn main() {
     let active_surf_view = if real_video { &surf_view } else { &surf_scene_view };
     let rv_cfg = build_alpine_real_video_camera_config();
     let mut rv_runner = cinema_mode.then(|| {
-        let mut r = RealVideoCameraGpuRunner::new(&device, &queue, LIVE_W, LIVE_H);
+        let mut r = RealVideoCameraGpuRunner::new_external(&device, &queue, LIVE_W, LIVE_H, false);
         r.set_config(&queue, &rv_cfg);
-        // Retain internal `hdr_in_tex` populated by `rv.upload_frame(...)`: the scene/plume
+        // Retain internal `hdr_in_tex` lazily upgraded by `rv.upload_frame(...)`: the scene/plume
         // shaders write alpha = 1.0, whereas `cs_real_video_camera` reads linear depth and
-        // locked-UI sentinels from `hdr_in.a`.
+        // locked-UI sentinels from `hdr_in.a`. `new_external` still keeps `readback_buf` lazy.
         r
     });
-    let rv_out_view = rv_runner
-        .as_ref()
-        .map(|r| r.output_texture().create_view(&wgpu::TextureViewDescriptor::default()));
     let mut pixsoma_runner = cinema_mode.then(|| {
         let weights = PixSomaV2Weights::open_hdr_t4_trained();
-        let mut r = PixSomaV2GpuRunner::new_with_scale(
+        let mut r = PixSomaV2GpuRunner::new_external(
             &device,
             LIVE_W,
             LIVE_H,
             &weights,
             PixSomaV2Scale::Quarter,
         );
-        // Zero-readback bind straight from RealVideoCameraGpuRunner's linear Rgba16Float HDR output!
-        r.bind_external_hdr(&device, rv_out_view.as_ref().expect("rv out view"));
         // Snow-calibrated sparse surprise ramp skips flat sky & smooth far snow while refining
         // carved corduroy, ski trench, backlit plume, and treeline with zero visible seam.
         r.set_surprise_ramp(&queue, 0.50, 0.30, pixsoma_floor);
@@ -3755,11 +3750,8 @@ fn main() {
         let (cart, cfg, glare) = build_alpine_cinema_stock();
         let bytes = cart.to_bytes().expect("valid 12432B FPCINE01 cartridge");
         assert_eq!(bytes.len(), CINEMA_CARTRIDGE_BYTES);
-        let mut c = FusedPixSomaCineGpuRunner::new(&device, &queue, LIVE_W, LIVE_H);
+        let mut c = FusedPixSomaCineGpuRunner::new_external(&device, &queue, LIVE_W, LIVE_H);
         c.set_cartridge(&queue, &cart, &cfg, Some(&glare));
-        let ps = pixsoma_runner.as_ref().expect("pixsoma runner");
-        let aux = ps.quarter_aux_views().expect("quarter aux views");
-        c.bind_pixsoma_inputs(&device, rv_out_view.as_ref().expect("rv out view"), aux, None);
         if let Some(ref mask) = locked_ui_mask {
             let neutral_depths = vec![5.0_f32; (LIVE_W as usize) * (LIVE_H as usize)];
             c.upload_depth_and_mask(&queue, &neutral_depths, Some(mask));
@@ -3768,7 +3760,7 @@ fn main() {
     });
 
     let mut taa_runner = taa_enabled.then(|| {
-        let mut t = TemporalCinemaStabilizerGpuRunner::new(&device, &queue, LIVE_W, LIVE_H);
+        let mut t = TemporalCinemaStabilizerGpuRunner::new_external(&device, &queue, LIVE_W, LIVE_H);
         let cfg = build_alpine_temporal_cinema_config(auto_exposure_enabled, 0);
         t.set_config(&queue, &cfg);
         t
@@ -3993,6 +3985,15 @@ fn main() {
             fused_cine_runner.as_mut(),
         ) {
             rv.upload_frame(&queue, &hdr_rgb_cpu, &rv_guide_cpu);
+            // Zero-readback bind straight from RealVideoCameraGpuRunner's linear Rgba16Float HDR
+            // output AFTER `rv.upload_frame(...)` upgrades `new_external`'s lazy output texture
+            // to full-res `LIVE_W x LIVE_H`.
+            let rv_out_view = rv
+                .output_texture()
+                .create_view(&wgpu::TextureViewDescriptor::default());
+            ps.bind_external_hdr(&device, &rv_out_view);
+            let aux = ps.quarter_aux_views().expect("quarter aux views");
+            fc.bind_pixsoma_inputs(&device, &rv_out_view, aux, None);
             if let Some(taa) = taa_runner.as_mut() {
                 // Feed TAA from the RealVideo output (matching the capture pipeline), not raw scene HDR.
                 let _ = rv.dispatch_timed_breakdown(&device, &queue);
@@ -4534,12 +4535,17 @@ fn main() {
             let saved_mb = fused_cine_runner
                 .as_ref()
                 .map_or(0.0, |c| c.eliminated_intermediate_hdr_bytes() as f64 / (1024.0 * 1024.0));
+            let chain_vram_mib = (rv_runner.as_ref().map_or(0, |r| r.resident_vram_bytes())
+                + taa_runner.as_ref().map_or(0, |t| t.resident_vram_bytes())
+                + pixsoma_runner.as_ref().map_or(0, |p| p.resident_vram_bytes())
+                + fused_cine_runner.as_ref().map_or(0, |c| c.resident_vram_bytes())) as f64
+                / (1024.0 * 1024.0);
             let mie_fwd = eval_powder_plume_scatter(0.85, 0.25, 0.80, [4.65, 4.32, 3.58], [0.11, 0.35, 1.15]);
             let mie_side = eval_powder_plume_scatter(0.0, 0.25, 0.80, [4.65, 4.32, 3.58], [0.11, 0.35, 1.15]);
             let luma3 = |c: [f32; 3]| 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2];
             let mie_ratio = luma3(mie_fwd) / luma3(mie_side).max(1e-6);
             println!(
-                "GPU pass timestamps (LIVE grand real-video chain): scene_ms={scene_ms:.3}ms (shadow={sp50:.3}ms + main={scp50:.3}ms + plume_m5={plp50:.3}ms) | rv_camera_ms={rvp50:.3}ms (star_mask={rv_mask_p50:.3}ms + main={rv_main_p50:.3}ms) | taa_ms={taap50:.3}ms (enabled={taa_enabled} ae={auto_exposure_enabled}) | pixsoma_q_ms={psp50:.3}ms (open_hdr_t4 lambda={pixsoma_lambda:.2} floor={pixsoma_floor:.2}) | fused_cine_ms={cnp50:.3}ms (aux={cn_aux_p50:.3}ms + fused_comp={cn_comp_p50:.3}ms, saved={saved_mb:.2}MiB HDR) | total_ms={total_ms:.3}ms (p50_sum={gp50:.3}ms, p99={gp99:.3}ms, max={gmax:.3}ms, {fps:.1} FPS)"
+                "GPU pass timestamps (LIVE grand real-video chain): scene_ms={scene_ms:.3}ms (shadow={sp50:.3}ms + main={scp50:.3}ms + plume_m5={plp50:.3}ms) | rv_camera_ms={rvp50:.3}ms (star_mask={rv_mask_p50:.3}ms + main={rv_main_p50:.3}ms) | taa_ms={taap50:.3}ms (enabled={taa_enabled} ae={auto_exposure_enabled}) | pixsoma_q_ms={psp50:.3}ms (open_hdr_t4 lambda={pixsoma_lambda:.2} floor={pixsoma_floor:.2}) | fused_cine_ms={cnp50:.3}ms (aux={cn_aux_p50:.3}ms + fused_comp={cn_comp_p50:.3}ms, saved={saved_mb:.2}MiB HDR, chain_vram={chain_vram_mib:.2}MiB) | total_ms={total_ms:.3}ms (p50_sum={gp50:.3}ms, p99={gp99:.3}ms, max={gmax:.3}ms, {fps:.1} FPS)"
             );
             println!(
                 "GPU steady-state active-clock p50 (1920x1080 zero-stall): scene={:.3}ms | rv_camera={:.3}ms | taa={:.3}ms | pixsoma_q={:.3}ms | fused_cine={:.3}ms | total={:.3}ms ({:.1} FPS, target <= 12.50ms)",
@@ -4817,7 +4823,7 @@ mod tests {
             }
         }
 
-        let mut rv = RealVideoCameraGpuRunner::new(&device, &queue, w, h);
+        let mut rv = RealVideoCameraGpuRunner::new_external(&device, &queue, w, h, false);
         rv.set_config(&queue, &cfg);
         rv.upload_frame(&queue, &hdr, &guide);
         let _ = rv.dispatch_timed(&device, &queue);
@@ -4835,11 +4841,11 @@ mod tests {
         // Zero-readback bind compatibility into PixSomaV2GpuRunner + FusedPixSomaCineGpuRunner.
         let rv_view = rv.output_texture().create_view(&wgpu::TextureViewDescriptor::default());
         let weights = PixSomaV2Weights::open_hdr_t4_trained();
-        let mut ps = PixSomaV2GpuRunner::new_with_scale(&device, w, h, &weights, PixSomaV2Scale::Quarter);
+        let mut ps = PixSomaV2GpuRunner::new_external(&device, w, h, &weights, PixSomaV2Scale::Quarter);
         ps.bind_external_hdr(&device, &rv_view);
         ps.set_lambda(&queue, PIXSOMA_OPEN_HDR_LAMBDA);
         let (cart, fcfg, glare) = build_alpine_cinema_stock();
-        let mut fc = FusedPixSomaCineGpuRunner::new(&device, &queue, w, h);
+        let mut fc = FusedPixSomaCineGpuRunner::new_external(&device, &queue, w, h);
         fc.set_cartridge(&queue, &cart, &fcfg, Some(&glare));
         fc.bind_pixsoma_inputs(&device, &rv_view, ps.quarter_aux_views().expect("aux"), None);
         let _ = fc.dispatch_full_frame_timed(&device, &queue, &mut ps);
@@ -5251,11 +5257,11 @@ mod tests {
             };
             n
         ];
-        let mut taa = TemporalCinemaStabilizerGpuRunner::new(&device, &queue, w, h);
+        let mut taa = TemporalCinemaStabilizerGpuRunner::new_external(&device, &queue, w, h);
         let weights = PixSomaV2Weights::open_hdr_t4_trained();
-        let mut ps = PixSomaV2GpuRunner::new_with_scale(&device, w, h, &weights, PixSomaV2Scale::Quarter);
+        let mut ps = PixSomaV2GpuRunner::new_external(&device, w, h, &weights, PixSomaV2Scale::Quarter);
         let (cart, fcfg, glare) = build_alpine_cinema_stock();
-        let mut fc = FusedPixSomaCineGpuRunner::new(&device, &queue, w, h);
+        let mut fc = FusedPixSomaCineGpuRunner::new_external(&device, &queue, w, h);
         fc.set_cartridge(&queue, &cart, &fcfg, Some(&glare));
 
         for (fi, frame_hdr) in [&hdr0, &hdr1].into_iter().enumerate() {
@@ -5436,7 +5442,7 @@ mod tests {
         let (w, h) = (64u32, 64u32);
         let n = (w * h) as usize;
         let hdr_in = vec![[0.25_f32, 0.75, 0.875]; n];
-        let mut rv = RealVideoCameraGpuRunner::new(&device, &queue, w, h);
+        let mut rv = RealVideoCameraGpuRunner::new_external(&device, &queue, w, h, false);
         let guide = vec![
             RealVideoGuidePixel {
                 depth: 8.0,
@@ -5455,7 +5461,7 @@ mod tests {
         let rv_view = rv
             .output_texture()
             .create_view(&wgpu::TextureViewDescriptor::default());
-        let mut ps = PixSomaV2GpuRunner::new_with_scale(
+        let mut ps = PixSomaV2GpuRunner::new_external(
             &device,
             w,
             h,
@@ -5466,7 +5472,7 @@ mod tests {
         ps.set_lambda(&queue, PIXSOMA_OPEN_HDR_LAMBDA);
 
         let (cart, fcfg, glare) = build_alpine_cinema_stock();
-        let mut fc = FusedPixSomaCineGpuRunner::new(&device, &queue, w, h);
+        let mut fc = FusedPixSomaCineGpuRunner::new_external(&device, &queue, w, h);
         fc.set_cartridge(&queue, &cart, &fcfg, Some(&glare));
         fc.bind_pixsoma_inputs(&device, &rv_view, ps.quarter_aux_views().expect("aux"), None);
         let mask = build_locked_ui_mask(w, h, [8, 8, 16, 8]);
@@ -5477,5 +5483,177 @@ mod tests {
         let mut rgba = Vec::new();
         fc.readback_rgba8(&device, &queue, &mut rgba).expect("fused rgba8");
         assert_eq!(measure_locked_ui_drift_lsb(&rv_hdr, &rgba, &mask), Some(0.0));
+    }
+
+    #[test]
+    fn external_runner_chain_saves_1080p_vram_with_zero_output_and_ui_drift() {
+        let instance = wgpu::Instance::default();
+        let Some(adapter) = pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
+            power_preference: wgpu::PowerPreference::HighPerformance,
+            compatible_surface: None,
+            force_fallback_adapter: false,
+            apply_limit_buckets: false,
+        }))
+        .ok() else {
+            return;
+        };
+        let Ok((device, queue)) = pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor {
+            label: Some("carve_live_external_vram_test"),
+            required_features: wgpu::Features::empty(),
+            required_limits: wgpu::Limits::default(),
+            memory_hints: wgpu::MemoryHints::Performance,
+            experimental_features: wgpu::ExperimentalFeatures::disabled(),
+            trace: wgpu::Trace::Off,
+        })) else {
+            return;
+        };
+
+        // 1. Measure exact 1920x1080 resident VRAM savings: legacy `new()` vs `new_external()`.
+        let weights = PixSomaV2Weights::open_hdr_t4_trained();
+        let legacy_1080p = {
+            let rv = RealVideoCameraGpuRunner::new(&device, &queue, LIVE_W, LIVE_H);
+            let ps = PixSomaV2GpuRunner::new_with_scale(
+                &device,
+                LIVE_W,
+                LIVE_H,
+                &weights,
+                PixSomaV2Scale::Quarter,
+            );
+            let fc = FusedPixSomaCineGpuRunner::new(&device, &queue, LIVE_W, LIVE_H);
+            let taa = TemporalCinemaStabilizerGpuRunner::new(&device, &queue, LIVE_W, LIVE_H);
+            (
+                rv.resident_vram_bytes(),
+                ps.resident_vram_bytes(),
+                fc.resident_vram_bytes(),
+                taa.resident_vram_bytes(),
+            )
+        };
+        let ext_1080p = {
+            let rv = RealVideoCameraGpuRunner::new_external(&device, &queue, LIVE_W, LIVE_H, false);
+            let ps = PixSomaV2GpuRunner::new_external(
+                &device,
+                LIVE_W,
+                LIVE_H,
+                &weights,
+                PixSomaV2Scale::Quarter,
+            );
+            let fc = FusedPixSomaCineGpuRunner::new_external(&device, &queue, LIVE_W, LIVE_H);
+            let taa = TemporalCinemaStabilizerGpuRunner::new_external(&device, &queue, LIVE_W, LIVE_H);
+            (
+                rv.resident_vram_bytes(),
+                ps.resident_vram_bytes(),
+                fc.resident_vram_bytes(),
+                taa.resident_vram_bytes(),
+            )
+        };
+        let legacy_total = legacy_1080p.0 + legacy_1080p.1 + legacy_1080p.2 + legacy_1080p.3;
+        let ext_total = ext_1080p.0 + ext_1080p.1 + ext_1080p.2 + ext_1080p.3;
+        let saved_total = legacy_total.saturating_sub(ext_total);
+        let mib = |b: u64| b as f64 / (1024.0 * 1024.0);
+        println!(
+            "1080p VRAM (legacy -> external): rv={:.2}->{:.2}MiB (-{:.2}MiB) | ps={:.2}->{:.2}MiB (-{:.2}MiB) | fc={:.2}->{:.2}MiB (-{:.2}MiB) | taa={:.2}->{:.2}MiB (-{:.2}MiB) | total={:.2}->{:.2}MiB (-{:.2}MiB)",
+            mib(legacy_1080p.0),
+            mib(ext_1080p.0),
+            mib(legacy_1080p.0.saturating_sub(ext_1080p.0)),
+            mib(legacy_1080p.1),
+            mib(ext_1080p.1),
+            mib(legacy_1080p.1.saturating_sub(ext_1080p.1)),
+            mib(legacy_1080p.2),
+            mib(ext_1080p.2),
+            mib(legacy_1080p.2.saturating_sub(ext_1080p.2)),
+            mib(legacy_1080p.3),
+            mib(ext_1080p.3),
+            mib(legacy_1080p.3.saturating_sub(ext_1080p.3)),
+            mib(legacy_total),
+            mib(ext_total),
+            mib(saved_total),
+        );
+        // External-construction GPU VRAM savings across all 4 runners at 1080p exceed 115 MiB
+        // (rv -43.51 MiB, ps -31.64 MiB, fc -17.80 MiB, taa -23.73 MiB = -116.67 MiB).
+        assert!(
+            saved_total > 115 * 1024 * 1024,
+            "expected >115 MiB 1080p external VRAM savings, got {:.2} MiB",
+            mib(saved_total)
+        );
+        // Even with carve_live's `rv.upload_frame` + `fc.readback_rgba8` (no ui_mask, no taa),
+        // ps (-31.64 MiB) + fc depth/mask (-9.89 MiB) stay saved permanently.
+        assert!(legacy_1080p.1.saturating_sub(ext_1080p.1) > 31 * 1024 * 1024);
+        assert!(legacy_1080p.2.saturating_sub(ext_1080p.2) > 17 * 1024 * 1024);
+
+        // 2. Verify exact 0-LSB visual parity, 0-LSB locked-UI drift, and 0 non-finite outputs
+        //    between legacy `new()` and `new_external()` chains on a 64x64 alpine frame.
+        let (w, h) = (64u32, 64u32);
+        let n = (w * h) as usize;
+        let mut hdr_in = vec![[0.65_f32, 0.72, 0.94]; n];
+        hdr_in[(32 * w + 32) as usize] = [5.2, 4.9, 4.5];
+        let guide = vec![
+            RealVideoGuidePixel {
+                depth: 6.5,
+                normal: [0.0, 0.88, 0.47],
+                motion_px: [2.0, -1.0],
+                flags: 0,
+            };
+            n
+        ];
+        let mask = build_locked_ui_mask(w, h, [8, 8, 16, 8]);
+        let depths = vec![6.5_f32; n];
+        let rv_cfg = build_alpine_real_video_camera_config();
+        let (cart, fcfg, glare) = build_alpine_cinema_stock();
+
+        let run_chain = |external: bool| -> (Vec<[f32; 4]>, Vec<u8>) {
+            let mut rv = if external {
+                RealVideoCameraGpuRunner::new_external(&device, &queue, w, h, false)
+            } else {
+                RealVideoCameraGpuRunner::new(&device, &queue, w, h)
+            };
+            rv.set_config(&queue, &rv_cfg);
+            rv.upload_frame(&queue, &hdr_in, &guide);
+            let _ = rv.dispatch_timed_breakdown(&device, &queue);
+            let mut rv_hdr = Vec::new();
+            rv.readback_hdr(&device, &queue, &mut rv_hdr).expect("rv readback");
+
+            let mut taa = if external {
+                TemporalCinemaStabilizerGpuRunner::new_external(&device, &queue, w, h)
+            } else {
+                TemporalCinemaStabilizerGpuRunner::new(&device, &queue, w, h)
+            };
+            let rv_rgb: Vec<[f32; 3]> = rv_hdr.iter().map(|p| [p[0], p[1], p[2]]).collect();
+            taa.set_config(&queue, &build_alpine_temporal_cinema_config(false, 0));
+            taa.upload_frame(&queue, &rv_rgb, &guide);
+            let _ = taa.dispatch_timed_breakdown(&device, &queue);
+            let mut taa_hdr = Vec::new();
+            taa.readback_hdr(&device, &queue, &mut taa_hdr).expect("taa readback");
+
+            let taa_view = taa
+                .output_texture()
+                .create_view(&wgpu::TextureViewDescriptor::default());
+            let mut ps = if external {
+                PixSomaV2GpuRunner::new_external(&device, w, h, &weights, PixSomaV2Scale::Quarter)
+            } else {
+                PixSomaV2GpuRunner::new_with_scale(&device, w, h, &weights, PixSomaV2Scale::Quarter)
+            };
+            ps.bind_external_hdr(&device, &taa_view);
+            ps.set_lambda(&queue, PIXSOMA_OPEN_HDR_LAMBDA);
+
+            let mut fc = if external {
+                FusedPixSomaCineGpuRunner::new_external(&device, &queue, w, h)
+            } else {
+                FusedPixSomaCineGpuRunner::new(&device, &queue, w, h)
+            };
+            fc.set_cartridge(&queue, &cart, &fcfg, Some(&glare));
+            fc.bind_pixsoma_inputs(&device, &taa_view, ps.quarter_aux_views().expect("aux"), None);
+            fc.upload_depth_and_mask(&queue, &depths, Some(&mask));
+            let _ = fc.dispatch_full_frame_timed(&device, &queue, &mut ps);
+            let mut rgba = Vec::new();
+            fc.readback_rgba8(&device, &queue, &mut rgba).expect("fc readback");
+            (taa_hdr, rgba)
+        };
+
+        let (legacy_hdr, legacy_rgba) = run_chain(false);
+        let (ext_hdr, ext_rgba) = run_chain(true);
+        assert_eq!(count_non_finite_rgba_hdr(&ext_hdr), 0);
+        assert_eq!(legacy_hdr, ext_hdr, "external HDR chain must match legacy chain bit-for-bit");
+        assert_eq!(legacy_rgba, ext_rgba, "external chain must match legacy chain bit-for-bit");
+        assert_eq!(measure_locked_ui_drift_lsb(&ext_hdr, &ext_rgba, &mask), Some(0.0));
     }
 }
