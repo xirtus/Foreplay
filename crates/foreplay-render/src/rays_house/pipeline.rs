@@ -5861,7 +5861,7 @@ impl RealVideoPostPipeState {
             let freshly_created = self.temporal_runner.is_none();
             if freshly_created {
                 self.temporal_runner =
-                    Some(TemporalCinemaStabilizerGpuRunner::new(device, queue, w, h));
+                    Some(TemporalCinemaStabilizerGpuRunner::new_external(device, queue, w, h));
                 self.temporal_out_views.clear();
                 self.last_temporal_hdr_key = None;
                 self.last_temporal_config = None;
@@ -16112,6 +16112,86 @@ mod tests {
             alpine_after_total < alpine_before_ext_cine,
             "alpine_cinema total VRAM must drop ({alpine_after_total} vs {alpine_before_ext_cine})"
         );
+
+        // Verify TemporalCinemaStabilizerGpuRunner::new_external() skips full-res hdr_in, motion,
+        // and lazy readback staging at 1080p for both alpine_cinema+temporal and full_3_stage+temporal!
+        let temp_int = TemporalCinemaStabilizerGpuRunner::new(device, queue, w_hd, h_hd);
+        let temp_ext = TemporalCinemaStabilizerGpuRunner::new_external(device, queue, w_hd, h_hd);
+        let temp_int_bytes = temp_int.resident_vram_bytes();
+        let temp_ext_bytes = temp_ext.resident_vram_bytes();
+        assert!(
+            temp_ext_bytes < temp_int_bytes,
+            "TemporalCinemaStabilizerGpuRunner::new_external must save VRAM ({temp_ext_bytes} vs {temp_int_bytes})"
+        );
+
+        let alpine_temp_cfg = RealVideoPostConfig {
+            temporal_stabilizer: Some(TemporalCinemaConfig::default()),
+            ..RealVideoPostConfig::alpine_cinema()
+        };
+        rv.sync_stage_allocations(device, w_hd, h_hd, &alpine_temp_cfg, &mut reset_pending);
+        let alpine_temp_bridge = rv.vram_breakdown().bridge_bytes();
+        let alpine_temp_before =
+            alpine_temp_bridge + ps_ext.resident_vram_bytes() + fused_int_bytes + temp_int_bytes;
+        let alpine_temp_after =
+            alpine_temp_bridge + ps_ext.resident_vram_bytes() + fused_ext_bytes + temp_ext_bytes;
+        println!(
+            "[RV VRAM 1080p] alpine_cinema+TAA   | BEFORE(new)={:6.2} MiB ({alpine_temp_before} B) -> AFTER(new_external)={:6.2} MiB ({alpine_temp_after} B) | SAVED={:6.2} MiB ({} B) | temporal={:.2}->{:.2} MiB",
+            mib(alpine_temp_before),
+            mib(alpine_temp_after),
+            mib(alpine_temp_before - alpine_temp_after),
+            alpine_temp_before - alpine_temp_after,
+            mib(temp_int_bytes),
+            mib(temp_ext_bytes),
+        );
+        assert!(alpine_temp_after < alpine_temp_before);
+
+        let full_3_cfg = RealVideoPostConfig {
+            enabled: true,
+            camera: Some(RealVideoCameraConfig::alpine_action_60fps()),
+            portrait: Some(PortraitRealismConfig::cinema_portrait()),
+            cinema_cartridge: Some(CinemaStockCartridge::alpine_snow_daylight()),
+            clob_v2: Some(ClobV2::neutral_identity()),
+            pixsoma_weights: Some(PixSomaV2Weights::open_hdr_t4_trained()),
+            ..RealVideoPostConfig::default()
+        };
+        rv.sync_stage_allocations(device, w_hd, h_hd, &full_3_cfg, &mut reset_pending);
+        let full_3_bridge = rv.vram_breakdown().bridge_bytes();
+        let full_3_before = full_3_bridge + ps_ext.resident_vram_bytes() + fused_int_bytes;
+        let full_3_after = full_3_bridge + ps_ext.resident_vram_bytes() + fused_ext_bytes;
+        println!(
+            "[RV VRAM 1080p] full_3_stage TOTAL  | BEFORE(new)={:6.2} MiB ({full_3_before} B) -> AFTER(new_external)={:6.2} MiB ({full_3_after} B) | SAVED={:6.2} MiB ({} B) | fused={:.2}->{:.2} MiB",
+            mib(full_3_before),
+            mib(full_3_after),
+            mib(full_3_before - full_3_after),
+            full_3_before - full_3_after,
+            mib(fused_int_bytes),
+            mib(fused_ext_bytes),
+        );
+        assert!(full_3_after < full_3_before);
+
+        let full_3_temp_cfg = RealVideoPostConfig {
+            temporal_stabilizer: Some(TemporalCinemaConfig::default()),
+            ..full_3_cfg
+        };
+        rv.sync_stage_allocations(device, w_hd, h_hd, &full_3_temp_cfg, &mut reset_pending);
+        let full_3_temp_bridge = rv.vram_breakdown().bridge_bytes();
+        let full_3_temp_before =
+            full_3_temp_bridge + ps_ext.resident_vram_bytes() + fused_int_bytes + temp_int_bytes;
+        let full_3_temp_after =
+            full_3_temp_bridge + ps_ext.resident_vram_bytes() + fused_ext_bytes + temp_ext_bytes;
+        println!(
+            "[RV VRAM 1080p] full_3_stage+TAA    | BEFORE(new)={:6.2} MiB ({full_3_temp_before} B) -> AFTER(new_external)={:6.2} MiB ({full_3_temp_after} B) | SAVED={:6.2} MiB ({} B) | temporal={:.2}->{:.2} MiB",
+            mib(full_3_temp_before),
+            mib(full_3_temp_after),
+            mib(full_3_temp_before - full_3_temp_after),
+            full_3_temp_before - full_3_temp_after,
+            mib(temp_int_bytes),
+            mib(temp_ext_bytes),
+        );
+        assert!(full_3_temp_after < full_3_temp_before);
+
+        drop(temp_int);
+        drop(temp_ext);
         drop(fused_int);
         drop(fused_ext);
         drop(ps_ext);
@@ -16655,6 +16735,28 @@ mod tests {
             .filter(|(a, b)| a != b)
             .count();
         assert_eq!(t_diff_bytes, 0, "temporal camera-cut diff must be 0 B");
+
+        // Verify live temporal_runner stayed on the external seam (never allocated full-res internal
+        // hdr_in/motion/readback staging) and vram_breakdown() delegates to its live resident bytes.
+        let t_live_bytes = pipe_t
+            .real_video_post_state
+            .as_ref()
+            .expect("real_video_post_state active")
+            .vram_breakdown()
+            .temporal_runner_bytes;
+        let t_legacy_bytes =
+            TemporalCinemaStabilizerGpuRunner::new(device, queue, w, h).resident_vram_bytes();
+        let t_ext_expected =
+            TemporalCinemaStabilizerGpuRunner::new_external(device, queue, w, h)
+                .resident_vram_bytes();
+        assert_eq!(
+            t_live_bytes, t_ext_expected,
+            "live temporal_runner must stay on new_external VRAM ({t_live_bytes} vs {t_ext_expected})"
+        );
+        assert!(
+            t_live_bytes < t_legacy_bytes,
+            "live external temporal_runner must use less VRAM than new() ({t_live_bytes} vs {t_legacy_bytes})"
+        );
 
         // 1b. Camera cut coinciding with a stage-allocation change (toggling portrait ON while
         //     retaining temporal_stabilizer) must STILL reset auto-exposure independently of
