@@ -4396,77 +4396,73 @@ fn intersect_tri_bary(
     }
 }
 
-/// CPU parity ray query across [`GpuSceneSnapshot`] (used in driverless environments).
-#[must_use]
-pub fn trace_snapshot_cpu(snap: &GpuSceneSnapshot, ray: &RayQueryDesc) -> RayHitResult {
-    let ro = Vec3::new(ray.origin_tmin[0], ray.origin_tmin[1], ray.origin_tmin[2]);
-    let rd = Vec3::new(ray.dir_tmax[0], ray.dir_tmax[1], ray.dir_tmax[2]);
-    let t_min = ray.origin_tmin[3];
-    let mut best_t = ray.dir_tmax[3];
-    let any_hit = (ray.flags_mask_tag[0] & 1) != 0;
-    let mut best: Option<(u32, u32, f32, f32, Vec3, u32)> = None;
+#[inline]
+fn safe_inv_ray_dir_and_pad(d: Vec3) -> (Vec3, Vec3) {
+    let (ix, px) = if d.x.abs() > 1e-12 {
+        (1.0 / d.x, 0.0)
+    } else {
+        (1e12, 1e-4)
+    };
+    let (iy, py) = if d.y.abs() > 1e-12 {
+        (1.0 / d.y, 0.0)
+    } else {
+        (1e12, 1e-4)
+    };
+    let (iz, pz) = if d.z.abs() > 1e-12 {
+        (1.0 / d.z, 0.0)
+    } else {
+        (1e12, 1e-4)
+    };
+    (Vec3::new(ix, iy, iz), Vec3::new(px, py, pz))
+}
 
-    for (ii, inst) in snap.instances.iter().enumerate() {
-        let mut local_ro = inst.world_to_local.transform_point(ro);
-        let mut local_rd = inst.world_to_local.transform_vector(rd);
-        let leaf_kind = HeterogeneousLeafKind::from_bits(inst.leaf_kind);
-        if leaf_kind == HeterogeneousLeafKind::TetRestPoseFInv
-            && let Some(tet) = snap.tet_rest_transforms.get(inst.tet_offset as usize)
-            && let Some((tro, trd)) = tet.transform_ray(local_ro, local_rd)
-        {
-            local_ro = tro;
-            local_rd = trd;
-        }
-        let use_omm = (inst.flags & INSTANCE_FLAG_CUTOUT_OMM) != 0;
-        let start = inst.tri_offset as usize;
-        let end = (start + inst.tri_count as usize).min(snap.cwbvh_tris.len());
-        for (rel_ti, tri) in snap.cwbvh_tris[start..end].iter().enumerate() {
-            if let Some((t, bu, bv)) = intersect_tri_bary(local_ro, local_rd, tri, t_min, best_t) {
-                let bw = 1.0 - bu - bv;
-                if use_omm
-                    && let Some(&omm) = snap.cwbvh_omm_masks.get(inst.omm_offset as usize + rel_ti)
-                    && !eval_software_omm_cpu(omm, [bw, bu, bv])
-                {
-                    continue;
-                }
-                let n0 = Vec3::new(tri.n0[0], tri.n0[1], tri.n0[2]);
-                let n1 = Vec3::new(tri.n1[0], tri.n1[1], tri.n1[2]);
-                let n2 = Vec3::new(tri.n2[0], tri.n2[1], tri.n2[2]);
-                let ln = (n0 * bw + n1 * bu + n2 * bv).normalize_or_zero();
-                let w2l_m3 = Mat3::from_cols(
-                    Vec3::new(
-                        inst.world_to_local.rows[0][0],
-                        inst.world_to_local.rows[1][0],
-                        inst.world_to_local.rows[2][0],
-                    ),
-                    Vec3::new(
-                        inst.world_to_local.rows[0][1],
-                        inst.world_to_local.rows[1][1],
-                        inst.world_to_local.rows[2][1],
-                    ),
-                    Vec3::new(
-                        inst.world_to_local.rows[0][2],
-                        inst.world_to_local.rows[1][2],
-                        inst.world_to_local.rows[2][2],
-                    ),
-                );
-                let wn = (w2l_m3.transpose() * ln).normalize_or_zero();
-                best_t = t;
-                best = Some((ii as u32, rel_ti as u32, bu, bv, wn, inst.leaf_kind));
-                if any_hit {
-                    break;
-                }
-            }
-        }
-        if any_hit && best.is_some() {
-            break;
-        }
+#[inline]
+fn ray_aabb_near_padded(
+    ro: Vec3,
+    inv_rd: Vec3,
+    pad: Vec3,
+    bmin: Vec3,
+    bmax: Vec3,
+    t_min: f32,
+    t_max: f32,
+) -> Option<f32> {
+    let t0 = (bmin - pad - ro) * inv_rd;
+    let t1 = (bmax + pad - ro) * inv_rd;
+    let t_near = t0.min(t1).max_element().max(t_min);
+    let t_far = t0.max(t1).min_element().min(t_max);
+    if t_far >= t_near {
+        Some(t_near)
+    } else {
+        None
     }
+}
 
-    let Some((inst_slot, prim_idx, bu, bv, wn, leaf_kind)) = best else {
+#[inline]
+fn finalize_snapshot_ray_hit(
+    snap: &GpuSceneSnapshot,
+    ro: Vec3,
+    rd: Vec3,
+    best_t: f32,
+    best: Option<(u32, u32, f32, f32, u32)>,
+) -> RayHitResult {
+    let Some((inst_slot, prim_idx, bu, bv, leaf_kind)) = best else {
         return RayHitResult::miss();
     };
-    let mat = snap.materials[snap.instances[inst_slot as usize].material_slot as usize];
+    let inst = &snap.instances[inst_slot as usize];
+    let tri = &snap.cwbvh_tris[inst.tri_offset as usize + prim_idx as usize];
+    let bw = 1.0 - bu - bv;
+    let n0 = Vec3::new(tri.n0[0], tri.n0[1], tri.n0[2]);
+    let n1 = Vec3::new(tri.n1[0], tri.n1[1], tri.n1[2]);
+    let n2 = Vec3::new(tri.n2[0], tri.n2[1], tri.n2[2]);
+    let ln = (n0 * bw + n1 * bu + n2 * bv).normalize_or_zero();
+    let rows = &inst.world_to_local.rows;
+    let wn = Vec3::new(
+        rows[0][0] * ln.x + rows[1][0] * ln.y + rows[2][0] * ln.z,
+        rows[0][1] * ln.x + rows[1][1] * ln.y + rows[2][1] * ln.z,
+        rows[0][2] * ln.x + rows[1][2] * ln.y + rows[2][2] * ln.z,
+    )
+    .normalize_or_zero();
+    let mat = snap.materials[inst.material_slot as usize];
     let world_p = ro + rd * best_t;
     RayHitResult {
         pos_t: [world_p.x, world_p.y, world_p.z, best_t],
@@ -4479,6 +4475,303 @@ pub fn trace_snapshot_cpu(snap: &GpuSceneSnapshot, ray: &RayQueryDesc) -> RayHit
             mat.pbr_params[0],
         ],
     }
+}
+
+#[allow(clippy::too_many_arguments)]
+#[inline]
+fn trace_snapshot_instance_cpu(
+    snap: &GpuSceneSnapshot,
+    ii: usize,
+    ro: Vec3,
+    rd: Vec3,
+    t_min: f32,
+    any_hit: bool,
+    best_t: &mut f32,
+    best: &mut Option<(u32, u32, f32, f32, u32)>,
+) -> bool {
+    let inst = &snap.instances[ii];
+    if inst.tri_count == 0 {
+        return false;
+    }
+    let mut local_ro = inst.world_to_local.transform_point(ro);
+    let mut local_rd = inst.world_to_local.transform_vector(rd);
+    let leaf_kind = HeterogeneousLeafKind::from_bits(inst.leaf_kind);
+    if leaf_kind == HeterogeneousLeafKind::TetRestPoseFInv
+        && let Some(tet) = snap.tet_rest_transforms.get(inst.tet_offset as usize)
+        && let Some((tro, trd)) = tet.transform_ray(local_ro, local_rd)
+    {
+        local_ro = tro;
+        local_rd = trd;
+    }
+    let use_omm = (inst.flags & INSTANCE_FLAG_CUTOUT_OMM) != 0;
+    let node_offset = inst.blas_node_offset as usize;
+    let node_count = inst.blas_node_count as usize;
+    let has_cwbvh = node_count > 0 && node_offset.saturating_add(node_count) <= snap.cwbvh_nodes.len();
+
+    if has_cwbvh {
+        let (inv_rd, local_pad) = safe_inv_ray_dir_and_pad(local_rd);
+        let mut stack = [(0u32, 0.0_f32); 64];
+        let mut sp = 1usize;
+        stack[0] = (0, t_min);
+
+        while sp > 0 {
+            sp -= 1;
+            let (rel_node, node_t_near) = stack[sp];
+            if node_t_near > *best_t || rel_node >= inst.blas_node_count {
+                continue;
+            }
+            let n = &snap.cwbvh_nodes[node_offset + rel_node as usize];
+            let p = Vec3::from_array(n.p);
+            let step = Vec3::new(
+                f32::from_bits((n.e[0] as u32) << 23),
+                f32::from_bits((n.e[1] as u32) << 23),
+                f32::from_bits((n.e[2] as u32) << 23),
+            );
+            let step_inv = step * inv_rd;
+            let p_lo_inv = (p - local_pad - local_ro) * inv_rd;
+            let p_hi_inv = (p + local_pad - local_ro) * inv_rd;
+
+            let mut inner_hits = [(0u32, 0.0_f32); 8];
+            let mut inner_count = 0usize;
+
+            for s in 0..8usize {
+                let meta = n.meta[s];
+                if meta == 0 {
+                    continue;
+                }
+                let t0x = (n.qlo_x[s] as f32).mul_add(step_inv.x, p_lo_inv.x);
+                let t1x = (n.qhi_x[s] as f32).mul_add(step_inv.x, p_hi_inv.x);
+                let t0y = (n.qlo_y[s] as f32).mul_add(step_inv.y, p_lo_inv.y);
+                let t1y = (n.qhi_y[s] as f32).mul_add(step_inv.y, p_hi_inv.y);
+                let t0z = (n.qlo_z[s] as f32).mul_add(step_inv.z, p_lo_inv.z);
+                let t1z = (n.qhi_z[s] as f32).mul_add(step_inv.z, p_hi_inv.z);
+
+                let t_near = t0x
+                    .min(t1x)
+                    .max(t0y.min(t1y))
+                    .max(t0z.min(t1z))
+                    .max(t_min);
+                let t_far = t0x
+                    .max(t1x)
+                    .min(t0y.max(t1y))
+                    .min(t0z.max(t1z))
+                    .min(*best_t);
+                if t_far < t_near {
+                    continue;
+                }
+
+                if ((n.imask >> s) & 1) != 0 {
+                    let child = n.child_base_idx + (meta & 0x1F) as u32;
+                    inner_hits[inner_count] = (child, t_near);
+                    inner_count += 1;
+                } else if (meta & 0x80) == 0 {
+                    let tri_off = (meta & 0x1F) as u32;
+                    let tri_cnt = ((meta >> 5) & 0x07) as u32;
+                    let base_tri = n.tri_base_idx + tri_off;
+                    for k in 0..tri_cnt {
+                        let rel_ti = base_tri + k;
+                        if rel_ti >= inst.tri_count {
+                            continue;
+                        }
+                        let abs_tri = inst.tri_offset as usize + rel_ti as usize;
+                        let Some(tri) = snap.cwbvh_tris.get(abs_tri) else {
+                            continue;
+                        };
+                        if let Some((t, bu, bv)) =
+                            intersect_tri_bary(local_ro, local_rd, tri, t_min, *best_t)
+                        {
+                            let bw = 1.0 - bu - bv;
+                            if use_omm
+                                && let Some(&omm) = snap
+                                    .cwbvh_omm_masks
+                                    .get(inst.omm_offset as usize + rel_ti as usize)
+                                && !eval_software_omm_cpu(omm, [bw, bu, bv])
+                            {
+                                continue;
+                            }
+                            *best_t = t;
+                            *best = Some((ii as u32, rel_ti, bu, bv, inst.leaf_kind));
+                            if any_hit {
+                                return true;
+                            }
+                        }
+                    }
+                }
+            }
+
+            // Push farthest child first so LIFO pops closest child first and shrinks best_t early.
+            for a in 1..inner_count {
+                let key = inner_hits[a];
+                let mut b = a;
+                while b > 0 && inner_hits[b - 1].1 < key.1 {
+                    inner_hits[b] = inner_hits[b - 1];
+                    b -= 1;
+                }
+                inner_hits[b] = key;
+            }
+            for &(child, c_near) in &inner_hits[..inner_count] {
+                if c_near <= *best_t && sp < stack.len() {
+                    stack[sp] = (child, c_near);
+                    sp += 1;
+                }
+            }
+        }
+    } else {
+        // Linear fallback ONLY when this instance has no CWBVH8 nodes (`blas_node_count == 0`).
+        let start = inst.tri_offset as usize;
+        let end = (start + inst.tri_count as usize).min(snap.cwbvh_tris.len());
+        for (rel_ti, tri) in snap.cwbvh_tris[start..end].iter().enumerate() {
+            if let Some((t, bu, bv)) = intersect_tri_bary(local_ro, local_rd, tri, t_min, *best_t) {
+                let bw = 1.0 - bu - bv;
+                if use_omm
+                    && let Some(&omm) = snap.cwbvh_omm_masks.get(inst.omm_offset as usize + rel_ti)
+                    && !eval_software_omm_cpu(omm, [bw, bu, bv])
+                {
+                    continue;
+                }
+                *best_t = t;
+                *best = Some((ii as u32, rel_ti as u32, bu, bv, inst.leaf_kind));
+                if any_hit {
+                    return true;
+                }
+            }
+        }
+    }
+    false
+}
+
+/// CPU parity ray query across [`GpuSceneSnapshot`] (used in driverless environments).
+///
+/// Uses world-space TLAS AABB pre-rejection, front-to-back instance & `Cwbvh8` traversal,
+/// and hoisted post-traversal normal transformation (linear fallback only when an instance
+/// has `blas_node_count == 0`).
+#[must_use]
+pub fn trace_snapshot_cpu(snap: &GpuSceneSnapshot, ray: &RayQueryDesc) -> RayHitResult {
+    let ro = Vec3::new(ray.origin_tmin[0], ray.origin_tmin[1], ray.origin_tmin[2]);
+    let rd = Vec3::new(ray.dir_tmax[0], ray.dir_tmax[1], ray.dir_tmax[2]);
+    let t_min = ray.origin_tmin[3];
+    let mut best_t = ray.dir_tmax[3];
+    let any_hit = (ray.flags_mask_tag[0] & 1) != 0;
+    let mut best: Option<(u32, u32, f32, f32, u32)> = None;
+
+    if snap.instances.is_empty() {
+        return RayHitResult::miss();
+    }
+
+    let (world_inv_rd, world_pad) = safe_inv_ray_dir_and_pad(rd);
+    let world_eps = Vec3::splat(1e-4);
+
+    if snap.instances.len() == 1 {
+        let inst = &snap.instances[0];
+        let leaf_kind = HeterogeneousLeafKind::from_bits(inst.leaf_kind);
+        let pass_tlas = if leaf_kind != HeterogeneousLeafKind::TetRestPoseFInv
+            && let Some(tlas) = snap.tlas_instances.first().filter(|t| t.instance_id == 0)
+            && tlas.world_bounds.min.x <= tlas.world_bounds.max.x
+        {
+            ray_aabb_near_padded(
+                ro,
+                world_inv_rd,
+                world_pad + world_eps,
+                tlas.world_bounds.min,
+                tlas.world_bounds.max,
+                t_min,
+                best_t,
+            )
+            .is_some()
+        } else {
+            true
+        };
+        if pass_tlas {
+            trace_snapshot_instance_cpu(snap, 0, ro, rd, t_min, any_hit, &mut best_t, &mut best);
+        }
+        return finalize_snapshot_ray_hit(snap, ro, rd, best_t, best);
+    }
+
+    // Multi-instance: world-space TLAS AABB pre-rejection + stack-buffered front-to-back ordering.
+    let mut candidates = [(0u32, 0.0_f32); 64];
+    let mut cand_count = 0usize;
+    let mut tlas_cursor = 0usize;
+
+    for (ii, inst) in snap.instances.iter().enumerate() {
+        if inst.tri_count == 0 {
+            continue;
+        }
+        while tlas_cursor < snap.tlas_instances.len()
+            && (snap.tlas_instances[tlas_cursor].instance_id as usize) < ii
+        {
+            tlas_cursor += 1;
+        }
+        let leaf_kind = HeterogeneousLeafKind::from_bits(inst.leaf_kind);
+        let inst_t_near = if leaf_kind != HeterogeneousLeafKind::TetRestPoseFInv
+            && let Some(tlas) = snap
+                .tlas_instances
+                .get(tlas_cursor)
+                .filter(|t| t.instance_id as usize == ii)
+            && tlas.world_bounds.min.x <= tlas.world_bounds.max.x
+        {
+            match ray_aabb_near_padded(
+                ro,
+                world_inv_rd,
+                world_pad + world_eps,
+                tlas.world_bounds.min,
+                tlas.world_bounds.max,
+                t_min,
+                best_t,
+            ) {
+                Some(tn) => tn,
+                None => continue,
+            }
+        } else {
+            t_min
+        };
+
+        if cand_count < candidates.len() {
+            candidates[cand_count] = (ii as u32, inst_t_near);
+            cand_count += 1;
+        } else if trace_snapshot_instance_cpu(
+            snap,
+            ii,
+            ro,
+            rd,
+            t_min,
+            any_hit,
+            &mut best_t,
+            &mut best,
+        ) {
+            return finalize_snapshot_ray_hit(snap, ro, rd, best_t, best);
+        }
+    }
+
+    // Insertion sort candidate instances ascending by entry distance `inst_t_near`.
+    for a in 1..cand_count {
+        let key = candidates[a];
+        let mut b = a;
+        while b > 0 && candidates[b - 1].1 > key.1 {
+            candidates[b] = candidates[b - 1];
+            b -= 1;
+        }
+        candidates[b] = key;
+    }
+
+    for &(ii, inst_t_near) in &candidates[..cand_count] {
+        if inst_t_near > best_t {
+            break;
+        }
+        if trace_snapshot_instance_cpu(
+            snap,
+            ii as usize,
+            ro,
+            rd,
+            t_min,
+            any_hit,
+            &mut best_t,
+            &mut best,
+        ) {
+            break;
+        }
+    }
+
+    finalize_snapshot_ray_hit(snap, ro, rd, best_t, best)
 }
 
 fn render_direct_lit_cpu(snap: &GpuSceneSnapshot, config: &DirectLightingConfig) -> Vec<[f32; 4]> {
@@ -5983,5 +6276,429 @@ mod tests {
             before_tight + 1,
             "tightening bound_hdr_bytes must invalidate lit_bg cache and rebind bounded HDR range"
         );
+    }
+
+    /// Pre-optimization brute-force CPU oracle over `GpuSceneSnapshot` for parity & benchmarking.
+    fn trace_snapshot_cpu_bruteforce_oracle(
+        snap: &GpuSceneSnapshot,
+        ray: &RayQueryDesc,
+    ) -> RayHitResult {
+        let ro = Vec3::new(ray.origin_tmin[0], ray.origin_tmin[1], ray.origin_tmin[2]);
+        let rd = Vec3::new(ray.dir_tmax[0], ray.dir_tmax[1], ray.dir_tmax[2]);
+        let t_min = ray.origin_tmin[3];
+        let mut best_t = ray.dir_tmax[3];
+        let any_hit = (ray.flags_mask_tag[0] & 1) != 0;
+        let mut best: Option<(u32, u32, f32, f32, Vec3, u32)> = None;
+
+        for (ii, inst) in snap.instances.iter().enumerate() {
+            let mut local_ro = inst.world_to_local.transform_point(ro);
+            let mut local_rd = inst.world_to_local.transform_vector(rd);
+            let leaf_kind = HeterogeneousLeafKind::from_bits(inst.leaf_kind);
+            if leaf_kind == HeterogeneousLeafKind::TetRestPoseFInv
+                && let Some(tet) = snap.tet_rest_transforms.get(inst.tet_offset as usize)
+                && let Some((tro, trd)) = tet.transform_ray(local_ro, local_rd)
+            {
+                local_ro = tro;
+                local_rd = trd;
+            }
+            let use_omm = (inst.flags & INSTANCE_FLAG_CUTOUT_OMM) != 0;
+            let start = inst.tri_offset as usize;
+            let end = (start + inst.tri_count as usize).min(snap.cwbvh_tris.len());
+            for (rel_ti, tri) in snap.cwbvh_tris[start..end].iter().enumerate() {
+                if let Some((t, bu, bv)) =
+                    intersect_tri_bary(local_ro, local_rd, tri, t_min, best_t)
+                {
+                    let bw = 1.0 - bu - bv;
+                    if use_omm
+                        && let Some(&omm) =
+                            snap.cwbvh_omm_masks.get(inst.omm_offset as usize + rel_ti)
+                        && !eval_software_omm_cpu(omm, [bw, bu, bv])
+                    {
+                        continue;
+                    }
+                    let n0 = Vec3::new(tri.n0[0], tri.n0[1], tri.n0[2]);
+                    let n1 = Vec3::new(tri.n1[0], tri.n1[1], tri.n1[2]);
+                    let n2 = Vec3::new(tri.n2[0], tri.n2[1], tri.n2[2]);
+                    let ln = (n0 * bw + n1 * bu + n2 * bv).normalize_or_zero();
+                    let w2l_m3 = Mat3::from_cols(
+                        Vec3::new(
+                            inst.world_to_local.rows[0][0],
+                            inst.world_to_local.rows[1][0],
+                            inst.world_to_local.rows[2][0],
+                        ),
+                        Vec3::new(
+                            inst.world_to_local.rows[0][1],
+                            inst.world_to_local.rows[1][1],
+                            inst.world_to_local.rows[2][1],
+                        ),
+                        Vec3::new(
+                            inst.world_to_local.rows[0][2],
+                            inst.world_to_local.rows[1][2],
+                            inst.world_to_local.rows[2][2],
+                        ),
+                    );
+                    let wn = (w2l_m3.transpose() * ln).normalize_or_zero();
+                    best_t = t;
+                    best = Some((ii as u32, rel_ti as u32, bu, bv, wn, inst.leaf_kind));
+                    if any_hit {
+                        break;
+                    }
+                }
+            }
+            if any_hit && best.is_some() {
+                break;
+            }
+        }
+
+        let Some((inst_slot, prim_idx, bu, bv, wn, leaf_kind)) = best else {
+            return RayHitResult::miss();
+        };
+        let mat = snap.materials[snap.instances[inst_slot as usize].material_slot as usize];
+        let world_p = ro + rd * best_t;
+        RayHitResult {
+            pos_t: [world_p.x, world_p.y, world_p.z, best_t],
+            normal_inst: [wn.x, wn.y, wn.z, f32::from_bits(inst_slot)],
+            bary_prim_leaf: [bu, bv, f32::from_bits(prim_idx), f32::from_bits(leaf_kind)],
+            albedo_roughness: [
+                mat.albedo_opacity[0],
+                mat.albedo_opacity[1],
+                mat.albedo_opacity[2],
+                mat.pbr_params[0],
+            ],
+        }
+    }
+
+    fn make_tessellated_uv_sphere(rings: usize, sectors: usize, radius: f32) -> Vec<GpuPathTriangle> {
+        let mut tris = Vec::with_capacity(rings * sectors * 2);
+        let sphere_pt = |r: usize, s: usize| -> (Vec3, Vec3) {
+            let theta = std::f32::consts::PI * (r as f32 / rings as f32);
+            let phi = std::f32::consts::TAU * (s as f32 / sectors as f32);
+            let n = Vec3::new(theta.sin() * phi.cos(), theta.cos(), theta.sin() * phi.sin());
+            (n * radius, n)
+        };
+        for r in 0..rings {
+            for s in 0..sectors {
+                let (p00, n00) = sphere_pt(r, s);
+                let (p10, n10) = sphere_pt(r + 1, s);
+                let (p11, n11) = sphere_pt(r + 1, s + 1);
+                let (p01, n01) = sphere_pt(r, s + 1);
+                if r > 0 {
+                    tris.push(GpuPathTriangle {
+                        p0: [p00.x, p00.y, p00.z, 1.0],
+                        p1: [p10.x, p10.y, p10.z, 1.0],
+                        p2: [p01.x, p01.y, p01.z, 1.0],
+                        n0: [n00.x, n00.y, n00.z, 0.0],
+                        n1: [n10.x, n10.y, n10.z, 0.0],
+                        n2: [n01.x, n01.y, n01.z, 0.0],
+                        ..Default::default()
+                    });
+                }
+                if r + 1 < rings {
+                    tris.push(GpuPathTriangle {
+                        p0: [p10.x, p10.y, p10.z, 1.0],
+                        p1: [p11.x, p11.y, p11.z, 1.0],
+                        p2: [p01.x, p01.y, p01.z, 1.0],
+                        n0: [n10.x, n10.y, n10.z, 0.0],
+                        n1: [n11.x, n11.y, n11.z, 0.0],
+                        n2: [n01.x, n01.y, n01.z, 0.0],
+                        ..Default::default()
+                    });
+                }
+            }
+        }
+        tris
+    }
+
+    #[test]
+    fn trace_snapshot_cpu_cwbvh8_matches_brute_force_oracle() {
+        use crate::arbor_nanite_gpu::{TetCageDeformed, TetCageRestBind};
+
+        let mut scene = GpuSceneContract::new();
+        let mat_a = scene.alloc_material_id();
+        let mat_b = scene.alloc_material_id();
+        scene.upsert_material(mat_a, GpuMaterialDesc::pbr([0.8, 0.25, 0.2], 0.4, 0.0));
+        scene.upsert_material(mat_b, GpuMaterialDesc::pbr([0.2, 0.7, 0.85], 0.2, 0.8));
+
+        let sphere_mesh = scene.alloc_mesh_id();
+        let sphere_tris = make_tessellated_uv_sphere(10, 14, 0.85);
+        scene.upsert_mesh(ContractMeshAsset::from_triangles(
+            sphere_mesh,
+            sphere_tris,
+            None,
+        ));
+
+        // Cutout OMM checkerboard quad
+        let omm_mesh = scene.alloc_mesh_id();
+        let omm_tris = make_quad_tris(1.5, 0.0, [0.0, 1.0, 0.0]);
+        let omm_masks = vec![
+            SoftwareOmm64 {
+                words: [0xAAAA_5555, 0xAAAA_5555],
+            };
+            omm_tris.len()
+        ];
+        scene.upsert_mesh(ContractMeshAsset::from_triangles(
+            omm_mesh,
+            omm_tris,
+            Some(omm_masks),
+        ));
+
+        // TetRestPoseFInv deformed instance
+        let tet_mesh = scene.alloc_mesh_id();
+        let rest_cage = TetCageRestBind {
+            v: [
+                [0.0, 0.0, 0.0, 1.0],
+                [1.0, 0.0, 0.0, 1.0],
+                [0.0, 1.0, 0.0, 1.0],
+                [0.0, 0.0, 1.0, 1.0],
+            ],
+        };
+        scene.upsert_mesh(ContractMeshAsset::from_tet_rest_pose(
+            tet_mesh,
+            make_quad_tris(1.2, 0.0, [0.0, 1.0, 0.0]),
+            rest_cage,
+            None,
+        ));
+
+        // Place rotated, non-uniformly scaled, and shared-BLAS instances
+        for gx in -2..=2i32 {
+            for gz in -2..=2i32 {
+                let id = scene.alloc_instance_id();
+                let xf = Mat4::from_translation(Vec3::new(
+                    gx as f32 * 2.1,
+                    ((gx * 3 + gz) as f32).sin() * 0.6,
+                    gz as f32 * 2.1,
+                )) * Mat4::from_rotation_y((gx + gz) as f32 * 0.45)
+                    * Mat4::from_rotation_x(gx as f32 * 0.2)
+                    * Mat4::from_scale(Vec3::new(0.85, 1.25, 0.95));
+                scene.upsert_instance(
+                    id,
+                    sphere_mesh,
+                    if (gx + gz) % 2 == 0 { mat_a } else { mat_b },
+                    xf,
+                    0,
+                );
+            }
+        }
+        let omm_inst = scene.alloc_instance_id();
+        scene.upsert_instance(
+            omm_inst,
+            omm_mesh,
+            mat_b,
+            Mat4::from_translation(Vec3::new(0.0, 1.4, 0.0)) * Mat4::from_rotation_z(0.15),
+            GPU_INSTANCE_CUTOUT_OMM,
+        );
+        let tet_inst = scene.alloc_instance_id();
+        scene.upsert_instance(
+            tet_inst,
+            tet_mesh,
+            mat_a,
+            Mat4::from_translation(Vec3::new(1.0, -0.5, 1.0)),
+            0,
+        );
+        assert!(scene.set_instance_tet_deformed(
+            tet_inst,
+            TetCageDeformed {
+                v: [
+                    [0.0, 2.2, 0.0, 1.0],
+                    [1.1, 2.2, 0.0, 1.0],
+                    [0.0, 3.2, 0.0, 1.0],
+                    [0.0, 2.2, 1.1, 1.0],
+                ],
+            },
+        ));
+
+        let mut snap = scene.compile_snapshot();
+        // Verify node_count == 0 linear fallback works identically on one instance too.
+        let mut snap_with_fallback = snap.clone();
+        snap_with_fallback.instances[0].blas_node_count = 0;
+
+        // Build deterministic mix of primary, grazing/axis-aligned, inside-box, and any_hit rays.
+        let mut rays = Vec::with_capacity(640);
+        let mut seed: u64 = 0xD1B5_4A32_D192_ED03;
+        let mut next_f = || -> f32 {
+            seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+            ((seed >> 40) as f32) / ((1u32 << 24) as f32)
+        };
+        for i in 0..512u32 {
+            let (ro, rd) = if i < 256 {
+                let px = (i % 16) as f32;
+                let py = (i / 16) as f32;
+                let u = ((px + 0.5) / 16.0) * 2.0 - 1.0;
+                let v = 1.0 - ((py + 0.5) / 16.0) * 2.0;
+                let o = Vec3::new(0.0, 4.5, 9.5);
+                let d = Vec3::new(u * 0.75, v * 0.5 - 0.35, -1.0).normalize();
+                (o, d)
+            } else if i < 384 {
+                // Axis-aligned rays (including exact zero components)
+                let k = i - 256;
+                let x = -4.5 + (k % 16) as f32 * 0.6;
+                let z = -4.5 + (k / 16) as f32 * 1.2;
+                match k % 3 {
+                    0 => (Vec3::new(x, 6.0, z), Vec3::new(0.0, -1.0, 0.0)),
+                    1 => (Vec3::new(-8.0, (k % 7) as f32 * 0.4 - 0.8, z), Vec3::new(1.0, 0.0, 0.0)),
+                    _ => (Vec3::new(x, (k % 5) as f32 * 0.5 - 0.5, 8.0), Vec3::new(0.0, 0.0, -1.0)),
+                }
+            } else {
+                let o = Vec3::new(
+                    (next_f() - 0.5) * 12.0,
+                    (next_f() - 0.5) * 6.0 + 1.0,
+                    (next_f() - 0.5) * 12.0,
+                );
+                let d = Vec3::new(next_f() - 0.5, next_f() - 0.5, next_f() - 0.5).normalize_or_zero();
+                (o, if d.length_squared() > 0.5 { d } else { Vec3::NEG_Z })
+            };
+            rays.push(RayQueryDesc {
+                origin_tmin: [ro.x, ro.y, ro.z, 1e-4],
+                dir_tmax: [rd.x, rd.y, rd.z, 100.0],
+                flags_mask_tag: [0, 0xFF, 0, i],
+            });
+        }
+        // Any-hit shadow rays
+        for i in 0..128u32 {
+            let mut r = rays[i as usize * 3];
+            r.flags_mask_tag[0] = 1;
+            rays.push(r);
+        }
+
+        let mut hit_count = 0usize;
+        for (ri, ray) in rays.iter().enumerate() {
+            let expected = trace_snapshot_cpu_bruteforce_oracle(&snap, ray);
+            let actual = trace_snapshot_cpu(&snap, ray);
+            assert_eq!(actual.is_hit(), expected.is_hit(), "ray {ri} hit/miss mismatch");
+            if expected.is_hit() {
+                hit_count += 1;
+                let any_hit = (ray.flags_mask_tag[0] & 1) != 0;
+                if any_hit {
+                    assert!(
+                        actual.pos_t[3] > ray.origin_tmin[3] && actual.pos_t[3] < ray.dir_tmax[3],
+                        "ray {ri} any_hit t out of range"
+                    );
+                } else {
+                    assert_eq!(actual.instance_slot(), expected.instance_slot(), "ray {ri} inst_slot mismatch");
+                    assert_eq!(
+                        actual.bary_prim_leaf[2].to_bits(),
+                        expected.bary_prim_leaf[2].to_bits(),
+                        "ray {ri} prim_idx mismatch"
+                    );
+                    assert_eq!(
+                        actual.bary_prim_leaf[3].to_bits(),
+                        expected.bary_prim_leaf[3].to_bits(),
+                        "ray {ri} leaf_kind mismatch"
+                    );
+                    assert!(
+                        (actual.pos_t[3] - expected.pos_t[3]).abs() < 1e-6,
+                        "ray {ri} t mismatch: {} vs {}",
+                        actual.pos_t[3],
+                        expected.pos_t[3]
+                    );
+                    assert!((actual.bary_prim_leaf[0] - expected.bary_prim_leaf[0]).abs() < 1e-6);
+                    assert!((actual.bary_prim_leaf[1] - expected.bary_prim_leaf[1]).abs() < 1e-6);
+                    for c in 0..3 {
+                        assert!(
+                            (actual.normal_inst[c] - expected.normal_inst[c]).abs() < 1e-5,
+                            "ray {ri} normal[{c}] mismatch: {} vs {}",
+                            actual.normal_inst[c],
+                            expected.normal_inst[c]
+                        );
+                    }
+                }
+            }
+            // Verify blas_node_count == 0 linear fallback parity as well.
+            let fb_exp = trace_snapshot_cpu_bruteforce_oracle(&snap_with_fallback, ray);
+            let fb_act = trace_snapshot_cpu(&snap_with_fallback, ray);
+            assert_eq!(fb_act.is_hit(), fb_exp.is_hit(), "fallback ray {ri} hit/miss mismatch");
+            if fb_exp.is_hit() && (ray.flags_mask_tag[0] & 1) == 0 {
+                assert_eq!(fb_act.instance_slot(), fb_exp.instance_slot());
+                assert!((fb_act.pos_t[3] - fb_exp.pos_t[3]).abs() < 1e-6);
+            }
+        }
+        assert!(hit_count > 100, "parity suite must exercise many hits, got {hit_count}");
+        // Silence unused mut warning if snapshot isn't mutated further
+        let _ = &mut snap;
+    }
+
+    #[test]
+    #[ignore = "release microbenchmark"]
+    fn bench_w14b_render_cwbvh8_trace_snapshot_cpu() {
+        use std::hint::black_box;
+
+        let mut scene = GpuSceneContract::new();
+        let mat = scene.alloc_material_id();
+        scene.upsert_material(mat, GpuMaterialDesc::pbr([0.7, 0.7, 0.75], 0.5, 0.1));
+        let mesh = scene.alloc_mesh_id();
+        // ~512 triangles per UV sphere × 36 instances = 18,432 triangles
+        let sphere_tris = make_tessellated_uv_sphere(16, 17, 0.7);
+        scene.upsert_mesh(ContractMeshAsset::from_triangles(mesh, sphere_tris, None));
+        for gx in 0..6i32 {
+            for gz in 0..6i32 {
+                let id = scene.alloc_instance_id();
+                let xf = Mat4::from_translation(Vec3::new(
+                    (gx as f32 - 2.5) * 2.2,
+                    ((gx * 5 + gz) as f32 * 0.4).sin() * 0.5,
+                    (gz as f32 - 2.5) * 2.2,
+                )) * Mat4::from_rotation_y((gx + gz) as f32 * 0.3);
+                scene.upsert_instance(id, mesh, mat, xf, 0);
+            }
+        }
+        let snap = scene.compile_snapshot();
+
+        // 32x32 = 1,024 camera rays spanning the 36-instance grid
+        let mut rays = Vec::with_capacity(1024);
+        for py in 0..32u32 {
+            for px in 0..32u32 {
+                let u = ((px as f32 + 0.5) / 32.0) * 2.0 - 1.0;
+                let v = 1.0 - ((py as f32 + 0.5) / 32.0) * 2.0;
+                let rd = Vec3::new(u * 0.85, v * 0.65 - 0.32, -1.0).normalize();
+                rays.push(RayQueryDesc {
+                    origin_tmin: [0.0, 5.0, 11.5, 1e-4],
+                    dir_tmax: [rd.x, rd.y, rd.z, 100.0],
+                    flags_mask_tag: [0, 0xFF, 0, py * 32 + px],
+                });
+            }
+        }
+
+        // Verify parity before timing
+        let mut hits = 0usize;
+        for r in &rays {
+            let a = trace_snapshot_cpu(&snap, r);
+            let b = trace_snapshot_cpu_bruteforce_oracle(&snap, r);
+            assert_eq!(a.is_hit(), b.is_hit());
+            if a.is_hit() {
+                hits += 1;
+                assert_eq!(a.instance_slot(), b.instance_slot());
+                assert!((a.pos_t[3] - b.pos_t[3]).abs() < 1e-6);
+            }
+        }
+
+        let t0 = Instant::now();
+        let mut acc_before = 0.0_f64;
+        for r in &rays {
+            let h = trace_snapshot_cpu_bruteforce_oracle(black_box(&snap), black_box(r));
+            acc_before += h.pos_t[3] as f64;
+        }
+        let before_ns = t0.elapsed().as_secs_f64() * 1e9 / rays.len() as f64;
+
+        let fast_rounds = 40usize;
+        let t1 = Instant::now();
+        let mut acc_after = 0.0_f64;
+        for _ in 0..fast_rounds {
+            for r in &rays {
+                let h = trace_snapshot_cpu(black_box(&snap), black_box(r));
+                acc_after += h.pos_t[3] as f64;
+            }
+        }
+        let after_ns = t1.elapsed().as_secs_f64() * 1e9 / (rays.len() * fast_rounds) as f64;
+        black_box((acc_before, acc_after));
+
+        let speedup = before_ns / after_ns.max(1e-3);
+        let total_tris: u32 = snap.instances.iter().map(|i| i.tri_count).sum();
+        println!(
+            "[bench_w14b_render_cwbvh8_trace_snapshot_cpu] insts={} tris={} rays={} hits={}: BEFORE(brute)={before_ns:.1} ns/ray, AFTER(cwbvh8+tlas)={after_ns:.1} ns/ray, speedup={speedup:.1}x",
+            snap.instances.len(),
+            total_tris,
+            rays.len(),
+            hits
+        );
+        assert!(speedup >= 50.0, "expected >=50x speedup on multi-instance CWBVH8, got {speedup:.1}x");
     }
 }
