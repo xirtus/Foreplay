@@ -98,7 +98,13 @@ pub(super) fn upload(
     client: &ProviderClient,
     image: &ReferenceImage,
 ) -> Result<String, ProviderHttpError> {
-    let boundary = format!("persona-{}", &image.receipt.sha256[..48]);
+    let prefix = image
+        .receipt
+        .sha256
+        .get(..48)
+        .filter(|s| s.bytes().all(|b| b.is_ascii_hexdigit()))
+        .ok_or(ProviderHttpError::ReferenceImage)?;
+    let boundary = format!("persona-{prefix}");
     let start = format!(
         "--{boundary}\r\nContent-Disposition: form-data; name=\"file\"; filename=\"{}.{}\"\r\nContent-Type: {}\r\n\r\n",
         image.receipt.view.label(),
