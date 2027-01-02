@@ -26,6 +26,7 @@
 use std::cmp::Ordering;
 use std::collections::{BinaryHeap, HashMap, HashSet};
 use std::fmt;
+#[cfg(not(target_arch = "wasm32"))]
 use std::fs;
 use std::io;
 use std::num::NonZeroU32;
@@ -33,6 +34,7 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering as AtomicOrdering};
 use std::sync::{Arc, Condvar, Mutex, RwLock};
 use std::thread::{self, JoinHandle};
+#[cfg(not(target_arch = "wasm32"))]
 use std::time::Instant;
 
 use thiserror::Error;
@@ -51,7 +53,36 @@ const PIPELINE_CACHE_LEGACY_V1_VERSION: u32 = 1;
 /// Engine ABI tag folded into [`DriverUuid`] so incompatible engine builds invalidate stale caches.
 pub const PIPELINE_CACHE_ENGINE_ABI_TAG: &str = "foreplay-render-wgpu30-v1";
 
+#[cfg(not(target_arch = "wasm32"))]
 static NEXT_TMP_SAVE_SEQ: AtomicU64 = AtomicU64::new(1);
+
+/// Monotonic compile-time stopwatch that avoids `std::time::Instant::now()` panics on `wasm32`.
+struct CompileTimer {
+    #[cfg(not(target_arch = "wasm32"))]
+    start: Instant,
+}
+
+impl CompileTimer {
+    #[inline]
+    fn start() -> Self {
+        Self {
+            #[cfg(not(target_arch = "wasm32"))]
+            start: Instant::now(),
+        }
+    }
+
+    #[inline]
+    fn elapsed_us(&self) -> u64 {
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            self.start.elapsed().as_micros() as u64
+        }
+        #[cfg(target_arch = "wasm32")]
+        {
+            0
+        }
+    }
+}
 
 /// Compute the standard IEEE 802.3 CRC-32 (`0xEDB8_8320`, reflected) over `bytes`.
 ///
@@ -1766,7 +1797,7 @@ impl SharedRegistry {
         bp: &RenderPipelineBlueprint,
         from_prewarm: bool,
     ) -> Result<Arc<wgpu::RenderPipeline>, PipelineCacheError> {
-        let start = Instant::now();
+        let timer = CompileTimer::start();
         let vs_hash = fnv1a_64(bp.vertex_wgsl.as_bytes());
         let vs_module =
             self.get_or_create_shader(vs_hash, &bp.vertex_wgsl, &format!("{}_vs", bp.label))?;
@@ -1861,7 +1892,7 @@ impl SharedRegistry {
             )));
         }
 
-        let elapsed_us = start.elapsed().as_micros() as u64;
+        let elapsed_us = timer.elapsed_us();
         self.counters
             .total_compile_us
             .fetch_add(elapsed_us, AtomicOrdering::Relaxed);
@@ -1904,7 +1935,7 @@ impl SharedRegistry {
         bp: &ComputePipelineBlueprint,
         from_prewarm: bool,
     ) -> Result<Arc<wgpu::ComputePipeline>, PipelineCacheError> {
-        let start = Instant::now();
+        let timer = CompileTimer::start();
         let cs_hash = fnv1a_64(bp.compute_wgsl.as_bytes());
         let cs_module =
             self.get_or_create_shader(cs_hash, &bp.compute_wgsl, &format!("{}_cs", bp.label))?;
@@ -1944,7 +1975,7 @@ impl SharedRegistry {
             )));
         }
 
-        let elapsed_us = start.elapsed().as_micros() as u64;
+        let elapsed_us = timer.elapsed_us();
         self.counters
             .total_compile_us
             .fetch_add(elapsed_us, AtomicOrdering::Relaxed);

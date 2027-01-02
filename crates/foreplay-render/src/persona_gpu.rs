@@ -3099,6 +3099,7 @@ fn compute_key_light_shadow_ortho(
     )
 }
 
+#[cfg(test)]
 fn persona_character_portrait_camera(
     entries: &[PersonaLineupEntry<'_>],
     aspect_ratio: f32,
