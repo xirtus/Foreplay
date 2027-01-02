@@ -21,6 +21,7 @@ use foreplay_motion::flow_engine::{
     KIN_BASE_DIM, PhaseContactAux, StyleVector, pack_kin18,
 };
 use foreplay_motion::instinct::JOINTS;
+use std::path::PathBuf;
 
 /// Canonical joint count predicted by `FPINST04..10` / `FPINST5H..AH` (`22 × 6D`).
 pub const INSTINCT_JOINT_COUNT: usize = JOINTS.len();
@@ -516,6 +517,179 @@ impl InstinctSlot {
     }
 }
 
+/// Parsed, validated CLI configuration for loading an optional
+/// `.fpinst10` / `.fpinst10_f16` neural pose driver onto a player actor.
+#[derive(Clone, Debug, PartialEq)]
+pub struct InstinctLaunchConfig {
+    pub path: PathBuf,
+    pub blend: f32,
+    pub style: StyleVector,
+}
+
+impl InstinctLaunchConfig {
+    /// Parse `--instinct <path>`, optional `--instinct-blend <0..1>` (default
+    /// `1.0`), and optional `--instinct-style <f32,...>` (1..=12 comma-separated
+    /// values in `0..=1`, trailing dimensions zero-filled).
+    ///
+    /// Returns `Ok(None)` when none of the `--instinct*` flags are present so
+    /// Track H callers remain bit-identical. Fails with an explicit error on
+    /// missing values, duplicate flags, out-of-range/non-finite numbers, or
+    /// `--instinct-blend`/`--instinct-style` supplied without `--instinct`.
+    pub fn parse_args(args: &[String]) -> Result<Option<Self>, String> {
+        let mut path: Option<PathBuf> = None;
+        let mut blend: Option<f32> = None;
+        let mut style: Option<StyleVector> = None;
+
+        let mut i = 0;
+        while i < args.len() {
+            match args[i].as_str() {
+                "--instinct" => {
+                    if path.is_some() {
+                        return Err("duplicate --instinct flag".into());
+                    }
+                    let Some(val) = args.get(i + 1).filter(|s| !s.is_empty() && !s.starts_with("--"))
+                    else {
+                        return Err("--instinct requires a path to a .fpinst10/.fpinst10_f16 file".into());
+                    };
+                    path = Some(PathBuf::from(val));
+                    i += 2;
+                }
+                "--instinct-blend" => {
+                    if blend.is_some() {
+                        return Err("duplicate --instinct-blend flag".into());
+                    }
+                    let Some(val) = args.get(i + 1).filter(|s| !s.is_empty() && !s.starts_with("--"))
+                    else {
+                        return Err("--instinct-blend requires a finite number in [0.0, 1.0]".into());
+                    };
+                    let parsed = val.parse::<f32>().map_err(|_| {
+                        format!("invalid --instinct-blend value '{val}': expected finite number in [0.0, 1.0]")
+                    })?;
+                    if !parsed.is_finite() || !(0.0..=1.0).contains(&parsed) {
+                        return Err(format!(
+                            "invalid --instinct-blend value '{val}': must be finite and in [0.0, 1.0]"
+                        ));
+                    }
+                    blend = Some(parsed);
+                    i += 2;
+                }
+                "--instinct-style" => {
+                    if style.is_some() {
+                        return Err("duplicate --instinct-style flag".into());
+                    }
+                    let Some(val) = args.get(i + 1).filter(|s| !s.is_empty() && !s.starts_with("--"))
+                    else {
+                        return Err(format!(
+                            "--instinct-style requires 1..={} comma-separated finite numbers in [0.0, 1.0]",
+                            StyleVector::DIM
+                        ));
+                    };
+                    style = Some(parse_style_csv(val)?);
+                    i += 2;
+                }
+                _ => {
+                    i += 1;
+                }
+            }
+        }
+
+        let Some(path) = path else {
+            if blend.is_some() {
+                return Err("--instinct-blend requires --instinct <path>".into());
+            }
+            if style.is_some() {
+                return Err("--instinct-style requires --instinct <path>".into());
+            }
+            return Ok(None);
+        };
+
+        Ok(Some(Self {
+            path,
+            blend: blend.unwrap_or(1.0),
+            style: style.unwrap_or_default(),
+        }))
+    }
+
+    /// Read, validate, and bind this `.fpinst10`/`.fpinst10_f16` artifact to
+    /// `joint_names`. Never falls back silently on I/O, format, or bone errors.
+    pub fn load_for_skeleton<S: AsRef<str>>(
+        &self,
+        joint_names: &[S],
+        leg_len: f32,
+    ) -> Result<InstinctSlot, String> {
+        if !self.blend.is_finite() || !(0.0..=1.0).contains(&self.blend) {
+            return Err(format!(
+                "invalid instinct blend weight {}: must be finite and in [0.0, 1.0]",
+                self.blend
+            ));
+        }
+        let bytes = std::fs::read(&self.path).map_err(|e| {
+            format!("failed to read --instinct artifact '{}': {e}", self.path.display())
+        })?;
+        let runtime = FpinstRuntime::from_bytes(&bytes).map_err(|e| {
+            format!(
+                "failed to parse --instinct artifact '{}': {e}",
+                self.path.display()
+            )
+        })?;
+        let bone_map = RigBoneMap::from_joint_names(joint_names)
+            .map_err(|e| format!("failed to map Instinct joints onto actor skeleton: {e}"))?;
+        let hips_index = joint_names
+            .iter()
+            .position(|name| {
+                let s = name.as_ref();
+                s.eq_ignore_ascii_case("pelvis") || s.eq_ignore_ascii_case("hips")
+            })
+            .ok_or_else(|| "missing hips/pelvis bone for Instinct slot".to_owned())?;
+        let mut slot = InstinctSlot::new(
+            runtime,
+            bone_map,
+            hips_index,
+            joint_names.len(),
+            leg_len,
+            self.style,
+        )
+        .map_err(|e| format!("failed to create InstinctSlot: {e}"))?;
+        slot.set_blend_weight(self.blend);
+        Ok(slot)
+    }
+}
+
+fn parse_style_csv(raw: &str) -> Result<StyleVector, String> {
+    let mut values = [0.0f32; StyleVector::DIM];
+    let mut count = 0usize;
+    for part in raw.split(',') {
+        if count >= StyleVector::DIM {
+            return Err(format!(
+                "invalid --instinct-style '{raw}': expected at most {} values",
+                StyleVector::DIM
+            ));
+        }
+        let trimmed = part.trim();
+        if trimmed.is_empty() {
+            return Err(format!(
+                "invalid --instinct-style '{raw}': empty component at index {count}"
+            ));
+        }
+        let v = trimmed.parse::<f32>().map_err(|_| {
+            format!("invalid --instinct-style value '{trimmed}' at index {count}: expected finite number in [0.0, 1.0]")
+        })?;
+        if !v.is_finite() || !(0.0..=1.0).contains(&v) {
+            return Err(format!(
+                "invalid --instinct-style value '{trimmed}' at index {count}: must be finite and in [0.0, 1.0]"
+            ));
+        }
+        values[count] = v;
+        count += 1;
+    }
+    if count == 0 {
+        return Err(format!(
+            "invalid --instinct-style '{raw}': expected at least 1 value"
+        ));
+    }
+    Ok(StyleVector::from_array(values))
+}
+
 /// Optional [`InstinctSlot`] hook for `Rig::animate_on`.
 ///
 /// When `slot` is `None`, returns `None` immediately without touching `pose`,
@@ -936,6 +1110,145 @@ mod tests {
         for &idx in bone_map.indices() {
             let q = pose[idx].rotation;
             assert!(q.is_finite() && q.is_normalized(), "bad quat at bone {idx}: {q:?}");
+        }
+    }
+
+    #[test]
+    fn instinct_launch_config_default_parse_and_validation() {
+        let s = |v: &[&str]| v.iter().map(|x| (*x).to_owned()).collect::<Vec<_>>();
+
+        // Default leaves instinct None (Track H parity).
+        assert_eq!(
+            InstinctLaunchConfig::parse_args(&s(&["foreplay-player", "--hyper"])).unwrap(),
+            None
+        );
+
+        // Valid flags with defaults.
+        let cfg = InstinctLaunchConfig::parse_args(&s(&[
+            "foreplay-player",
+            "--hyper",
+            "--instinct",
+            "/tmp/model.fpinst10_f16",
+        ]))
+        .unwrap()
+        .expect("expected Some");
+        assert_eq!(cfg.path, PathBuf::from("/tmp/model.fpinst10_f16"));
+        assert_eq!(cfg.blend, 1.0);
+        assert_eq!(cfg.style, StyleVector::default());
+
+        // Valid flags with explicit blend and partial style vector.
+        let cfg = InstinctLaunchConfig::parse_args(&s(&[
+            "foreplay-player",
+            "--instinct",
+            "/tmp/model.fpinst10_f16",
+            "--instinct-blend",
+            "0.65",
+            "--instinct-style",
+            "0.25,0.5,1.0",
+        ]))
+        .unwrap()
+        .expect("expected Some");
+        assert!((cfg.blend - 0.65).abs() < 1e-6);
+        assert_eq!(cfg.style.as_array()[..4], [0.25, 0.5, 1.0, 0.0]);
+
+        // Rejected invalid cases (no silent fallbacks).
+        let bad_cases: &[&[&str]] = &[
+            &["foreplay-player", "--instinct"],
+            &["foreplay-player", "--instinct", "--hyper"],
+            &["foreplay-player", "--instinct", "a.fpinst10", "--instinct", "b.fpinst10"],
+            &["foreplay-player", "--instinct-blend", "0.5"],
+            &["foreplay-player", "--instinct-style", "0.5"],
+            &["foreplay-player", "--instinct", "a.fpinst10", "--instinct-blend"],
+            &["foreplay-player", "--instinct", "a.fpinst10", "--instinct-blend", "NaN"],
+            &["foreplay-player", "--instinct", "a.fpinst10", "--instinct-blend", "inf"],
+            &["foreplay-player", "--instinct", "a.fpinst10", "--instinct-blend", "-0.1"],
+            &["foreplay-player", "--instinct", "a.fpinst10", "--instinct-blend", "1.01"],
+            &["foreplay-player", "--instinct", "a.fpinst10", "--instinct-blend", "nope"],
+            &["foreplay-player", "--instinct", "a.fpinst10", "--instinct-style", ""],
+            &["foreplay-player", "--instinct", "a.fpinst10", "--instinct-style", "0.5,"],
+            &["foreplay-player", "--instinct", "a.fpinst10", "--instinct-style", "NaN"],
+            &["foreplay-player", "--instinct", "a.fpinst10", "--instinct-style", "1.5"],
+            &[
+                "foreplay-player",
+                "--instinct",
+                "a.fpinst10",
+                "--instinct-style",
+                "0,0,0,0,0,0,0,0,0,0,0,0,0",
+            ],
+        ];
+        for bad in bad_cases {
+            assert!(
+                InstinctLaunchConfig::parse_args(&s(bad)).is_err(),
+                "expected Err for {bad:?}"
+            );
+        }
+
+        // Missing file produces an honest error (no silent fallback).
+        let (names, _) = mannequin_skeleton();
+        let missing = InstinctLaunchConfig {
+            path: PathBuf::from("/tmp/definitely_missing_instinct_artifact_w23.fpinst10_f16"),
+            blend: 1.0,
+            style: StyleVector::default(),
+        };
+        let err = missing
+            .load_for_skeleton(&names, foreplay_motion::flow_engine::DEFAULT_LEG_LEN)
+            .expect_err("missing artifact must fail");
+        assert!(err.contains("failed to read"), "unexpected err: {err}");
+    }
+
+    #[test]
+    fn host_ct57_verified_fpinst10_f16_smoke_if_present() {
+        let artifacts = [
+            "/Users/xmacbookm5/Projects/_artifacts/foreplay/instinct-ct57-crowd512/ct57_crowd_512_acos025.fpinst10_f16",
+            "/Users/xmacbookm5/Projects/_artifacts/foreplay/instinct-ct57-a/ct57_a_acos050_g1280_l2_m1024.fpinst10_f16",
+        ];
+        let (names, parents) = mannequin_skeleton();
+        for artifact in artifacts {
+            let path = Path::new(artifact);
+            if !path.exists() {
+                eprintln!("skipping absent host CT57 artifact: {artifact}");
+                continue;
+            }
+            let cfg = InstinctLaunchConfig::parse_args(&[
+                "foreplay-player".into(),
+                "--instinct".into(),
+                artifact.into(),
+                "--instinct-blend".into(),
+                "0.85".into(),
+            ])
+            .expect("parse CT57 args")
+            .expect("Some config");
+            let mut slot = cfg
+                .load_for_skeleton(&names, foreplay_motion::flow_engine::DEFAULT_LEG_LEN)
+                .unwrap_or_else(|e| panic!("load {artifact} failed: {e}"));
+            let mut pose = identity_pose(names.len());
+            pose[0].translation = Vec3::new(0.0, 0.92, 0.0);
+
+            for tick in 0..6 {
+                let aux = slot
+                    .step_from_local_pose(&parents, 1.0 / 60.0, tick == 0, &mut pose)
+                    .unwrap_or_else(|e| panic!("{artifact} tick {tick} step failed: {e}"));
+                assert!(
+                    aux.sin_phase.is_finite()
+                        && aux.cos_phase.is_finite()
+                        && aux.left_foot_contact.is_finite()
+                        && aux.right_foot_contact.is_finite(),
+                    "non-finite aux in {artifact} tick {tick}: {aux:?}"
+                );
+                for (bi, j) in pose.iter().enumerate() {
+                    assert!(
+                        j.translation.is_finite() && j.rotation.is_finite() && j.scale.is_finite(),
+                        "non-finite pose at bone {bi} in {artifact} tick {tick}: {j:?}"
+                    );
+                }
+                for &idx in slot.bone_map().indices() {
+                    let q = pose[idx].rotation;
+                    assert!(
+                        q.is_normalized(),
+                        "unnormalized quat at bone {idx} in {artifact} tick {tick}: {q:?}"
+                    );
+                }
+            }
         }
     }
 }

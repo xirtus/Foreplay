@@ -183,6 +183,7 @@ pub(crate) struct Options {
     isolated: bool,
     record_inputs: bool,
     muted: bool,
+    pub instinct: Option<foreplay_player::instinct_rig::InstinctLaunchConfig>,
 }
 /// Auto-discovers `port_mounts/fernbank` relative to CWD or an ancestor repo root
 /// when `fernbank_overrides.json` is present. Only used for `AssetProfile::Fernbank`.
@@ -322,6 +323,7 @@ impl Options {
             isolated: args
                 .iter()
                 .any(|a| matches!(a.as_str(), "--gallery" | "--frames" | "--movie")),
+            instinct: foreplay_player::instinct_rig::InstinctLaunchConfig::parse_args(args)?,
         })
     }
 }
@@ -695,6 +697,13 @@ impl View {
             prefs.live.options.golden,
             &config.overrides,
         )?;
+        if let Some(ref instinct_cfg) = config.instinct {
+            let slot = instinct_cfg.load_for_skeleton(
+                renderer.actor.joint_names(),
+                foreplay_motion::flow_engine::DEFAULT_LEG_LEN,
+            )?;
+            renderer.actor.set_instinct(Some(slot));
+        }
         renderer
             .sky
             .configure(&config.time, config.weather.as_deref())?;
@@ -6602,6 +6611,7 @@ mod asset_profile_tests {
         assert_eq!(hyper_opts.profile, AssetProfile::Hyper);
         assert_eq!(hyper_opts.level, "showcase");
         assert_eq!(hyper_opts.overrides, AssetResolver::hyper());
+        assert_eq!(hyper_opts.instinct, None);
         assert_eq!(hyper_opts.profile.window_title(), "Hyper  •  Foreplay");
 
         // --fernbank parses as AssetProfile::Fernbank with level and overrides.
@@ -6627,6 +6637,36 @@ mod asset_profile_tests {
                 .manifest()
                 .bodies
                 .contains_key("2855")
+        );
+
+        // --instinct flags wire through Options::parse; bad blend fails early.
+        let instinct_opts = Options::parse(&[
+            "foreplay-player".into(),
+            "--hyper".into(),
+            "--mount".into(),
+            mount_str.clone(),
+            "--instinct".into(),
+            "model.fpinst10_f16".into(),
+            "--instinct-blend".into(),
+            "0.5".into(),
+        ])
+        .expect("parse --hyper --instinct");
+        assert_eq!(
+            instinct_opts.instinct.as_ref().map(|c| c.blend),
+            Some(0.5)
+        );
+        assert!(
+            Options::parse(&[
+                "foreplay-player".into(),
+                "--hyper".into(),
+                "--mount".into(),
+                mount_str.clone(),
+                "--instinct".into(),
+                "model.fpinst10_f16".into(),
+                "--instinct-blend".into(),
+                "NaN".into(),
+            ])
+            .is_err()
         );
 
         // Passing both --hyper and --fernbank is rejected.

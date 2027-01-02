@@ -1129,6 +1129,7 @@ mod tests {
             isolated: true,
             record_inputs: false,
             muted: true,
+            instinct: None,
         };
 
         // Standalone guided walk: raw config resolves to its standalone level,
