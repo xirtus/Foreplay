@@ -61,9 +61,9 @@ def main():
             # colours that the picture can't show yet are stamped into it like a mosaic.
             from scipy.ndimage import gaussian_filter
 
-            dark = gaussian_filter((colour.max(2) == 0).astype(np.float32), 12)[..., None]
+            dark = gaussian_filter((colour.max(2) == 0).astype(np.float32), w / 53)[..., None]
             much = ((dark - 0.05) / 0.15).clip(0, 1)
-            soften = lambda b: b + (np.dstack([gaussian_filter(b[..., k], 9) for k in range(3)]) - b) * much
+            soften = lambda b: b + (np.dstack([gaussian_filter(b[..., k], w / 32) for k in range(3)]) - b) * much
             n_buf, albedo[...] = soften(n_buf), soften(albedo)
         normal[...] = n_buf
         oidn.ExecuteFilter(filt)
