@@ -1086,8 +1086,12 @@ impl ChebyshevKanFasciaModel {
         let mut hidden = vec![0.0_f32; self.hidden_dim];
         for (h, h_slot) in hidden.iter_mut().enumerate() {
             let mut sum = self.packed_weights[l1_bias_off + h];
+            if !sum.is_finite() {
+                sum = 0.0;
+            }
             for i in 0..self.input_dim {
                 let x_raw = joint_inputs.get(i).copied().unwrap_or(0.0);
+                let x_raw = if x_raw.is_finite() { x_raw } else { 0.0 };
                 let x_bounded = x_raw / (1.0 + x_raw * x_raw).sqrt();
                 let base = (h * self.input_dim + i) * KAN_FASCIA_CHEBYSHEV_TERMS;
                 let c = [
@@ -1099,7 +1103,8 @@ impl ChebyshevKanFasciaModel {
                 ];
                 sum += eval_chebyshev_deg4_clenshaw(c, x_bounded);
             }
-            *h_slot = sum / (1.0 + sum * sum).sqrt();
+            let sum_safe = if sum.is_finite() { sum } else { 0.0 };
+            *h_slot = sum_safe / (1.0 + sum_safe * sum_safe).sqrt();
         }
 
         let mut outputs = vec![0.0_f32; self.output_dim];
@@ -2334,10 +2339,15 @@ fn eval_chebyshev_deg4_clenshaw(edge_base: u32, x: f32) -> f32 {
     return fma(xc, b1, c0 - b2);
 }
 
+fn kan_finite_f32(v: f32) -> f32 {
+    return select(0.0, v, (bitcast<u32>(v) & 0x7f800000u) != 0x7f800000u);
+}
+
 fn safe_normalize_fascia(v: vec3<f32>, fallback: vec3<f32>) -> vec3<f32> {
-    let len = length(v);
-    if (len > 1e-6) {
-        return v / len;
+    let vf = vec3<f32>(kan_finite_f32(v.x), kan_finite_f32(v.y), kan_finite_f32(v.z));
+    let len = length(vf);
+    if ((bitcast<u32>(len) & 0x7f800000u) != 0x7f800000u && len > 1e-6) {
+        return vf / len;
     }
     return fallback;
 }
@@ -2357,14 +2367,15 @@ fn cs_kan_fascia_eval(
     let l2_bias_off: u32 = l2_edges_off + out_dim * hid_dim_raw * 5u;
 
     if (lid < hid_dim && in_dim > 0u) {
-        var h_sum: f32 = b_kan_weights[l1_bias_off + lid];
+        var h_sum: f32 = kan_finite_f32(b_kan_weights[l1_bias_off + lid]);
         for (var i: u32 = 0u; i < in_dim; i = i + 1u) {
             let edge_base = (lid * in_dim + i) * 5u;
-            let x_raw = b_joint_inputs[i];
+            let x_raw = kan_finite_f32(b_joint_inputs[i]);
             let x_bounded = x_raw / sqrt(1.0 + x_raw * x_raw);
             h_sum = h_sum + eval_chebyshev_deg4_clenshaw(edge_base, x_bounded);
         }
-        wg_hidden[lid] = h_sum / sqrt(1.0 + h_sum * h_sum);
+        let h_safe = kan_finite_f32(h_sum);
+        wg_hidden[lid] = h_safe / sqrt(1.0 + h_safe * h_safe);
     }
     workgroupBarrier();
 
@@ -2373,12 +2384,12 @@ fn cs_kan_fascia_eval(
         return;
     }
 
-    var o_sum: f32 = b_kan_weights[l2_bias_off + out_idx];
+    var o_sum: f32 = kan_finite_f32(b_kan_weights[l2_bias_off + out_idx]);
     for (var h: u32 = 0u; h < hid_dim; h = h + 1u) {
         let edge_base = l2_edges_off + (out_idx * hid_dim_raw + h) * 5u;
         o_sum = o_sum + eval_chebyshev_deg4_clenshaw(edge_base, wg_hidden[h]);
     }
-    b_fascia_modes[out_idx] = o_sum;
+    b_fascia_modes[out_idx] = kan_finite_f32(o_sum);
 }
 
 @compute @workgroup_size(64)
@@ -2945,29 +2956,9 @@ mod tests {
             "KAN fascia GPU dispatch error: {exec_err:?}"
         );
 
-        let (tx_m, rx_m) = std::sync::mpsc::channel();
-        let (tx_v, rx_v) = std::sync::mpsc::channel();
-        modes_read
-            .slice(..)
-            .map_async(wgpu::MapMode::Read, move |r| {
-                let _ = tx_m.send(r);
-            });
-        verts_read
-            .slice(..)
-            .map_async(wgpu::MapMode::Read, move |r| {
-                let _ = tx_v.send(r);
-            });
-        device
-            .poll(wgpu::PollType::Wait {
-                submission_index: None,
-                timeout: None,
-            })
-            .expect("device poll must succeed");
-        rx_m.recv().unwrap().unwrap();
-        rx_v.recv().unwrap().unwrap();
-
-        let gpu_modes_bytes = modes_read.slice(..).get_mapped_range().unwrap();
-        let gpu_modes: &[f32] = bytemuck::cast_slice(&gpu_modes_bytes);
+        let gpu_modes: Vec<f32> =
+            map_buffer_read_pod_vec_checked(device, &modes_read, cpu_modes.len())
+                .expect("Idle-safe KAN fascia modes readback must succeed");
         assert_eq!(gpu_modes.len(), cpu_modes.len());
         for (idx, (&g, &c)) in gpu_modes.iter().zip(cpu_modes.iter()).enumerate() {
             assert!(
@@ -2976,8 +2967,9 @@ mod tests {
             );
         }
 
-        let gpu_verts_bytes = verts_read.slice(..).get_mapped_range().unwrap();
-        let gpu_verts: &[PersonaFasciaVertexOutGpu] = bytemuck::cast_slice(&gpu_verts_bytes);
+        let gpu_verts: Vec<PersonaFasciaVertexOutGpu> =
+            map_buffer_read_pod_vec_checked(device, &verts_read, verts_in.len())
+                .expect("Idle-safe KAN fascia verts readback must succeed");
         assert_eq!(gpu_verts.len(), verts_in.len());
         assert!(
             gpu_verts.iter().any(|v| v.deform_telemetry[3] > 1e-5),
@@ -3144,44 +3136,41 @@ mod tests {
             "PersonaEyeGpuPass render validation failed: {err:?}"
         );
 
-        let (tx, rx) = std::sync::mpsc::channel();
-        read_buf.slice(..).map_async(wgpu::MapMode::Read, move |r| {
-            let _ = tx.send(r);
-        });
-        device
-            .poll(wgpu::PollType::Wait {
-                submission_index: None,
-                timeout: None,
-            })
-            .expect("device poll must succeed");
-        rx.recv().unwrap().unwrap();
-
-        let mapped = read_buf.slice(..).get_mapped_range().unwrap();
-        let mut pixels = Vec::with_capacity((size * size) as usize);
-        for y in 0..size {
-            let row = (y * padded_bpr) as usize;
-            for x in 0..size {
-                let off = row + (x * 8) as usize;
-                let r = crate::gpu_scratch::f16_bits_to_f32(u16::from_le_bytes([
-                    mapped[off],
-                    mapped[off + 1],
-                ]));
-                let g = crate::gpu_scratch::f16_bits_to_f32(u16::from_le_bytes([
-                    mapped[off + 2],
-                    mapped[off + 3],
-                ]));
-                let b = crate::gpu_scratch::f16_bits_to_f32(u16::from_le_bytes([
-                    mapped[off + 4],
-                    mapped[off + 5],
-                ]));
-                let a = crate::gpu_scratch::f16_bits_to_f32(u16::from_le_bytes([
-                    mapped[off + 6],
-                    mapped[off + 7],
-                ]));
-                pixels.push([r, g, b, a]);
+        map_buffer_read_checked(device, &read_buf, |mapped| {
+            let expected = (padded_bpr * size) as usize;
+            if mapped.len() < expected {
+                return Err(PersonaReadbackError::SizeMismatch {
+                    expected,
+                    actual: mapped.len(),
+                });
             }
-        }
-        pixels
+            let mut pixels = Vec::with_capacity((size * size) as usize);
+            for y in 0..size {
+                let row = (y * padded_bpr) as usize;
+                for x in 0..size {
+                    let off = row + (x * 8) as usize;
+                    let r = crate::gpu_scratch::f16_bits_to_f32(u16::from_le_bytes([
+                        mapped[off],
+                        mapped[off + 1],
+                    ]));
+                    let g = crate::gpu_scratch::f16_bits_to_f32(u16::from_le_bytes([
+                        mapped[off + 2],
+                        mapped[off + 3],
+                    ]));
+                    let b = crate::gpu_scratch::f16_bits_to_f32(u16::from_le_bytes([
+                        mapped[off + 4],
+                        mapped[off + 5],
+                    ]));
+                    let a = crate::gpu_scratch::f16_bits_to_f32(u16::from_le_bytes([
+                        mapped[off + 6],
+                        mapped[off + 7],
+                    ]));
+                    pixels.push([r, g, b, a]);
+                }
+            }
+            Ok(pixels)
+        })
+        .expect("Idle-safe eye HDR readback must succeed")
     }
 
     fn luma(px: [f32; 4]) -> f32 {
@@ -3502,4 +3491,424 @@ mod tests {
             "Mesh32 and Tangent48 eye pipelines must match, max_diff={max_diff}"
         );
     }
+
+    #[test]
+    fn persona_readback_atomic_u8_self_unmap_races_and_alignment_safe_pod() {
+        use std::sync::atomic::{AtomicU8, AtomicUsize, Ordering};
+
+        // 1. Race interleaving A: caller abandons on poll error BEFORE callback fires, then late Ok(()) arrives -> callback self-unmaps exactly once.
+        let state = AtomicU8::new(MAP_STATE_PENDING);
+        let unmaps = AtomicUsize::new(0);
+        let (tx, rx) = std::sync::mpsc::channel();
+        let drain = abandon_or_drain_map(&state, &rx);
+        assert!(drain.is_err());
+        deliver_map_async_result(&state, &tx, Ok(()), || {
+            unmaps.fetch_add(1, Ordering::SeqCst);
+        });
+        assert_eq!(unmaps.load(Ordering::SeqCst), 1);
+
+        // 2. Race interleaving B: caller abandons BEFORE callback fires, then late Err(_) arrives -> must NOT unmap.
+        let state = AtomicU8::new(MAP_STATE_PENDING);
+        let unmaps = AtomicUsize::new(0);
+        let (tx, rx) = std::sync::mpsc::channel();
+        let drain = abandon_or_drain_map(&state, &rx);
+        assert!(drain.is_err());
+        deliver_map_async_result(&state, &tx, Err("cancelled".to_string()), || {
+            unmaps.fetch_add(1, Ordering::SeqCst);
+        });
+        assert_eq!(unmaps.load(Ordering::SeqCst), 0);
+
+        // 3. Race interleaving C: callback wins BEFORE caller abandons on poll error -> abandon drains Ok(Ok(())) and complete_mapped_read unmaps exactly once.
+        let state = AtomicU8::new(MAP_STATE_PENDING);
+        let cb_unmaps = AtomicUsize::new(0);
+        let caller_unmaps = AtomicUsize::new(0);
+        let (tx, rx) = std::sync::mpsc::channel();
+        deliver_map_async_result(&state, &tx, Ok(()), || {
+            cb_unmaps.fetch_add(1, Ordering::SeqCst);
+        });
+        assert_eq!(cb_unmaps.load(Ordering::SeqCst), 0);
+        let drain = abandon_or_drain_map(&state, &rx);
+        assert_eq!(drain, Ok(Ok(())));
+        let res: Result<(), PersonaReadbackError> = complete_mapped_read(
+            Err("device lost".to_string()),
+            drain,
+            || Ok(&[][..]),
+            |_| Ok(()),
+            || {
+                caller_unmaps.fetch_add(1, Ordering::SeqCst);
+            },
+        );
+        assert_eq!(
+            res,
+            Err(PersonaReadbackError::PollFailed("device lost".to_string()))
+        );
+        assert_eq!(caller_unmaps.load(Ordering::SeqCst), 1);
+
+        // 4. Alignment-safe Pod copy from deliberately unaligned slice (&buf[1..]) + short-buffer guard.
+        let src: [f32; 4] = [1.25, -2.5, 3.75, 4.0];
+        let mut unaligned = vec![0xAAu8; 1 + std::mem::size_of::<[f32; 4]>()];
+        unaligned[1..].copy_from_slice(bytemuck::bytes_of(&src));
+        let decoded: [f32; 4] = copy_pod_from_bytes(&unaligned[1..]).unwrap();
+        assert_eq!(decoded, src);
+        let decoded_vec: Vec<f32> = copy_pod_vec_from_bytes(&unaligned[1..], 4).unwrap();
+        assert_eq!(decoded_vec, src.to_vec());
+        assert_eq!(
+            copy_pod_from_bytes::<[f32; 4]>(&unaligned[1..5]),
+            Err(PersonaReadbackError::SizeMismatch {
+                expected: 16,
+                actual: 4,
+            })
+        );
+    }
+
+    #[test]
+    fn persona_kan_fascia_strict_webgpu_limits_default_and_non_finite_guard() {
+        let instance = wgpu::Instance::default();
+        let Ok(adapter) =
+            pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions::default()))
+        else {
+            return;
+        };
+        let Ok((device, queue)) =
+            pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor {
+                label: Some("persona_strict_webgpu_limits_dev"),
+                required_features: wgpu::Features::empty(),
+                required_limits: wgpu::Limits::default(),
+                ..Default::default()
+            }))
+        else {
+            return;
+        };
+
+        let scope = device.push_error_scope(wgpu::ErrorFilter::Validation);
+        let _eye_pass = PersonaEyeGpuPass::new(&device, &queue)
+            .expect("PersonaEyeGpuPass must compile on strict Limits::default()");
+        let kan_sm = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+            label: Some("strict_persona_kan_fascia_module"),
+            source: wgpu::ShaderSource::Wgsl(PERSONA_KAN_FASCIA_WGSL.into()),
+        });
+        let kan_eval_pipe = device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
+            label: Some("strict_kan_eval_pipe"),
+            layout: None,
+            module: &kan_sm,
+            entry_point: Some("cs_kan_fascia_eval"),
+            compilation_options: Default::default(),
+            cache: None,
+        });
+        let kan_deform_pipe = device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
+            label: Some("strict_kan_deform_pipe"),
+            layout: None,
+            module: &kan_sm,
+            entry_point: Some("cs_kan_fascia_deform"),
+            compilation_options: Default::default(),
+            cache: None,
+        });
+
+        let model = ChebyshevKanFasciaModel::new_anatomical_default();
+        let mut poisoned_inputs: Vec<f32> = (0..model.input_dim)
+            .map(|i| ((i as f32) * 0.23 - 1.1).sin())
+            .collect();
+        if poisoned_inputs.len() >= 3 {
+            poisoned_inputs[0] = f32::NAN;
+            poisoned_inputs[1] = f32::INFINITY;
+            poisoned_inputs[2] = f32::NEG_INFINITY;
+        }
+        let cpu_modes = model.evaluate_modes_cpu(&poisoned_inputs);
+        assert!(
+            cpu_modes.iter().all(|v| v.is_finite()),
+            "CPU KAN fascia modes must be finite on poisoned inputs"
+        );
+
+        let verts_in = vec![PersonaFasciaVertexInGpu {
+            position: [0.1, 1.45, 0.08, 1.0],
+            normal: [f32::NAN, 0.0, 1.0, 0.0],
+            tangent: [f32::INFINITY, 0.0, 0.0, 1.0],
+            muscle_indices: [0, 1, 2, 3],
+            muscle_weights: [0.7, 0.3, 0.0, 0.0],
+            fascia_props: [1.0, 0.5, 1.0, 1.0],
+        }];
+        let uniforms = model.uniforms(verts_in.len() as u32);
+        let u_buf = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: Some("strict_kan_u"),
+            contents: bytemuck::bytes_of(&uniforms),
+            usage: wgpu::BufferUsages::UNIFORM,
+        });
+        let w_buf = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: Some("strict_kan_w"),
+            contents: bytemuck::cast_slice(&model.packed_weights),
+            usage: wgpu::BufferUsages::STORAGE,
+        });
+        let j_buf = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: Some("strict_kan_j"),
+            contents: bytemuck::cast_slice(&poisoned_inputs),
+            usage: wgpu::BufferUsages::STORAGE,
+        });
+        let modes_size = (model.output_dim * std::mem::size_of::<f32>()) as u64;
+        let m_buf = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("strict_kan_m"),
+            size: modes_size,
+            usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_SRC,
+            mapped_at_creation: false,
+        });
+        let v_in_buf = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: Some("strict_kan_vin"),
+            contents: bytemuck::cast_slice(&verts_in),
+            usage: wgpu::BufferUsages::STORAGE,
+        });
+        let v_out_size = (verts_in.len() * std::mem::size_of::<PersonaFasciaVertexOutGpu>()) as u64;
+        let v_out_buf = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("strict_kan_vout"),
+            size: v_out_size,
+            usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_SRC,
+            mapped_at_creation: false,
+        });
+        let eval_bg = device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("strict_kan_eval_bg"),
+            layout: &kan_eval_pipe.get_bind_group_layout(0),
+            entries: &[
+                wgpu::BindGroupEntry { binding: 0, resource: u_buf.as_entire_binding() },
+                wgpu::BindGroupEntry { binding: 1, resource: w_buf.as_entire_binding() },
+                wgpu::BindGroupEntry { binding: 2, resource: j_buf.as_entire_binding() },
+                wgpu::BindGroupEntry { binding: 3, resource: m_buf.as_entire_binding() },
+            ],
+        });
+        let deform_bg = device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("strict_kan_deform_bg"),
+            layout: &kan_deform_pipe.get_bind_group_layout(0),
+            entries: &[
+                wgpu::BindGroupEntry { binding: 0, resource: u_buf.as_entire_binding() },
+                wgpu::BindGroupEntry { binding: 3, resource: m_buf.as_entire_binding() },
+                wgpu::BindGroupEntry { binding: 4, resource: v_in_buf.as_entire_binding() },
+                wgpu::BindGroupEntry { binding: 5, resource: v_out_buf.as_entire_binding() },
+            ],
+        });
+        let modes_read = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("strict_kan_m_read"),
+            size: modes_size,
+            usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
+            mapped_at_creation: false,
+        });
+        let verts_read = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("strict_kan_v_read"),
+            size: v_out_size,
+            usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
+            mapped_at_creation: false,
+        });
+
+        let mut encoder = device.create_command_encoder(&Default::default());
+        {
+            let mut cpass = encoder.begin_compute_pass(&Default::default());
+            cpass.set_pipeline(&kan_eval_pipe);
+            cpass.set_bind_group(0, &eval_bg, &[]);
+            cpass.dispatch_workgroups((model.output_dim as u32).div_ceil(64), 1, 1);
+        }
+        {
+            let mut cpass = encoder.begin_compute_pass(&Default::default());
+            cpass.set_pipeline(&kan_deform_pipe);
+            cpass.set_bind_group(0, &deform_bg, &[]);
+            cpass.dispatch_workgroups(1, 1, 1);
+        }
+        encoder.copy_buffer_to_buffer(&m_buf, 0, &modes_read, 0, modes_size);
+        encoder.copy_buffer_to_buffer(&v_out_buf, 0, &verts_read, 0, v_out_size);
+        queue.submit(Some(encoder.finish()));
+
+        let err = pollster::block_on(scope.pop());
+        assert!(
+            err.is_none(),
+            "Strict wgpu::Limits::default Persona KAN fascia validation failed: {err:?}"
+        );
+
+        let gpu_modes: Vec<f32> =
+            map_buffer_read_pod_vec_checked(&device, &modes_read, cpu_modes.len())
+                .expect("strict Limits::default KAN modes readback must succeed");
+        assert!(gpu_modes.iter().all(|v| v.is_finite()));
+        for (idx, (&g, &c)) in gpu_modes.iter().zip(cpu_modes.iter()).enumerate() {
+            assert!(
+                (g - c).abs() < 1e-4,
+                "strict poisoned GPU-vs-CPU mode[{idx}] mismatch: gpu={g}, cpu={c}"
+            );
+        }
+
+        let gpu_verts: Vec<PersonaFasciaVertexOutGpu> =
+            map_buffer_read_pod_vec_checked(&device, &verts_read, verts_in.len())
+                .expect("strict Limits::default KAN verts readback must succeed");
+        assert!(gpu_verts.iter().all(|v| {
+            v.position.iter().all(|c| c.is_finite())
+                && v.normal.iter().all(|c| c.is_finite())
+                && v.tangent.iter().all(|c| c.is_finite())
+                && v.deform_telemetry.iter().all(|c| c.is_finite())
+        }));
+    }
+}
+
+#[cfg(test)]
+const MAP_STATE_PENDING: u8 = 0;
+#[cfg(test)]
+const MAP_STATE_ABANDONED: u8 = 1;
+#[cfg(test)]
+const MAP_STATE_COMPLETED: u8 = 2;
+
+#[cfg(test)]
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum PersonaReadbackError {
+    PollFailed(String),
+    ChannelDisconnected,
+    MapFailed(String),
+    MappedRangeFailed(String),
+    SizeMismatch { expected: usize, actual: usize },
+}
+
+#[cfg(test)]
+pub(crate) fn copy_pod_from_bytes<T: bytemuck::Pod + bytemuck::Zeroable>(
+    bytes: &[u8],
+) -> Result<T, PersonaReadbackError> {
+    let expected = std::mem::size_of::<T>();
+    if bytes.len() < expected {
+        return Err(PersonaReadbackError::SizeMismatch {
+            expected,
+            actual: bytes.len(),
+        });
+    }
+    let mut out = T::zeroed();
+    bytemuck::bytes_of_mut(&mut out).copy_from_slice(&bytes[..expected]);
+    Ok(out)
+}
+
+#[cfg(test)]
+pub(crate) fn copy_pod_vec_from_bytes<T: bytemuck::Pod + bytemuck::Zeroable>(
+    bytes: &[u8],
+    count: usize,
+) -> Result<Vec<T>, PersonaReadbackError> {
+    let expected = count
+        .checked_mul(std::mem::size_of::<T>())
+        .ok_or(PersonaReadbackError::SizeMismatch {
+            expected: usize::MAX,
+            actual: bytes.len(),
+        })?;
+    if bytes.len() < expected {
+        return Err(PersonaReadbackError::SizeMismatch {
+            expected,
+            actual: bytes.len(),
+        });
+    }
+    let mut out = vec![T::zeroed(); count];
+    if expected > 0 {
+        bytemuck::cast_slice_mut::<T, u8>(&mut out).copy_from_slice(&bytes[..expected]);
+    }
+    Ok(out)
+}
+
+#[cfg(test)]
+fn deliver_map_async_result(
+    state: &std::sync::atomic::AtomicU8,
+    tx: &std::sync::mpsc::Sender<Result<(), String>>,
+    res: Result<(), String>,
+    unmap: impl FnOnce(),
+) {
+    let prev = state.swap(MAP_STATE_COMPLETED, std::sync::atomic::Ordering::AcqRel);
+    if prev == MAP_STATE_ABANDONED {
+        if res.is_ok() {
+            unmap();
+        }
+    } else {
+        let _ = tx.send(res);
+    }
+}
+
+#[cfg(test)]
+fn abandon_or_drain_map(
+    state: &std::sync::atomic::AtomicU8,
+    rx: &std::sync::mpsc::Receiver<Result<(), String>>,
+) -> Result<Result<(), String>, std::sync::mpsc::RecvError> {
+    let prev = state.swap(MAP_STATE_ABANDONED, std::sync::atomic::Ordering::AcqRel);
+    if prev == MAP_STATE_COMPLETED {
+        rx.recv()
+    } else {
+        Err(std::sync::mpsc::RecvError)
+    }
+}
+
+#[cfg(test)]
+fn complete_mapped_read<T, B: AsRef<[u8]>>(
+    poll_res: Result<(), String>,
+    recv_res: Result<Result<(), String>, std::sync::mpsc::RecvError>,
+    get_range: impl FnOnce() -> Result<B, String>,
+    read_fn: impl FnOnce(&[u8]) -> Result<T, PersonaReadbackError>,
+    unmap: impl FnOnce(),
+) -> Result<T, PersonaReadbackError> {
+    if let Err(poll_err) = poll_res {
+        if matches!(recv_res, Ok(Ok(()))) {
+            unmap();
+        }
+        return Err(PersonaReadbackError::PollFailed(poll_err));
+    }
+    match recv_res {
+        Ok(Ok(())) => {
+            let decoded = match get_range() {
+                Ok(view) => read_fn(view.as_ref()),
+                Err(e) => Err(PersonaReadbackError::MappedRangeFailed(e)),
+            };
+            unmap();
+            decoded
+        }
+        Ok(Err(e)) => Err(PersonaReadbackError::MapFailed(e)),
+        Err(_) => Err(PersonaReadbackError::ChannelDisconnected),
+    }
+}
+
+#[cfg(test)]
+pub(crate) fn map_buffer_read_checked<T>(
+    device: &wgpu::Device,
+    buffer: &wgpu::Buffer,
+    read_fn: impl FnOnce(&[u8]) -> Result<T, PersonaReadbackError>,
+) -> Result<T, PersonaReadbackError> {
+    let slice = buffer.slice(..);
+    let (tx, rx) = std::sync::mpsc::channel();
+    let state = std::sync::Arc::new(std::sync::atomic::AtomicU8::new(MAP_STATE_PENDING));
+    let state_cb = std::sync::Arc::clone(&state);
+    let buf_cb = buffer.clone();
+    slice.map_async(wgpu::MapMode::Read, move |res| {
+        deliver_map_async_result(
+            &state_cb,
+            &tx,
+            res.map_err(|e| format!("{e:?}")),
+            || buf_cb.unmap(),
+        );
+    });
+    let poll_res = device
+        .poll(wgpu::PollType::wait_indefinitely())
+        .map(|_| ())
+        .map_err(|e| format!("{e:?}"));
+    let recv_res = if poll_res.is_ok() {
+        rx.recv()
+    } else {
+        abandon_or_drain_map(&state, &rx)
+    };
+    complete_mapped_read(
+        poll_res,
+        recv_res,
+        || slice.get_mapped_range().map_err(|e| format!("{e:?}")),
+        read_fn,
+        || buffer.unmap(),
+    )
+}
+
+#[cfg(test)]
+pub(crate) fn map_buffer_read_pod_checked<T: bytemuck::Pod + bytemuck::Zeroable>(
+    device: &wgpu::Device,
+    buffer: &wgpu::Buffer,
+) -> Result<T, PersonaReadbackError> {
+    map_buffer_read_checked(device, buffer, copy_pod_from_bytes::<T>)
+}
+
+#[cfg(test)]
+pub(crate) fn map_buffer_read_pod_vec_checked<T: bytemuck::Pod + bytemuck::Zeroable>(
+    device: &wgpu::Device,
+    buffer: &wgpu::Buffer,
+    count: usize,
+) -> Result<Vec<T>, PersonaReadbackError> {
+    if count == 0 {
+        return Ok(Vec::new());
+    }
+    map_buffer_read_checked(device, buffer, |bytes| copy_pod_vec_from_bytes::<T>(bytes, count))
 }
