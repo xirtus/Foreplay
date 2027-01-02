@@ -21,7 +21,7 @@ use foreplay_rehearsal::pack::{
     train_and_export, without_copies,
 };
 use foreplay_rehearsal::rights::{Right, Rights};
-use foreplay_rehearsal::{animal, fit, learn, measure, read, report, swimmer, swings};
+use foreplay_rehearsal::{animal, fit, learn, measure, read, report, swimmer, swings, torture};
 use rayon::prelude::*;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -38,6 +38,7 @@ fn run() -> Result<(), String> {
     match args.first().map(String::as_str) {
         Some("pack") => run_pack(&args[1..]),
         Some("inspect") => run_inspect(&args[1..]),
+        Some("torture") => run_torture(&args[1..]),
         Some("--help" | "-h" | "help") => {
             print_usage();
             Ok(())
@@ -48,8 +49,71 @@ fn run() -> Result<(), String> {
 
 fn print_usage() {
     println!(
-        "usage:\n  rehearse FOLDER [OUT] [--minutes 2] [--size 128] [--against instinct.bin] [--study] [--animals] [--swimmers] [--swings]\n  rehearse pack --name NAME [--author AUTHOR] [--description DESC] [--version VER] [--license open|private] --out OUT_DIR [--minutes 2] [--size 128] [--against BASE] [--rig auto|humanoid|universal] [--aux-bones CSV] [--tips CSV] [--include PAT] [--exclude PAT] [--created-utc ISO8601] FOLDER...\n  rehearse inspect PACK.fipack"
+        "usage:\n  rehearse FOLDER [OUT] [--minutes 2] [--size 128] [--against instinct.bin] [--study] [--animals] [--swimmers] [--swings]\n  rehearse pack --name NAME [--author AUTHOR] [--description DESC] [--version VER] [--license open|private] --out OUT_DIR [--minutes 2] [--size 128] [--against BASE] [--rig auto|humanoid|universal] [--aux-bones CSV] [--tips CSV] [--include PAT] [--exclude PAT] [--created-utc ISO8601] FOLDER...\n  rehearse inspect PACK.fipack\n  rehearse torture [--json] [--strict] [--max-skate MPS] [--max-pen M] [--max-jerk MPS3] [--max-drift M]"
     );
+}
+
+fn run_torture(args: &[String]) -> Result<(), String> {
+    let mut thresholds = torture::TortureThresholds::default();
+    let mut as_json = false;
+    let mut strict = false;
+    let mut i = 0;
+    while i < args.len() {
+        let a = args[i].as_str();
+        let next_f32 = |i: &mut usize, flag: &str| -> Result<f32, String> {
+            *i += 1;
+            let raw = args
+                .get(*i)
+                .ok_or_else(|| format!("{flag} needs a numeric value"))?;
+            raw.parse::<f32>()
+                .ok()
+                .filter(|v| v.is_finite() && *v >= 0.0)
+                .ok_or_else(|| format!("{flag} needs a non-negative finite number, got {raw}"))
+        };
+        match a {
+            "--json" => as_json = true,
+            "--strict" | "--gate" => strict = true,
+            "--max-skate" => thresholds.peak_skate_mps = next_f32(&mut i, "--max-skate")?,
+            "--max-pen" => thresholds.max_penetration_m = next_f32(&mut i, "--max-pen")?,
+            "--max-jerk" => thresholds.peak_jerk_mps3 = next_f32(&mut i, "--max-jerk")?,
+            "--max-drift" => thresholds.endurance_drift_m = next_f32(&mut i, "--max-drift")?,
+            other => return Err(format!("unknown torture option {other}")),
+        }
+        i += 1;
+    }
+
+    let suite = torture::TortureSuite::new(thresholds);
+    let report = suite.run_all();
+    if as_json {
+        println!("{}", report.to_json()?);
+    } else {
+        for r in &report.results {
+            let status = if r.passed { "PASS" } else { "FAIL" };
+            println!(
+                "[{status}] {:<24} frames={:>5} skate={:.4} m/s pen={:.4} m jerk={:.1} m/s3 drift={:.4} m",
+                r.maneuver.slug(),
+                r.frames,
+                r.peak_skate_mps,
+                r.max_penetration_m,
+                r.peak_jerk_mps3,
+                r.drift_m,
+            );
+            if let Some(reason) = &r.failure_reason {
+                println!("       reason: {reason}");
+            }
+        }
+        println!(
+            "torture summary: {}/{} passed, {} failed, promote_pack={}",
+            report.passed, report.total, report.failed, report.promote_pack
+        );
+    }
+    if strict && !report.promote_pack {
+        return Err(format!(
+            "torture gate failed: {}/{} maneuvers failed (promote_pack=false)",
+            report.failed, report.total
+        ));
+    }
+    Ok(())
 }
 
 fn run_inspect(args: &[String]) -> Result<(), String> {
