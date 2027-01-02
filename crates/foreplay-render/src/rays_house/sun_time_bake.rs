@@ -596,8 +596,8 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
 "#;
 
 /// Native `enable f16;` dual-path variant of [`WGSL_STATIC_SUN_PREPASS`]: uses native `f16`
-/// trilinear weights, normal-bin / plane-distance math, and precomputed season-row blends while
-/// keeping `acc`/`wsum` accumulation, coordinates, and `denoiser_in` output strictly in `f32`
+/// trilinear weights and windowing/season-row blends while keeping discrete `normal_bin`,
+/// `acc`/`wsum` accumulation, coordinates, and `denoiser_in` output strictly in `f32`
 /// (`0 B` extra VRAM, `3/8` storage buffers, gated on `wgpu::Features::SHADER_F16`).
 pub(crate) const WGSL_STATIC_SUN_PREPASS_F16: &str = r#"enable f16;
 struct SunU {
@@ -683,11 +683,11 @@ fn find_cell(k: vec3<i32>, bin: u32) -> i32 {
     }
     return -1;
 }
-fn normal_bin_f16(n: vec3<f16>) -> u32 {
+fn normal_bin(n: vec3<f32>) -> u32 {
     let a = abs(n);
-    if (a.x >= a.y && a.x >= a.z) { return select(0u, 1u, n.x < 0.0h); }
-    if (a.y >= a.z) { return 2u + select(0u, 1u, n.y < 0.0h); }
-    return 4u + select(0u, 1u, n.z < 0.0h);
+    if (a.x >= a.y && a.x >= a.z) { return select(0u, 1u, n.x < 0.0); }
+    if (a.y >= a.z) { return 2u + select(0u, 1u, n.y < 0.0); }
+    return 4u + select(0u, 1u, n.z < 0.0);
 }
 
 @compute @workgroup_size(8, 8, 1)
@@ -720,8 +720,7 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
     ok = ok && distance(p, su.p1.yzw) >= su.p0.z;
     if (ok) {
         let n = n_raw * inverseSqrt(n_len_sq);
-        let n16 = vec3<f16>(n);
-        let bin = normal_bin_f16(n16);
+        let bin = normal_bin(n);
         let g = p * su.p0.y - vec3<f32>(0.5);
         let b = floor(g);
         let f16_frac = vec3<f16>(g - b);
@@ -1905,6 +1904,106 @@ mod tests {
         eprintln!(
             "[SunTimeBake-F16] adapter={} ({:?}) 1080p ({covered}/{n_px} covered) | f32={p50_f32:.3} ms vs f16={p50_f16:.3} ms ({speedup:.2}x) | max_abs_err={max_err:.6} | non_finite={non_finite}",
             info.name, info.backend,
+        );
+    }
+
+    /// Regression test for discrete `normal_bin` tie-breaking in `WGSL_STATIC_SUN_PREPASS_F16`:
+    /// a normal proportional to `(1.0, 1.0002, 0.0)` selects bin `2` (`+Y`) in `f32`, whereas
+    /// rounding to `f16` before bin selection collapses `x == y` into bin `0` (`+X`) and misses
+    /// the baked `+Y` floor cells.
+    #[test]
+    fn static_sun_tier_f16_normal_bin_tiebreak_matches_f32() {
+        use crate::gpu_scratch::GpuBufferPool;
+        use crate::rays_house::packed_surface::PackedRaysHouseSurface;
+        use crate::rays_house::RaysHouseSurface;
+
+        let n_tie = Vec3::new(1.0, 1.0002, 0.0).normalize();
+        assert_eq!(normal_bin(n_tie), 2, "f32 normal_bin must select +Y bin 2");
+        let packed = PackedRaysHouseSurface::from_surface(&RaysHouseSurface {
+            pos_depth: [1.5, 0.0, 1.5, 6.0],
+            normal_roughness: [n_tie.x, n_tie.y, n_tie.z, 0.8],
+            albedo_metallic: [0.8, 0.8, 0.8, 0.0],
+            motion_flags_id: [0.0, 0.0, 0.0, 1.0],
+        });
+        let unpacked = packed.to_surface();
+        let n_unpacked = Vec3::new(
+            unpacked.normal_roughness[0],
+            unpacked.normal_roughness[1],
+            unpacked.normal_roughness[2],
+        )
+        .normalize();
+        assert_eq!(
+            normal_bin(n_unpacked),
+            2,
+            "packed snorm16x2 octahedral normal must preserve +Y bin 2 tie-break"
+        );
+        // Confirm that f16 quantization WOULD have collapsed x == y and flipped the bin to 0.
+        let xy_f16 = crate::gaussian_causal_splats::pack_f16x2(n_unpacked.x, n_unpacked.y);
+        assert_eq!(
+            xy_f16 & 0xFFFF,
+            xy_f16 >> 16,
+            "test normal must sit inside the f16 rounding tie-break boundary"
+        );
+
+        let Some((device, queue, _info)) = request_hardware_f16_device() else {
+            return;
+        };
+        let tris = triangles_from_draw_items(&sun_scene());
+        let grid = StaticSunGrid::bake(
+            &tris,
+            0.25,
+            StaticSunBakeParams { sky_rays: 4, ..Default::default() },
+        );
+        let expected_vis = grid
+            .visibility(Vec3::new(1.5, 0.0, 1.5), n_unpacked, SUN_DEC, SUN_HOUR)
+            .expect("floor cell (+Y bin 2) must cover (1.5, 0.0, 1.5)");
+
+        let surfaces = vec![packed];
+        let init_den = vec![TestDenoiserPixelInput::default(); 1];
+        let mut pool = GpuBufferPool::new();
+        pool.write_slice(&device, &queue, "rh_trace_surf", &surfaces, wgpu::BufferUsages::STORAGE);
+        pool.write_slice(
+            &device,
+            &queue,
+            "rh_denoiser_in",
+            &init_den,
+            wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_SRC,
+        );
+
+        let mut tier = StaticSunTier::default();
+        tier.set(grid, SUN_DEC, SUN_HOUR, 0.0);
+        tier.prepare_frame(&device, &queue, &mut pool, 1, 1, Vec3::new(0.0, 8.0, 6.0));
+        assert!(tier.has_native_f16());
+
+        let byte_len = std::mem::size_of::<TestDenoiserPixelInput>() as u64;
+        let staging = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("sun_f16_tiebreak_readback"),
+            size: byte_len,
+            usage: wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+
+        let mut run = |use_f16: bool| -> TestDenoiserPixelInput {
+            tier.set_f16_enabled(use_f16);
+            let mut enc = device.create_command_encoder(&Default::default());
+            tier.encode(&mut enc, &pool, 1, 1);
+            enc.copy_buffer_to_buffer(pool.buffer("rh_denoiser_in"), 0, &staging, 0, byte_len);
+            queue.submit(Some(enc.finish()));
+            let mut out: Vec<TestDenoiserPixelInput> = Vec::new();
+            map_readback_pod_into(&device, &staging, 1, &mut out).expect("readback");
+            out[0]
+        };
+
+        let out_f32 = run(false);
+        let out_f16 = run(true);
+        assert_eq!(out_f32.specular_rgb_reactive[3], -2.0, "f32 path must hit bin 2");
+        assert_eq!(out_f16.specular_rgb_reactive[3], -2.0, "f16 path must also hit bin 2");
+        let vis_f32 = out_f32.diffuse_rgb_refl_dist[3];
+        let vis_f16 = out_f16.diffuse_rgb_refl_dist[3];
+        assert!(vis_f32.is_finite() && vis_f16.is_finite());
+        assert!(
+            (vis_f32 - expected_vis).abs() <= 2e-3 && (vis_f16 - vis_f32).abs() <= 2e-3,
+            "tie-break visibility mismatch: cpu={expected_vis}, f32={vis_f32}, f16={vis_f16}"
         );
     }
 }
