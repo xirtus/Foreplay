@@ -266,7 +266,23 @@ pub(crate) fn integrate_projectile_kinematics(
 pub(crate) struct StepProjectileInternal {
     pub events: Vec<BallisticEvent>,
     pub hit_target: Option<(usize, f32)>,
-    pub blocked_by_barrier: bool,
+    pub blocked_by_barrier: Option<(usize, Vec3)>,
+}
+
+/// Hard cap on penetration/ricochet sub-segments resolved within a single tick.
+const MAX_SUB_SEGMENTS: usize = 16;
+/// Small offset pushed along the reflected ray after a ricochet to clear the struck plane.
+const RICOCHET_EXIT_EPS: f32 = 1e-3;
+/// Small exit offset beyond a penetrated slab's effective thickness.
+const PENETRATION_EXIT_EPS: f32 = 0.01;
+
+enum ObstacleResolution {
+    Stopped,
+    Continue {
+        next_origin: Vec3,
+        next_dir: Vec3,
+        next_rem: f32,
+    },
 }
 
 impl BallisticSolver {
@@ -285,8 +301,15 @@ impl BallisticSolver {
         obstacles: &[BallisticObstacle],
         targets: &mut [BallisticTarget],
     ) -> Vec<BallisticEvent> {
-        self.step_projectile_internal(tick, proj, dt, obstacles, targets, None)
-            .events
+        self.step_projectile_internal_with_barriers(
+            tick,
+            proj,
+            dt,
+            obstacles,
+            targets,
+            |_, _, _| None,
+        )
+        .events
     }
 
     /// Predicts `(next_velocity, next_position)` for `proj` over `dt` seconds using the exact
@@ -319,21 +342,25 @@ impl BallisticSolver {
         )
     }
 
-    /// Internal step supporting optional barrier preemption distance `barrier_limit_t`
+    /// Internal multi-segment sweep supporting per-sub-segment barrier queries
+    /// (`query_barrier(origin, dir, max_len) -> Option<(t, barrier_idx, hit_pt)>`)
     /// and returning exact `(target_index, pre_hit_health)` without cloning `targets`.
-    pub(crate) fn step_projectile_internal(
+    pub(crate) fn step_projectile_internal_with_barriers<F>(
         &self,
         tick: u64,
         proj: &mut Projectile,
         dt: f32,
         obstacles: &[BallisticObstacle],
         targets: &mut [BallisticTarget],
-        barrier_limit_t: Option<f32>,
-    ) -> StepProjectileInternal {
+        mut query_barrier: F,
+    ) -> StepProjectileInternal
+    where
+        F: FnMut(Vec3, Vec3, f32) -> Option<(f32, usize, Vec3)>,
+    {
         let mut out = StepProjectileInternal {
             events: Vec::new(),
             hit_target: None,
-            blocked_by_barrier: false,
+            blocked_by_barrier: None,
         };
         let dt = safe_dt(dt, 10.0);
         if !proj.alive || dt <= 0.0 {
@@ -366,72 +393,100 @@ impl BallisticSolver {
             proj.position = end;
             return out;
         }
-        let seg_dir = seg / seg_len;
 
-        // 2. Find earliest obstacle intersection along [start, end].
-        let mut closest_obs: Option<(f32, usize, Vec3)> = None;
-        for (idx, obs) in obstacles.iter().enumerate() {
-            if let Some((t, hit_pt)) = intersect_segment_disc(start, seg_dir, seg_len, obs)
-                && closest_obs.is_none_or(|(best_t, _, _)| t < best_t)
-            {
-                closest_obs = Some((t, idx, hit_pt));
+        // 2. Bounded multi-segment sweep along the tick's travel budget so cover penetrations
+        //    and grazing ricochets sweep downstream obstacles, barriers, and targets without
+        //    teleport-tunneling past them.
+        let mut cur = start;
+        let mut dir = seg / seg_len;
+        let mut rem = seg_len;
+        let mut last_obs: Option<usize> = None;
+        let owner_id = proj.owner_id;
+
+        for _ in 0..MAX_SUB_SEGMENTS {
+            if !proj.alive || rem <= 1e-4 || !dir.is_finite() || dir.length_squared() < 1e-6 {
+                break;
             }
-        }
 
-        // 3. Find earliest target intersection along [start, end].
-        let mut closest_tgt: Option<(f32, usize, Vec3)> = None;
-        for (idx, tgt) in targets.iter().enumerate() {
-            if tgt.entity_id == proj.owner_id || tgt.health <= 0.0 {
+            // 2a. Earliest obstacle intersection along [cur, cur + dir * rem], skipping the
+            //     immediately struck obstacle to prevent self-hit loops.
+            let mut closest_obs: Option<(f32, usize, Vec3)> = None;
+            let mut obs_limit = rem;
+            for (idx, obs) in obstacles.iter().enumerate() {
+                if last_obs == Some(idx) {
+                    continue;
+                }
+                if let Some((t, hit_pt)) = intersect_segment_disc(cur, dir, obs_limit, obs)
+                    && closest_obs.is_none_or(|(best_t, _, _)| t < best_t)
+                {
+                    obs_limit = t;
+                    closest_obs = Some((t, idx, hit_pt));
+                }
+            }
+
+            // 2b. Earliest blocking barrier within [0, obs_limit].
+            let closest_bar = query_barrier(cur, dir, obs_limit)
+                .filter(|(t, _, _)| t.is_finite() && *t >= 0.0 && *t <= obs_limit);
+            let bar_limit = closest_bar.map_or(obs_limit, |(t, _, _)| t);
+
+            // 2c. Earliest target intersection within [0, bar_limit].
+            let mut closest_tgt: Option<(f32, usize, Vec3)> = None;
+            let mut tgt_limit = bar_limit;
+            for (idx, tgt) in targets.iter().enumerate() {
+                if tgt.entity_id == owner_id || tgt.health <= 0.0 {
+                    continue;
+                }
+                if let Some((t, hit_pt)) =
+                    intersect_segment_sphere(cur, dir, tgt_limit, tgt.center, tgt.radius)
+                    && closest_tgt.is_none_or(|(best_t, _, _)| t < best_t)
+                {
+                    tgt_limit = t;
+                    closest_tgt = Some((t, idx, hit_pt));
+                }
+            }
+
+            // 2d. Resolve whichever occurs first (tie order: barrier -> obstacle -> target).
+            let tgt_t = closest_tgt.map_or(f32::INFINITY, |(t, _, _)| t);
+            if let Some((t_bar, bar_idx, bar_pt)) = closest_bar
+                && t_bar <= tgt_t
+            {
+                // Preserve proj.velocity so callers (e.g. Voyager barrier absorption) can read
+                // exact post-penetration/ricochet kinetic damage before zeroing it.
+                out.blocked_by_barrier = Some((bar_idx, bar_pt));
+                proj.position = bar_pt;
+                proj.alive = false;
+                break;
+            }
+
+            if let Some((t_obs, obs_idx, hit_pt)) = closest_obs
+                && t_obs <= tgt_t
+            {
+                match self.resolve_obstacle(
+                    tick,
+                    proj,
+                    &obstacles[obs_idx],
+                    hit_pt,
+                    dir,
+                    (rem - t_obs).max(0.0),
+                    &mut out.events,
+                ) {
+                    ObstacleResolution::Stopped => break,
+                    ObstacleResolution::Continue {
+                        next_origin,
+                        next_dir,
+                        next_rem,
+                    } => {
+                        cur = next_origin;
+                        dir = next_dir;
+                        rem = next_rem;
+                        last_obs = Some(obs_idx);
+                        proj.position = cur;
+                    }
+                }
                 continue;
             }
-            if let Some((t, hit_pt)) =
-                intersect_segment_sphere(start, seg_dir, seg_len, tgt.center, tgt.radius)
-                && closest_tgt.is_none_or(|(best_t, _, _)| t < best_t)
-            {
-                closest_tgt = Some((t, idx, hit_pt));
-            }
-        }
 
-        // Preempt before mutating targets/obstacles if a closer barrier intercepts the segment.
-        let earliest_hit_t = match (closest_obs, closest_tgt) {
-            (Some((t_obs, _, _)), Some((t_tgt, _, _))) => t_obs.min(t_tgt),
-            (Some((t_obs, _, _)), None) => t_obs,
-            (None, Some((t_tgt, _, _))) => t_tgt,
-            (None, None) => f32::INFINITY,
-        };
-        if let Some(t_bar) = barrier_limit_t
-            && t_bar.is_finite()
-            && t_bar <= earliest_hit_t
-        {
-            out.blocked_by_barrier = true;
-            return out;
-        }
-
-        // 4. Resolve whichever occurs first.
-        match (closest_obs, closest_tgt) {
-            (Some((t_obs, obs_idx, hit_pt)), Some((t_tgt, _, _))) if t_obs <= t_tgt => {
-                self.resolve_obstacle(
-                    tick,
-                    proj,
-                    &obstacles[obs_idx],
-                    hit_pt,
-                    seg_dir,
-                    seg_len - t_obs,
-                    &mut out.events,
-                );
-            }
-            (Some((t_obs, obs_idx, hit_pt)), None) => {
-                self.resolve_obstacle(
-                    tick,
-                    proj,
-                    &obstacles[obs_idx],
-                    hit_pt,
-                    seg_dir,
-                    seg_len - t_obs,
-                    &mut out.events,
-                );
-            }
-            (_, Some((_, tgt_idx, hit_pt))) => {
+            if let Some((_, tgt_idx, hit_pt)) = closest_tgt {
                 let tgt = &mut targets[tgt_idx];
                 let pre_health = tgt.health;
                 let damage = proj.current_base_damage() * tgt.hit_zone.damage_multiplier();
@@ -465,10 +520,11 @@ impl BallisticSolver {
                 out.hit_target = Some((tgt_idx, pre_health));
                 proj.position = hit_pt;
                 proj.alive = false;
+                break;
             }
-            (None, None) => {
-                proj.position = end;
-            }
+
+            proj.position = sanitize_vec3(cur + dir * rem, cur);
+            break;
         }
 
         out
@@ -484,8 +540,19 @@ impl BallisticSolver {
         seg_dir: Vec3,
         remaining_dist: f32,
         events: &mut Vec<BallisticEvent>,
-    ) {
+    ) -> ObstacleResolution {
         let mut normal = obs.normal.normalize_or_zero();
+        if normal.length_squared() < 1e-6 {
+            proj.position = hit_pt;
+            proj.velocity = Vec3::ZERO;
+            proj.penetration_energy = 0.0;
+            proj.alive = false;
+            events.push(BallisticEvent::Stopped {
+                material: obs.material,
+                point: hit_pt,
+            });
+            return ObstacleResolution::Stopped;
+        }
         // Flip normal so it faces the incoming projectile.
         if normal.dot(seg_dir) > 0.0 {
             normal = -normal;
@@ -499,13 +566,26 @@ impl BallisticSolver {
             && grazing_deg <= obs.material.ricochet_max_grazing_deg()
             && obs.material.ricochet_max_grazing_deg() > 0.0
         {
-            proj.ricochets_remaining -= 1;
             let reflected = (seg_dir - 2.0 * seg_dir.dot(normal) * normal).normalize_or_zero();
+            if reflected.length_squared() < 1e-6 {
+                proj.position = hit_pt;
+                proj.velocity = Vec3::ZERO;
+                proj.penetration_energy = 0.0;
+                proj.alive = false;
+                events.push(BallisticEvent::Stopped {
+                    material: obs.material,
+                    point: hit_pt,
+                });
+                return ObstacleResolution::Stopped;
+            }
+            proj.ricochets_remaining -= 1;
             let retention = obs.material.ricochet_speed_retention();
             let new_speed = proj.velocity.length() * retention;
             proj.velocity = reflected * new_speed;
-            proj.penetration_energy *= retention;
-            proj.position = hit_pt + reflected * remaining_dist.max(0.02);
+            proj.penetration_energy = sanitize_f32(proj.penetration_energy, 0.0).max(0.0) * retention;
+            let next_origin = hit_pt + reflected * RICOCHET_EXIT_EPS;
+            let next_rem = (remaining_dist * retention - RICOCHET_EXIT_EPS).max(0.0);
+            proj.position = next_origin;
             events.push(BallisticEvent::Ricocheted {
                 material: obs.material,
                 point: hit_pt,
@@ -521,20 +601,28 @@ impl BallisticSolver {
                     world_point: hit_pt,
                 },
             });
-            return;
+            return ObstacleResolution::Continue {
+                next_origin,
+                next_dir: reflected,
+                next_rem,
+            };
         }
 
         // Otherwise evaluate material penetration.
-        let effective_thickness = obs.thickness / cos_incidence.max(0.15);
+        let thickness = sanitize_f32(obs.thickness, 0.0).max(0.0);
+        let pen_energy = sanitize_f32(proj.penetration_energy, 0.0).max(0.0);
+        let effective_thickness = thickness / cos_incidence.max(0.15);
         let energy_cost = effective_thickness * obs.material.penetration_cost_per_meter();
-        if proj.penetration_energy > energy_cost {
-            let energy_ratio =
-                ((proj.penetration_energy - energy_cost) / proj.penetration_energy).clamp(0.1, 1.0);
-            proj.penetration_energy -= energy_cost;
+        if pen_energy > energy_cost {
+            let energy_ratio = ((pen_energy - energy_cost) / pen_energy).clamp(0.1, 1.0);
+            let speed_scale = energy_ratio.sqrt();
+            proj.penetration_energy = pen_energy - energy_cost;
             // Speed drops proportional to sqrt(remaining energy ratio).
-            proj.velocity *= energy_ratio.sqrt();
-            let exit_point = hit_pt + seg_dir * (effective_thickness + 0.01);
-            proj.position = exit_point + seg_dir * (remaining_dist - effective_thickness).max(0.0);
+            proj.velocity *= speed_scale;
+            let exit_step = effective_thickness + PENETRATION_EXIT_EPS;
+            let exit_point = hit_pt + seg_dir * exit_step;
+            let next_rem = (remaining_dist - exit_step).max(0.0) * speed_scale;
+            proj.position = exit_point;
             events.push(BallisticEvent::Penetrated {
                 material: obs.material,
                 effective_thickness,
@@ -542,6 +630,11 @@ impl BallisticSolver {
                 exit_point,
                 remaining_energy: proj.penetration_energy,
             });
+            ObstacleResolution::Continue {
+                next_origin: exit_point,
+                next_dir: seg_dir,
+                next_rem,
+            }
         } else {
             proj.position = hit_pt;
             proj.velocity = Vec3::ZERO;
@@ -551,6 +644,7 @@ impl BallisticSolver {
                 material: obs.material,
                 point: hit_pt,
             });
+            ObstacleResolution::Stopped
         }
     }
 }
@@ -931,13 +1025,19 @@ impl HitboxHistoryRing {
 }
 
 /// Ray-segment vs finite disc plane intersection.
+#[inline]
 fn intersect_segment_disc(
     origin: Vec3,
     dir: Vec3,
     max_len: f32,
     obs: &BallisticObstacle,
 ) -> Option<(f32, Vec3)> {
-    let normal = obs.normal.normalize_or_zero();
+    let n_len_sq = obs.normal.length_squared();
+    let normal = if (n_len_sq - 1.0).abs() < 1e-4 {
+        obs.normal
+    } else {
+        obs.normal.normalize_or_zero()
+    };
     let denom = normal.dot(dir);
     if denom.abs() < 1e-6 {
         return None;
@@ -955,6 +1055,7 @@ fn intersect_segment_disc(
 }
 
 /// Ray-segment vs sphere intersection returning earliest distance `t in [0, max_len]`.
+#[inline]
 fn intersect_segment_sphere(
     origin: Vec3,
     dir: Vec3,
@@ -962,21 +1063,23 @@ fn intersect_segment_sphere(
     center: Vec3,
     radius: f32,
 ) -> Option<(f32, Vec3)> {
-    let oc = origin - center;
-    let b = oc.dot(dir);
-    let c = oc.length_squared() - radius * radius;
-    let disc = b * b - c;
+    let to_center = center - origin;
+    let proj = to_center.dot(dir);
+    if proj < -radius || proj > max_len + radius {
+        return None;
+    }
+    let c = to_center.length_squared() - radius * radius;
+    if c <= 0.0 {
+        return Some((0.0, origin));
+    }
+    if proj < 0.0 {
+        return None;
+    }
+    let disc = proj * proj - c;
     if disc < 0.0 {
         return None;
     }
-    let sqrt_d = disc.sqrt();
-    let t = if -b - sqrt_d >= 0.0 {
-        -b - sqrt_d
-    } else if -b + sqrt_d >= 0.0 {
-        -b + sqrt_d
-    } else {
-        return None;
-    };
+    let t = proj - disc.sqrt();
     if t <= max_len {
         Some((t, origin + dir * t))
     } else {
@@ -1117,5 +1220,373 @@ mod tests {
             assert_eq!(hit.hit_zone, HitZone::Head);
             assert!((hit.damage - 100.0).abs() < 1e-4);
         }
+    }
+
+    #[test]
+    fn penetration_900mps_120hz_hits_target_behind_wood_in_single_tick() {
+        let solver = BallisticSolver::with_gravity(Vec3::ZERO);
+        let wood_cover = BallisticObstacle {
+            center: Vec3::new(0.0, 0.0, 1.0),
+            normal: Vec3::NEG_Z,
+            face_radius: 2.0,
+            thickness: 0.05, // 0.05 m Wood -> 21.0 energy cost
+            material: SurfaceMaterial::Wood,
+        };
+        let mut targets = vec![BallisticTarget {
+            entity_id: 42,
+            center: Vec3::new(0.0, 0.0, 3.0),
+            radius: 0.35,
+            hit_zone: HitZone::Torso,
+            surface: SurfaceMaterial::Flesh,
+            health: 100.0,
+        }];
+        let mut proj = Projectile::new(10, 1, Vec3::ZERO, Vec3::Z, 900.0, 40.0, 500.0);
+        proj.drag_k = 0.0;
+
+        // 900 m/s @ 120 Hz covers 7.5 m in one tick; previously teleported past target at z=3.
+        let events = solver.step_projectile(
+            1,
+            &mut proj,
+            1.0 / 120.0,
+            std::slice::from_ref(&wood_cover),
+            &mut targets,
+        );
+
+        let penetrated = events
+            .iter()
+            .filter(|e| matches!(e, BallisticEvent::Penetrated { material: SurfaceMaterial::Wood, .. }))
+            .count();
+        let target_hits = events
+            .iter()
+            .filter(|e| matches!(e, BallisticEvent::TargetHit { target_id: 42, .. }))
+            .count();
+        assert_eq!(penetrated, 1, "expected 1 wood penetration: {events:?}");
+        assert_eq!(target_hits, 1, "expected 1 target hit behind cover in same tick: {events:?}");
+        assert!(!proj.alive, "projectile must stop after hitting target");
+        assert!(targets[0].health < 100.0, "target must take post-penetration damage");
+        assert!(proj.position.z >= 2.6 && proj.position.z <= 3.05);
+    }
+
+    #[test]
+    fn ricochet_metal_hits_reflected_target_in_single_tick() {
+        let solver = BallisticSolver::with_gravity(Vec3::ZERO);
+        let angle = 10.0_f32.to_radians();
+        let metal_plate = BallisticObstacle {
+            center: Vec3::new(0.0, 0.0, 1.0),
+            normal: Vec3::Y,
+            face_radius: 5.0,
+            thickness: 0.5,
+            material: SurfaceMaterial::Metal,
+        };
+        // Ray starts at z=0, hits horizontal metal plate at exact (0, 0, 1), reflects upward
+        // through exact (0, 2*tan(10 deg), 3).
+        let start_y = angle.tan();
+        let dir = Vec3::new(0.0, -angle.sin(), angle.cos());
+        let reflected_target_pos = Vec3::new(0.0, 2.0 * angle.tan(), 3.0);
+        let mut targets = vec![BallisticTarget {
+            entity_id: 77,
+            center: reflected_target_pos,
+            radius: 0.25,
+            hit_zone: HitZone::Head,
+            surface: SurfaceMaterial::Flesh,
+            health: 100.0,
+        }];
+        let mut proj = Projectile::new(11, 1, Vec3::new(0.0, start_y, 0.0), dir, 900.0, 35.0, 600.0);
+        proj.drag_k = 0.0;
+
+        let events = solver.step_projectile(
+            1,
+            &mut proj,
+            1.0 / 120.0,
+            std::slice::from_ref(&metal_plate),
+            &mut targets,
+        );
+
+        let ricochets = events
+            .iter()
+            .filter(|e| matches!(e, BallisticEvent::Ricocheted { material: SurfaceMaterial::Metal, .. }))
+            .count();
+        let target_hits = events
+            .iter()
+            .filter(|e| matches!(e, BallisticEvent::TargetHit { target_id: 77, .. }))
+            .count();
+        assert_eq!(ricochets, 1, "expected 1 metal ricochet: {events:?}");
+        assert_eq!(target_hits, 1, "expected 1 target hit along reflected ray: {events:?}");
+        assert!(!proj.alive);
+        assert!(targets[0].health < 100.0);
+    }
+
+    #[test]
+    fn multi_slab_penetration_single_tick_is_deterministic_with_no_infinite_loop() {
+        let solver = BallisticSolver::with_gravity(Vec3::ZERO);
+        let slabs = vec![
+            BallisticObstacle {
+                center: Vec3::new(0.0, 0.0, 1.0),
+                normal: Vec3::NEG_Z,
+                face_radius: 2.0,
+                thickness: 0.05,
+                material: SurfaceMaterial::Wood,
+            },
+            BallisticObstacle {
+                center: Vec3::new(0.0, 0.0, 2.0),
+                normal: Vec3::NEG_Z,
+                face_radius: 2.0,
+                thickness: 0.05,
+                material: SurfaceMaterial::Wood,
+            },
+            BallisticObstacle {
+                center: Vec3::new(0.0, 0.0, 3.0),
+                normal: Vec3::NEG_Z,
+                face_radius: 2.0,
+                thickness: 0.05,
+                material: SurfaceMaterial::Wood,
+            },
+        ];
+        let initial_targets = vec![BallisticTarget {
+            entity_id: 88,
+            center: Vec3::new(0.0, 0.0, 4.5),
+            radius: 0.3,
+            hit_zone: HitZone::Torso,
+            surface: SurfaceMaterial::Flesh,
+            health: 100.0,
+        }];
+
+        let mut p1 = Projectile::new(12, 1, Vec3::ZERO, Vec3::Z, 900.0, 50.0, 500.0);
+        p1.drag_k = 0.0;
+        let mut t1 = initial_targets.clone();
+        let ev1 = solver.step_projectile(1, &mut p1, 1.0 / 120.0, &slabs, &mut t1);
+
+        let mut p2 = Projectile::new(12, 1, Vec3::ZERO, Vec3::Z, 900.0, 50.0, 500.0);
+        p2.drag_k = 0.0;
+        let mut t2 = initial_targets;
+        let ev2 = solver.step_projectile(1, &mut p2, 1.0 / 120.0, &slabs, &mut t2);
+
+        assert_eq!(ev1, ev2, "multi-slab penetration must be bitwise deterministic");
+        let pen_count = ev1
+            .iter()
+            .filter(|e| matches!(e, BallisticEvent::Penetrated { .. }))
+            .count();
+        let hit_count = ev1
+            .iter()
+            .filter(|e| matches!(e, BallisticEvent::TargetHit { target_id: 88, .. }))
+            .count();
+        assert_eq!(pen_count, 3, "must penetrate all 3 slabs in one tick: {ev1:?}");
+        assert_eq!(hit_count, 1, "must hit target after 3 slabs: {ev1:?}");
+
+        // Bounded termination stress test: 24 ultra-thin glass slabs packed inside one tick.
+        let dense_slabs: Vec<BallisticObstacle> = (0..24)
+            .map(|i| BallisticObstacle {
+                center: Vec3::new(0.0, 0.0, 0.5 + (i as f32) * 0.05),
+                normal: Vec3::NEG_Z,
+                face_radius: 2.0,
+                thickness: 0.001,
+                material: SurfaceMaterial::Glass,
+            })
+            .collect();
+        let mut p_dense = Projectile::new(13, 1, Vec3::ZERO, Vec3::Z, 900.0, 50.0, 5_000.0);
+        p_dense.drag_k = 0.0;
+        let dense_events = solver.step_projectile(1, &mut p_dense, 1.0 / 120.0, &dense_slabs, &mut []);
+        assert!(dense_events.len() <= MAX_SUB_SEGMENTS);
+        assert!(p_dense.position.is_finite() && p_dense.velocity.is_finite());
+    }
+
+    #[test]
+    #[ignore]
+    fn bench_w14b_ballistics_multi_segment_sweep() {
+        use std::hint::black_box;
+        use std::time::Instant;
+
+        const PROJS: usize = 100;
+        const TARGETS: usize = 64;
+        const ROUNDS: usize = 400;
+        const DT: f32 = 1.0 / 120.0;
+
+        let solver = BallisticSolver::with_gravity(Vec3::ZERO);
+        let obstacles = vec![
+            BallisticObstacle {
+                center: Vec3::new(0.0, 0.0, 1.0),
+                normal: Vec3::NEG_Z,
+                face_radius: 20.0,
+                thickness: 0.05,
+                material: SurfaceMaterial::Wood,
+            },
+            BallisticObstacle {
+                center: Vec3::new(0.0, 0.0, 2.2),
+                normal: Vec3::NEG_Z,
+                face_radius: 20.0,
+                thickness: 0.05,
+                material: SurfaceMaterial::Glass,
+            },
+        ];
+        let base_targets: Vec<BallisticTarget> = (0..TARGETS as u64)
+            .map(|i| BallisticTarget {
+                entity_id: 1000 + i,
+                center: Vec3::new(
+                    ((i % 16) as f32 - 7.5) * 1.2,
+                    ((i / 16) as f32 - 1.5) * 0.9,
+                    3.5 + (i as f32) * 0.35,
+                ),
+                radius: 0.30,
+                hit_zone: HitZone::Torso,
+                surface: SurfaceMaterial::Flesh,
+                health: 100.0,
+            })
+            .collect();
+        let base_projs: Vec<Projectile> = (0..PROJS as u64)
+            .map(|i| {
+                let x = ((i % 10) as f32 - 4.5) * 1.1;
+                let y = ((i / 10) as f32 - 4.5) * 0.35;
+                let mut p = Projectile::new(i + 1, 1, Vec3::new(x, y, 0.0), Vec3::Z, 900.0, 35.0, 500.0);
+                p.drag_k = 0.0;
+                p
+            })
+            .collect();
+
+        // Legacy unpruned sphere test (no proj early-reject, no best_t shrinking).
+        let legacy_sphere = |origin: Vec3, dir: Vec3, max_len: f32, center: Vec3, radius: f32| -> Option<(f32, Vec3)> {
+            let oc = origin - center;
+            let b = oc.dot(dir);
+            let c = oc.length_squared() - radius * radius;
+            let disc = b * b - c;
+            if disc < 0.0 {
+                return None;
+            }
+            let sqrt_d = disc.sqrt();
+            let t = if -b - sqrt_d >= 0.0 {
+                -b - sqrt_d
+            } else if -b + sqrt_d >= 0.0 {
+                -b + sqrt_d
+            } else {
+                return None;
+            };
+            if t <= max_len { Some((t, origin + dir * t)) } else { None }
+        };
+
+        // BEFORE: unpruned multi-segment sweep (full 64-target legacy sphere scan per sub-segment, no limit tightening).
+        let mut before_hits = 0usize;
+        let t_before = Instant::now();
+        for r in 0..ROUNDS {
+            let mut targets = base_targets.clone();
+            for bp in &base_projs {
+                let mut proj = bp.clone();
+                let start = proj.position;
+                let (next_vel, end) = integrate_projectile_kinematics(
+                    start,
+                    proj.velocity,
+                    solver.gravity,
+                    proj.gravity_scale,
+                    proj.drag_k,
+                    DT,
+                );
+                proj.velocity = next_vel;
+                let seg = end - start;
+                let seg_len = seg.length();
+                let mut cur = start;
+                let mut dir = seg / seg_len;
+                let mut rem = seg_len;
+                let mut last_obs: Option<usize> = None;
+                let mut events = Vec::new();
+                for _ in 0..MAX_SUB_SEGMENTS {
+                    if !proj.alive || rem <= 1e-4 {
+                        break;
+                    }
+                    let mut closest_obs: Option<(f32, usize, Vec3)> = None;
+                    for (idx, obs) in obstacles.iter().enumerate() {
+                        if last_obs == Some(idx) {
+                            continue;
+                        }
+                        if let Some((t, pt)) = intersect_segment_disc(cur, dir, rem, obs)
+                            && closest_obs.is_none_or(|(bt, _, _)| t < bt)
+                        {
+                            closest_obs = Some((t, idx, pt));
+                        }
+                    }
+                    let mut closest_tgt: Option<(f32, usize, Vec3)> = None;
+                    for (idx, tgt) in targets.iter().enumerate() {
+                        if tgt.entity_id == proj.owner_id || tgt.health <= 0.0 {
+                            continue;
+                        }
+                        if let Some((t, pt)) = legacy_sphere(cur, dir, rem, tgt.center, tgt.radius)
+                            && closest_tgt.is_none_or(|(bt, _, _)| t < bt)
+                        {
+                            closest_tgt = Some((t, idx, pt));
+                        }
+                    }
+                    match (closest_obs, closest_tgt) {
+                        (Some((t_obs, obs_idx, hit_pt)), Some((t_tgt, _, _))) if t_obs <= t_tgt => {
+                            match solver.resolve_obstacle(r as u64, &mut proj, &obstacles[obs_idx], hit_pt, dir, (rem - t_obs).max(0.0), &mut events) {
+                                ObstacleResolution::Stopped => break,
+                                ObstacleResolution::Continue { next_origin, next_dir, next_rem } => {
+                                    cur = next_origin;
+                                    dir = next_dir;
+                                    rem = next_rem;
+                                    last_obs = Some(obs_idx);
+                                    proj.position = cur;
+                                }
+                            }
+                        }
+                        (Some((t_obs, obs_idx, hit_pt)), None) => {
+                            match solver.resolve_obstacle(r as u64, &mut proj, &obstacles[obs_idx], hit_pt, dir, (rem - t_obs).max(0.0), &mut events) {
+                                ObstacleResolution::Stopped => break,
+                                ObstacleResolution::Continue { next_origin, next_dir, next_rem } => {
+                                    cur = next_origin;
+                                    dir = next_dir;
+                                    rem = next_rem;
+                                    last_obs = Some(obs_idx);
+                                    proj.position = cur;
+                                }
+                            }
+                        }
+                        (_, Some((_, tgt_idx, hit_pt))) => {
+                            targets[tgt_idx].health = (targets[tgt_idx].health - proj.current_base_damage()).max(0.0);
+                            proj.position = hit_pt;
+                            proj.alive = false;
+                            before_hits += 1;
+                            break;
+                        }
+                        (None, None) => {
+                            proj.position = cur + dir * rem;
+                            break;
+                        }
+                    }
+                }
+                black_box((proj.position, events.len()));
+            }
+        }
+        let d_before = t_before.elapsed();
+
+        // AFTER: live BallisticSolver::step_projectile (bound-tightened multi-segment sweep + fast sphere reject).
+        let mut after_hits = 0usize;
+        let t_after = Instant::now();
+        for r in 0..ROUNDS {
+            let mut targets = base_targets.clone();
+            for bp in &base_projs {
+                let mut proj = bp.clone();
+                let events = solver.step_projectile(
+                    r as u64,
+                    &mut proj,
+                    DT,
+                    black_box(&obstacles),
+                    black_box(&mut targets),
+                );
+                if events.iter().any(|e| matches!(e, BallisticEvent::TargetHit { .. })) {
+                    after_hits += 1;
+                }
+                black_box((proj.position, events.len()));
+            }
+        }
+        let d_after = t_after.elapsed();
+
+        let total_steps = (PROJS * ROUNDS) as f64;
+        assert_eq!(before_hits, after_hits, "parity mismatch between unpruned and pruned sweep");
+        assert!(after_hits > 0, "benchmark must actually hit targets behind cover");
+        let before_ns = d_before.as_secs_f64() * 1e9 / total_steps;
+        let after_ns = d_after.as_secs_f64() * 1e9 / total_steps;
+        println!(
+            "BENCH_W14B_BALLISTICS_100P_64T: BEFORE={before_ns:.1} ns/step ({:.2} us/100p) -> AFTER={after_ns:.1} ns/step ({:.2} us/100p) speedup={:.2}x hits={after_hits}",
+            before_ns * (PROJS as f64) / 1e3,
+            after_ns * (PROJS as f64) / 1e3,
+            before_ns / after_ns.max(1e-9),
+        );
     }
 }

@@ -20,7 +20,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::ballistics::{
     BallisticEvent, BallisticObstacle, BallisticSolver, BallisticTarget, HitZone,
-    HitboxHistoryRing, Projectile, RewindHit, SurfaceMaterial, integrate_projectile_kinematics,
+    HitboxHistoryRing, Projectile, RewindHit, SurfaceMaterial,
 };
 use crate::feedback::{HitFeedbackEvent, HitFeedbackKind};
 use crate::finite_math::{safe_dt, sanitize_vec3};
@@ -2281,45 +2281,34 @@ impl VoyagerBallisticSolver {
 
         let meta = proj.voyager_meta.unwrap_or_default();
         let start = sanitize_vec3(proj.position, Vec3::ZERO);
-        let (_, predicted_end) = integrate_projectile_kinematics(
-            start,
-            proj.velocity,
-            self.inner.gravity,
-            proj.gravity_scale,
-            proj.drag_k,
-            dt,
-        );
-        let seg = predicted_end - start;
-        let seg_len = seg.length();
+        let owner_id = proj.owner_id;
 
-        // Check enemy energy barriers along the predicted trajectory segment.
-        let mut closest_barrier: Option<(f32, usize, Vec3)> = None;
-        if seg_len > 1e-6 {
-            let seg_dir = seg / seg_len;
-            for (idx, bar) in barriers.iter().enumerate() {
-                if !bar.is_blocking(proj.owner_id) {
-                    continue;
-                }
-                if let Some((t, pt)) = intersect_segment_barrier_t(start, seg_dir, seg_len, bar)
-                    && closest_barrier.is_none_or(|(best_t, _, _)| t < best_t)
-                {
-                    closest_barrier = Some((t, idx, pt));
-                }
-            }
-        }
-
-        let step = self.inner.step_projectile_internal(
+        let step = self.inner.step_projectile_internal_with_barriers(
             tick,
             proj,
             dt,
             obstacles,
             targets,
-            closest_barrier.map(|(t, _, _)| t),
+            |seg_origin, seg_dir, seg_len| {
+                let mut closest_barrier: Option<(f32, usize, Vec3)> = None;
+                let mut best_len = seg_len;
+                for (idx, bar) in barriers.iter().enumerate() {
+                    if !bar.is_blocking(owner_id) {
+                        continue;
+                    }
+                    if let Some((t, pt)) =
+                        intersect_segment_barrier_t(seg_origin, seg_dir, best_len, bar)
+                        && closest_barrier.is_none_or(|(best_t, _, _)| t < best_t)
+                    {
+                        best_len = t;
+                        closest_barrier = Some((t, idx, pt));
+                    }
+                }
+                closest_barrier
+            },
         );
 
-        if step.blocked_by_barrier
-            && let Some((_, bar_idx, bar_pt)) = closest_barrier
-        {
+        if let Some((bar_idx, bar_pt)) = step.blocked_by_barrier {
             let absorbed = proj.current_base_damage();
             proj.position = bar_pt;
             proj.velocity = Vec3::ZERO;
@@ -2333,6 +2322,7 @@ impl VoyagerBallisticSolver {
                 point: bar_pt,
                 absorbed_damage: absorbed,
             });
+            outcome.events = step.events;
             return outcome;
         }
 
@@ -7690,6 +7680,175 @@ mod tests {
             proj_after.as_secs_f64() * 1e3,
             proj_after.as_secs_f64() * 1e6 / (after_steps as f64),
             proj_before.as_secs_f64() / proj_after.as_secs_f64().max(1e-12),
+        );
+    }
+
+    #[test]
+    fn voyager_barrier_behind_penetrated_wood_blocks_projectile_in_same_tick() {
+        let mut solver = VoyagerBallisticSolver {
+            inner: BallisticSolver::with_gravity(Vec3::ZERO),
+            ..VoyagerBallisticSolver::default()
+        };
+        let wood_cover = BallisticObstacle {
+            center: Vec3::new(0.0, 0.0, 1.0),
+            normal: Vec3::NEG_Z,
+            face_radius: 2.0,
+            thickness: 0.05,
+            material: SurfaceMaterial::Wood,
+        };
+        let mut barriers = vec![VoyagerEnergyBarrier {
+            barrier_id: 501,
+            owner_id: 99,
+            center: Vec3::new(0.0, 0.0, 2.5),
+            forward: Vec3::NEG_Z,
+            half_width_m: 3.0,
+            half_height_m: 3.0,
+            remaining_s: 10.0,
+            shield_health: 500.0,
+            max_shield_health: 500.0,
+            absorbed_projectiles: 0,
+            absorbed_damage: 0.0,
+            active: true,
+        }];
+        let mut targets = vec![BallisticTarget {
+            entity_id: 99,
+            center: Vec3::new(0.0, 0.0, 4.0),
+            radius: 0.35,
+            hit_zone: HitZone::Torso,
+            surface: SurfaceMaterial::Flesh,
+            health: 100.0,
+        }];
+        let mut proj = Projectile::new(701, 1, Vec3::ZERO, Vec3::Z, 900.0, 40.0, 500.0);
+        proj.drag_k = 0.0;
+
+        let out = solver.step_voyager_projectile_120hz(
+            1,
+            &mut proj,
+            std::slice::from_ref(&wood_cover),
+            &mut targets,
+            &mut barriers,
+            None,
+        );
+
+        assert!(!proj.alive, "barrier behind penetrated cover must stop round");
+        assert_eq!(out.barrier_absorptions.len(), 1, "barrier must absorb penetrated round: {out:?}");
+        assert_eq!(barriers[0].absorbed_projectiles, 1);
+        assert!(barriers[0].absorbed_damage > 30.0 && barriers[0].absorbed_damage < 40.0);
+        assert!(out.hit_confirmations.is_empty(), "target behind barrier must not be hit");
+        assert_eq!(targets[0].health, 100.0, "target health must remain untouched");
+        assert!(
+            out.events
+                .iter()
+                .any(|e| matches!(e, BallisticEvent::Penetrated { material: SurfaceMaterial::Wood, .. })),
+            "wood penetration event before barrier impact must be preserved"
+        );
+    }
+
+    #[test]
+    fn voyager_barrier_along_ricochet_path_blocks_reflected_round_in_same_tick() {
+        let mut solver = VoyagerBallisticSolver {
+            inner: BallisticSolver::with_gravity(Vec3::ZERO),
+            ..VoyagerBallisticSolver::default()
+        };
+        let angle = 10.0_f32.to_radians();
+        let metal_plate = BallisticObstacle {
+            center: Vec3::new(0.0, 0.0, 1.0),
+            normal: Vec3::Y,
+            face_radius: 5.0,
+            thickness: 0.5,
+            material: SurfaceMaterial::Metal,
+        };
+        let start_y = angle.tan();
+        let dir = Vec3::new(0.0, -angle.sin(), angle.cos());
+        // Barrier sits strictly along the post-ricochet ray at z=2.0 (completely missed by the initial downward ray).
+        let mut barriers = vec![VoyagerEnergyBarrier {
+            barrier_id: 502,
+            owner_id: 99,
+            center: Vec3::new(0.0, angle.tan(), 2.0),
+            forward: Vec3::NEG_Z,
+            half_width_m: 3.0,
+            half_height_m: 0.5,
+            remaining_s: 10.0,
+            shield_health: 500.0,
+            max_shield_health: 500.0,
+            absorbed_projectiles: 0,
+            absorbed_damage: 0.0,
+            active: true,
+        }];
+        let mut targets = vec![BallisticTarget {
+            entity_id: 99,
+            center: Vec3::new(0.0, 2.0 * angle.tan(), 3.0),
+            radius: 0.25,
+            hit_zone: HitZone::Head,
+            surface: SurfaceMaterial::Flesh,
+            health: 100.0,
+        }];
+        let mut proj = Projectile::new(702, 1, Vec3::new(0.0, start_y, 0.0), dir, 900.0, 40.0, 600.0);
+        proj.drag_k = 0.0;
+
+        let out = solver.step_voyager_projectile_120hz(
+            1,
+            &mut proj,
+            std::slice::from_ref(&metal_plate),
+            &mut targets,
+            &mut barriers,
+            None,
+        );
+
+        assert!(!proj.alive, "barrier on ricochet ray must stop projectile");
+        assert_eq!(out.barrier_absorptions.len(), 1, "barrier must absorb ricocheted round: {out:?}");
+        assert_eq!(barriers[0].absorbed_projectiles, 1);
+        assert!(out.hit_confirmations.is_empty(), "target behind ricochet barrier must stay unharmed");
+        assert_eq!(targets[0].health, 100.0);
+        assert!(
+            out.events
+                .iter()
+                .any(|e| matches!(e, BallisticEvent::Ricocheted { material: SurfaceMaterial::Metal, .. })),
+            "ricochet event prior to barrier absorption must be preserved"
+        );
+    }
+
+    #[test]
+    fn voyager_penetration_hits_target_behind_cover_with_hit_confirmation_in_same_tick() {
+        let mut solver = VoyagerBallisticSolver {
+            inner: BallisticSolver::with_gravity(Vec3::ZERO),
+            ..VoyagerBallisticSolver::default()
+        };
+        let wood_cover = BallisticObstacle {
+            center: Vec3::new(0.0, 0.0, 1.0),
+            normal: Vec3::NEG_Z,
+            face_radius: 2.0,
+            thickness: 0.05,
+            material: SurfaceMaterial::Wood,
+        };
+        let mut targets = vec![BallisticTarget {
+            entity_id: 99,
+            center: Vec3::new(0.0, 0.0, 3.0),
+            radius: 0.35,
+            hit_zone: HitZone::Torso,
+            surface: SurfaceMaterial::Flesh,
+            health: 100.0,
+        }];
+        let mut barriers = Vec::new();
+        let mut proj = Projectile::new(703, 1, Vec3::ZERO, Vec3::Z, 900.0, 40.0, 500.0);
+        proj.drag_k = 0.0;
+
+        let out = solver.step_voyager_projectile_120hz(
+            1,
+            &mut proj,
+            std::slice::from_ref(&wood_cover),
+            &mut targets,
+            &mut barriers,
+            None,
+        );
+
+        assert!(!proj.alive);
+        assert_eq!(out.hit_confirmations.len(), 1, "must confirm target hit behind cover in same tick: {out:?}");
+        assert!(targets[0].health < 100.0);
+        assert!(
+            out.events
+                .iter()
+                .any(|e| matches!(e, BallisticEvent::Penetrated { .. }))
         );
     }
 }
