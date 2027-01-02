@@ -4397,44 +4397,106 @@ fn intersect_tri_bary(
 }
 
 #[inline]
-fn safe_inv_ray_dir_and_pad(d: Vec3) -> (Vec3, Vec3) {
-    let (ix, px) = if d.x.abs() > 1e-12 {
-        (1.0 / d.x, 0.0)
-    } else {
-        (1e12, 1e-4)
+fn slab_inv_dir(d: Vec3) -> (Vec3, u8) {
+    let axis = |c: f32| -> (f32, bool) {
+        let inv = 1.0 / c;
+        if c != 0.0 && inv.is_finite() {
+            (inv, false)
+        } else {
+            (0.0, true)
+        }
     };
-    let (iy, py) = if d.y.abs() > 1e-12 {
-        (1.0 / d.y, 0.0)
-    } else {
-        (1e12, 1e-4)
-    };
-    let (iz, pz) = if d.z.abs() > 1e-12 {
-        (1.0 / d.z, 0.0)
-    } else {
-        (1e12, 1e-4)
-    };
-    (Vec3::new(ix, iy, iz), Vec3::new(px, py, pz))
+    let (ix, px) = axis(d.x);
+    let (iy, py) = axis(d.y);
+    let (iz, pz) = axis(d.z);
+    let mask = (px as u8) | ((py as u8) << 1) | ((pz as u8) << 2);
+    (Vec3::new(ix, iy, iz), mask)
 }
 
+#[inline]
+fn slab_axis_eps(scale: f32) -> f32 {
+    // 4 ULPs of coordinate magnitude so error padding never rounds away at large coordinates,
+    // with a tight floor for origin/unit-scale geometry.
+    (scale * (4.0 * f32::EPSILON)).max(1e-6)
+}
+
+#[inline]
+fn update_slab_axis(
+    d_lo: f32,
+    d_hi: f32,
+    inv_d: f32,
+    parallel: bool,
+    eps: f32,
+    t_near: &mut f32,
+    t_far: &mut f32,
+) -> bool {
+    if parallel {
+        return d_lo <= eps && d_hi >= -eps;
+    }
+    let t0 = (d_lo - eps) * inv_d;
+    let t1 = (d_hi + eps) * inv_d;
+    let a = t0.min(t1);
+    let b = t0.max(t1);
+    if a > *t_near {
+        *t_near = a;
+    }
+    if b < *t_far {
+        *t_far = b;
+    }
+    *t_far >= *t_near
+}
+
+#[allow(clippy::too_many_arguments)]
 #[inline]
 fn ray_aabb_near_padded(
     ro: Vec3,
     inv_rd: Vec3,
-    pad: Vec3,
+    parallel_mask: u8,
+    extra_pad: f32,
     bmin: Vec3,
     bmax: Vec3,
     t_min: f32,
     t_max: f32,
 ) -> Option<f32> {
-    let t0 = (bmin - pad - ro) * inv_rd;
-    let t1 = (bmax + pad - ro) * inv_rd;
-    let t_near = t0.min(t1).max_element().max(t_min);
-    let t_far = t0.max(t1).min_element().min(t_max);
-    if t_far >= t_near {
-        Some(t_near)
-    } else {
-        None
+    let mut t_near = t_min;
+    let mut t_far = t_max;
+    let eps_x = slab_axis_eps(ro.x.abs().max(bmin.x.abs()).max(bmax.x.abs())).max(extra_pad);
+    if !update_slab_axis(
+        bmin.x - ro.x,
+        bmax.x - ro.x,
+        inv_rd.x,
+        (parallel_mask & 1) != 0,
+        eps_x,
+        &mut t_near,
+        &mut t_far,
+    ) {
+        return None;
     }
+    let eps_y = slab_axis_eps(ro.y.abs().max(bmin.y.abs()).max(bmax.y.abs())).max(extra_pad);
+    if !update_slab_axis(
+        bmin.y - ro.y,
+        bmax.y - ro.y,
+        inv_rd.y,
+        (parallel_mask & 2) != 0,
+        eps_y,
+        &mut t_near,
+        &mut t_far,
+    ) {
+        return None;
+    }
+    let eps_z = slab_axis_eps(ro.z.abs().max(bmin.z.abs()).max(bmax.z.abs())).max(extra_pad);
+    if !update_slab_axis(
+        bmin.z - ro.z,
+        bmax.z - ro.z,
+        inv_rd.z,
+        (parallel_mask & 4) != 0,
+        eps_z,
+        &mut t_near,
+        &mut t_far,
+    ) {
+        return None;
+    }
+    Some(t_near)
 }
 
 #[inline]
@@ -4509,7 +4571,10 @@ fn trace_snapshot_instance_cpu(
     let has_cwbvh = node_count > 0 && node_offset.saturating_add(node_count) <= snap.cwbvh_nodes.len();
 
     if has_cwbvh {
-        let (inv_rd, local_pad) = safe_inv_ray_dir_and_pad(local_rd);
+        let (inv_rd, parallel_mask) = slab_inv_dir(local_rd);
+        let par_x = (parallel_mask & 1) != 0;
+        let par_y = (parallel_mask & 2) != 0;
+        let par_z = (parallel_mask & 4) != 0;
         let mut stack = [(0u32, 0.0_f32); 64];
         let mut sp = 1usize;
         stack[0] = (0, t_min);
@@ -4527,9 +4592,11 @@ fn trace_snapshot_instance_cpu(
                 f32::from_bits((n.e[1] as u32) << 23),
                 f32::from_bits((n.e[2] as u32) << 23),
             );
-            let step_inv = step * inv_rd;
-            let p_lo_inv = (p - local_pad - local_ro) * inv_rd;
-            let p_hi_inv = (p + local_pad - local_ro) * inv_rd;
+            let p_ro = p - local_ro;
+            let node_max = p + step * 255.0;
+            let eps_x = slab_axis_eps(local_ro.x.abs().max(p.x.abs()).max(node_max.x.abs()));
+            let eps_y = slab_axis_eps(local_ro.y.abs().max(p.y.abs()).max(node_max.y.abs()));
+            let eps_z = slab_axis_eps(local_ro.z.abs().max(p.z.abs()).max(node_max.z.abs()));
 
             let mut inner_hits = [(0u32, 0.0_f32); 8];
             let mut inner_count = 0usize;
@@ -4539,24 +4606,33 @@ fn trace_snapshot_instance_cpu(
                 if meta == 0 {
                     continue;
                 }
-                let t0x = (n.qlo_x[s] as f32).mul_add(step_inv.x, p_lo_inv.x);
-                let t1x = (n.qhi_x[s] as f32).mul_add(step_inv.x, p_hi_inv.x);
-                let t0y = (n.qlo_y[s] as f32).mul_add(step_inv.y, p_lo_inv.y);
-                let t1y = (n.qhi_y[s] as f32).mul_add(step_inv.y, p_hi_inv.y);
-                let t0z = (n.qlo_z[s] as f32).mul_add(step_inv.z, p_lo_inv.z);
-                let t1z = (n.qhi_z[s] as f32).mul_add(step_inv.z, p_hi_inv.z);
-
-                let t_near = t0x
-                    .min(t1x)
-                    .max(t0y.min(t1y))
-                    .max(t0z.min(t1z))
-                    .max(t_min);
-                let t_far = t0x
-                    .max(t1x)
-                    .min(t0y.max(t1y))
-                    .min(t0z.max(t1z))
-                    .min(*best_t);
-                if t_far < t_near {
+                let mut t_near = t_min;
+                let mut t_far = *best_t;
+                if !update_slab_axis(
+                    (n.qlo_x[s] as f32) * step.x + p_ro.x,
+                    (n.qhi_x[s] as f32) * step.x + p_ro.x,
+                    inv_rd.x,
+                    par_x,
+                    eps_x,
+                    &mut t_near,
+                    &mut t_far,
+                ) || !update_slab_axis(
+                    (n.qlo_y[s] as f32) * step.y + p_ro.y,
+                    (n.qhi_y[s] as f32) * step.y + p_ro.y,
+                    inv_rd.y,
+                    par_y,
+                    eps_y,
+                    &mut t_near,
+                    &mut t_far,
+                ) || !update_slab_axis(
+                    (n.qlo_z[s] as f32) * step.z + p_ro.z,
+                    (n.qhi_z[s] as f32) * step.z + p_ro.z,
+                    inv_rd.z,
+                    par_z,
+                    eps_z,
+                    &mut t_near,
+                    &mut t_far,
+                ) {
                     continue;
                 }
 
@@ -4658,8 +4734,8 @@ pub fn trace_snapshot_cpu(snap: &GpuSceneSnapshot, ray: &RayQueryDesc) -> RayHit
         return RayHitResult::miss();
     }
 
-    let (world_inv_rd, world_pad) = safe_inv_ray_dir_and_pad(rd);
-    let world_eps = Vec3::splat(1e-4);
+    let (world_inv_rd, world_parallel_mask) = slab_inv_dir(rd);
+    let world_eps = 1e-4_f32;
 
     if snap.instances.len() == 1 {
         let inst = &snap.instances[0];
@@ -4671,7 +4747,8 @@ pub fn trace_snapshot_cpu(snap: &GpuSceneSnapshot, ray: &RayQueryDesc) -> RayHit
             ray_aabb_near_padded(
                 ro,
                 world_inv_rd,
-                world_pad + world_eps,
+                world_parallel_mask,
+                world_eps,
                 tlas.world_bounds.min,
                 tlas.world_bounds.max,
                 t_min,
@@ -4712,7 +4789,8 @@ pub fn trace_snapshot_cpu(snap: &GpuSceneSnapshot, ray: &RayQueryDesc) -> RayHit
             match ray_aabb_near_padded(
                 ro,
                 world_inv_rd,
-                world_pad + world_eps,
+                world_parallel_mask,
+                world_eps,
                 tlas.world_bounds.min,
                 tlas.world_bounds.max,
                 t_min,
@@ -6615,6 +6693,225 @@ mod tests {
         assert!(hit_count > 100, "parity suite must exercise many hits, got {hit_count}");
         // Silence unused mut warning if snapshot isn't mutated further
         let _ = &mut snap;
+    }
+
+    #[test]
+    fn trace_snapshot_cpu_parallel_axis_large_coords_no_cancellation() {
+        use crate::rays_house::scene_contract::{GpuTransform3x4, SceneDirtyState};
+        use crate::sexos_gpu::{Aabb3, Cwbvh8Node, TlasInstanceDesc};
+
+        // Exact Codex P2 counterexample:
+        // p.x = -8192, step.x = 0.03125 (2^-5), qlo_x = 5 => child min x = -8191.84375.
+        // Ray lies exactly on the child's minimum X plane with local_rd.x = 0.
+        // Old factored FMA `(qlo * (step * inv_rd)) + ((p - pad - ro) * inv_rd)` produced
+        // t0x = 2048.0 instead of 0.0, culling the triangle hit at t = 1.0 for t_max = 100.0.
+        let p_x = -8192.0_f32;
+        let step_exp_x: u8 = (-5_i32 + 127) as u8; // 0.03125
+        let step_x = f32::from_bits((step_exp_x as u32) << 23);
+        assert_eq!(step_x, 0.03125_f32);
+        let qlo_x: u8 = 5;
+        let qhi_x: u8 = 69; // spans [-8191.84375, -8189.84375]
+        let child_min_x = p_x + qlo_x as f32 * step_x;
+        let child_max_x = p_x + qhi_x as f32 * step_x;
+        assert_eq!(child_min_x, -8191.84375_f32);
+
+        let mut node = Cwbvh8Node {
+            p: [p_x, -1.0, -1.0],
+            e: [step_exp_x, 120, 120], // step.y = step.z = 2^-7
+            imask: 0,
+            child_base_idx: 0,
+            tri_base_idx: 0,
+            ..Cwbvh8Node::default()
+        };
+        node.meta[0] = 0x20; // leaf with 1 triangle at tri_off = 0
+        node.qlo_x[0] = qlo_x;
+        node.qhi_x[0] = qhi_x;
+        node.qlo_y[0] = 0;
+        node.qhi_y[0] = 255;
+        node.qlo_z[0] = 0;
+        node.qhi_z[0] = 255;
+
+        // Triangle perpendicular to +Z at z = 1.0 spanning x in [child_min_x - 0.5, child_min_x + 1.5], y in [-1, 1].
+        let tri = GpuPathTriangle {
+            p0: [child_min_x - 0.5, -1.0, 1.0, 1.0],
+            p1: [child_min_x + 1.5, -1.0, 1.0, 1.0],
+            p2: [child_min_x + 0.25, 1.0, 1.0, 1.0],
+            n0: [0.0, 0.0, -1.0, 0.0],
+            n1: [0.0, 0.0, -1.0, 0.0],
+            n2: [0.0, 0.0, -1.0, 0.0],
+            ..Default::default()
+        };
+
+        let id_xf = GpuTransform3x4::from_mat4(Mat4::IDENTITY);
+        let snap = GpuSceneSnapshot {
+            versions: SceneDirtyState::default(),
+            instances: vec![GpuInstanceRecord {
+                local_to_world: id_xf,
+                prev_local_to_world: id_xf,
+                world_to_local: id_xf,
+                mesh_slot: 0,
+                material_slot: 0,
+                flags: 0,
+                leaf_kind: 0,
+                blas_node_offset: 0,
+                blas_node_count: 1,
+                tri_offset: 0,
+                tri_count: 1,
+                omm_offset: 0,
+                tet_offset: 0,
+                splat_or_prism_offset: 0,
+                splat_or_prism_count: 0,
+            }],
+            instance_ids: vec![],
+            instance_cull_masks: vec![0xFF],
+            materials: vec![GpuMaterialDesc::pbr([0.8, 0.8, 0.8], 0.5, 0.0)],
+            lights: vec![],
+            light_entries: vec![],
+            light_remap: Default::default(),
+            cwbvh_nodes: vec![node],
+            cwbvh_tris: vec![tri],
+            cwbvh_omm_masks: vec![],
+            raw_tris: vec![tri],
+            raw_omm_masks: vec![],
+            tet_rest_transforms: vec![],
+            gaussian_splats: vec![],
+            holo_prisms: vec![],
+            holo_bricks: vec![],
+            mesh_slices: vec![],
+            tlas_instances: vec![TlasInstanceDesc {
+                instance_id: 0,
+                mesh_id: 0,
+                local_to_world: Mat4::IDENTITY,
+                world_to_local: Mat4::IDENTITY,
+                world_bounds: Aabb3 {
+                    min: Vec3::new(child_min_x, -1.0, -1.0),
+                    max: Vec3::new(child_max_x, 1.0, 2.0),
+                },
+                flags: 0,
+            }],
+        };
+
+        // 1. Exact counterexample: parallel X on min plane, hit at t = 1.0, t_max = 100.0.
+        let ray_min_plane = RayQueryDesc {
+            origin_tmin: [child_min_x, 0.0, 0.0, 1e-4],
+            dir_tmax: [0.0, 0.0, 1.0, 100.0],
+            flags_mask_tag: [0, 0xFF, 0, 0],
+        };
+        let expected = trace_snapshot_cpu_bruteforce_oracle(&snap, &ray_min_plane);
+        let actual = trace_snapshot_cpu(&snap, &ray_min_plane);
+        assert!(expected.is_hit(), "oracle must hit triangle at t=1");
+        assert!(
+            actual.is_hit(),
+            "parallel X ray on qlo_x plane at x={child_min_x} must not be culled"
+        );
+        assert!((actual.pos_t[3] - 1.0).abs() < 1e-6);
+
+        // 2. Parallel X on max plane at large coords (must also hit).
+        let ray_max_plane = RayQueryDesc {
+            origin_tmin: [child_max_x, 0.0, 0.0, 1e-4],
+            dir_tmax: [0.0, 0.0, 1.0, 100.0],
+            flags_mask_tag: [0, 0xFF, 0, 1],
+        };
+        let mut max_snap = snap.clone();
+        max_snap.cwbvh_tris[0] = GpuPathTriangle {
+            p0: [child_max_x - 1.5, -1.0, 1.0, 1.0],
+            p1: [child_max_x + 0.5, -1.0, 1.0, 1.0],
+            p2: [child_max_x - 0.25, 1.0, 1.0, 1.0],
+            n0: [0.0, 0.0, -1.0, 0.0],
+            n1: [0.0, 0.0, -1.0, 0.0],
+            n2: [0.0, 0.0, -1.0, 0.0],
+            ..Default::default()
+        };
+        let hit_max = trace_snapshot_cpu(&max_snap, &ray_max_plane);
+        assert!(hit_max.is_hit(), "parallel X ray on qhi_x plane must hit");
+        assert!((hit_max.pos_t[3] - 1.0).abs() < 1e-6);
+
+        // 3. Nearly parallel ray (just above old 1e-12 threshold) on min plane at x = -8191.84375.
+        let ray_near_parallel = RayQueryDesc {
+            origin_tmin: [child_min_x, 0.0, 0.0, 1e-4],
+            dir_tmax: [1e-11, 0.0, 1.0, 100.0],
+            flags_mask_tag: [0, 0xFF, 0, 2],
+        };
+        let exp_np = trace_snapshot_cpu_bruteforce_oracle(&snap, &ray_near_parallel);
+        let act_np = trace_snapshot_cpu(&snap, &ray_near_parallel);
+        assert!(exp_np.is_hit());
+        assert!(
+            act_np.is_hit(),
+            "nearly-parallel ray (d.x=1e-11) on qlo_x plane at x={child_min_x} must not be culled"
+        );
+        assert!((act_np.pos_t[3] - exp_np.pos_t[3]).abs() < 1e-6);
+
+        // 4. Parallel X ray strictly outside the slab must miss cleanly.
+        let ray_outside = RayQueryDesc {
+            origin_tmin: [child_min_x - 0.25, 0.0, 0.0, 1e-4],
+            dir_tmax: [0.0, 0.0, 1.0, 100.0],
+            flags_mask_tag: [0, 0xFF, 0, 3],
+        };
+        assert!(!trace_snapshot_cpu(&snap, &ray_outside).is_hit());
+
+        // 5. Parallel Y and Z axes on large positive min planes (+8192.0) must also hit.
+        let pos_p = 8192.0_f32;
+        let pos_min = pos_p + qlo_x as f32 * step_x;
+        let pos_max = pos_p + qhi_x as f32 * step_x;
+        let mut y_snap = snap.clone();
+        y_snap.cwbvh_nodes[0] = Cwbvh8Node {
+            p: [-1.0, pos_p, -1.0],
+            e: [120, step_exp_x, 120],
+            ..y_snap.cwbvh_nodes[0]
+        };
+        y_snap.cwbvh_nodes[0].qlo_x[0] = 0;
+        y_snap.cwbvh_nodes[0].qhi_x[0] = 255;
+        y_snap.cwbvh_nodes[0].qlo_y[0] = qlo_x;
+        y_snap.cwbvh_nodes[0].qhi_y[0] = qhi_x;
+        y_snap.cwbvh_tris[0] = GpuPathTriangle {
+            p0: [-1.0, pos_min - 0.5, 1.0, 1.0],
+            p1: [1.0, pos_min - 0.5, 1.0, 1.0],
+            p2: [0.0, pos_min + 1.5, 1.0, 1.0],
+            n0: [0.0, 0.0, -1.0, 0.0],
+            n1: [0.0, 0.0, -1.0, 0.0],
+            n2: [0.0, 0.0, -1.0, 0.0],
+            ..Default::default()
+        };
+        y_snap.tlas_instances[0].world_bounds = Aabb3 {
+            min: Vec3::new(-1.0, pos_min, -1.0),
+            max: Vec3::new(1.0, pos_max, 2.0),
+        };
+        let ray_y = RayQueryDesc {
+            origin_tmin: [0.0, pos_min, 0.0, 1e-4],
+            dir_tmax: [0.0, 0.0, 1.0, 100.0],
+            flags_mask_tag: [0, 0xFF, 0, 4],
+        };
+        assert!(trace_snapshot_cpu(&y_snap, &ray_y).is_hit(), "parallel Y on +8192 qlo_y plane must hit");
+
+        let mut z_snap = snap.clone();
+        z_snap.cwbvh_nodes[0] = Cwbvh8Node {
+            p: [-1.0, -1.0, pos_p],
+            e: [120, 120, step_exp_x],
+            ..z_snap.cwbvh_nodes[0]
+        };
+        z_snap.cwbvh_nodes[0].qlo_x[0] = 0;
+        z_snap.cwbvh_nodes[0].qhi_x[0] = 255;
+        z_snap.cwbvh_nodes[0].qlo_z[0] = qlo_x;
+        z_snap.cwbvh_nodes[0].qhi_z[0] = qhi_x;
+        z_snap.cwbvh_tris[0] = GpuPathTriangle {
+            p0: [1.0, -1.0, pos_min - 0.5, 1.0],
+            p1: [1.0, 1.0, pos_min - 0.5, 1.0],
+            p2: [1.0, 0.0, pos_min + 1.5, 1.0],
+            n0: [-1.0, 0.0, 0.0, 0.0],
+            n1: [-1.0, 0.0, 0.0, 0.0],
+            n2: [-1.0, 0.0, 0.0, 0.0],
+            ..Default::default()
+        };
+        z_snap.tlas_instances[0].world_bounds = Aabb3 {
+            min: Vec3::new(-1.0, -1.0, pos_min),
+            max: Vec3::new(2.0, 1.0, pos_max),
+        };
+        let ray_z = RayQueryDesc {
+            origin_tmin: [0.0, 0.0, pos_min, 1e-4],
+            dir_tmax: [1.0, 0.0, 0.0, 100.0],
+            flags_mask_tag: [0, 0xFF, 0, 5],
+        };
+        assert!(trace_snapshot_cpu(&z_snap, &ray_z).is_hit(), "parallel Z on +8192 qlo_z plane must hit");
     }
 
     #[test]
