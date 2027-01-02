@@ -2649,15 +2649,13 @@ impl CrowdRenderer {
                     let row_bytes = &mapped[row_start..row_end];
                     if is_f16 {
                         for px in row_bytes.chunks_exact(8) {
-                            let c0 = crate::gaussian_causal_splats::f16_to_f32(u16::from_le_bytes([px[0], px[1]]));
-                            let c1 = crate::gaussian_causal_splats::f16_to_f32(u16::from_le_bytes([px[2], px[3]]));
-                            let c2 = crate::gaussian_causal_splats::f16_to_f32(u16::from_le_bytes([px[4], px[5]]));
-                            let c3 = crate::gaussian_causal_splats::f16_to_f32(u16::from_le_bytes([px[6], px[7]]));
+                            // Preserve raw decoded f16 values (including NaN/Inf) so callers and
+                            // tests genuinely audit shader non-finite regressions without masking.
                             out.push([
-                                if c0.is_finite() { c0 } else { 0.0 },
-                                if c1.is_finite() { c1 } else { 0.0 },
-                                if c2.is_finite() { c2 } else { 0.0 },
-                                if c3.is_finite() { c3 } else { 0.0 },
+                                crate::gaussian_causal_splats::f16_to_f32(u16::from_le_bytes([px[0], px[1]])),
+                                crate::gaussian_causal_splats::f16_to_f32(u16::from_le_bytes([px[2], px[3]])),
+                                crate::gaussian_causal_splats::f16_to_f32(u16::from_le_bytes([px[4], px[5]])),
+                                crate::gaussian_causal_splats::f16_to_f32(u16::from_le_bytes([px[6], px[7]])),
                             ]);
                         }
                     } else {
@@ -5366,6 +5364,44 @@ fn complete_mapped_read<T, M>(
     result
 }
 
+const MAP_STATE_PENDING: u8 = 0;
+const MAP_STATE_ABANDONED: u8 = 1;
+const MAP_STATE_COMPLETED: u8 = 2;
+
+/// Race-free `map_async` callback delivery: if the caller already abandoned the request after a
+/// failed `device.poll` and `res` is `Ok(())`, immediately calls `unmap()` so reused staging
+/// buffers never remain stranded in the mapped state.
+fn deliver_map_async_result(
+    state: &std::sync::atomic::AtomicU8,
+    tx: &std::sync::mpsc::Sender<Result<(), wgpu::BufferAsyncError>>,
+    res: Result<(), wgpu::BufferAsyncError>,
+    unmap: impl FnOnce(),
+) {
+    let prev = state.swap(MAP_STATE_COMPLETED, std::sync::atomic::Ordering::AcqRel);
+    if prev == MAP_STATE_ABANDONED {
+        if res.is_ok() {
+            unmap();
+        }
+    } else {
+        let _ = tx.send(res);
+    }
+}
+
+/// Race-free abandonment after a failed `device.poll`: if the callback already won the atomic
+/// swap (`MAP_STATE_COMPLETED`), drains its result from `rx` so `complete_mapped_read` can unmap;
+/// otherwise transitions to `MAP_STATE_ABANDONED` so a late `Ok(())` callback self-unmaps.
+fn abandon_or_drain_map(
+    state: &std::sync::atomic::AtomicU8,
+    rx: &std::sync::mpsc::Receiver<Result<(), wgpu::BufferAsyncError>>,
+) -> Result<Result<(), wgpu::BufferAsyncError>, std::sync::mpsc::RecvError> {
+    let prev = state.swap(MAP_STATE_ABANDONED, std::sync::atomic::Ordering::AcqRel);
+    if prev == MAP_STATE_COMPLETED {
+        rx.recv()
+    } else {
+        Err(std::sync::mpsc::RecvError)
+    }
+}
+
 fn map_buffer_read_checked<T>(
     device: &wgpu::Device,
     buffer: &wgpu::Buffer,
@@ -5373,14 +5409,17 @@ fn map_buffer_read_checked<T>(
 ) -> Result<T, CrowdReadbackError> {
     let slice = buffer.slice(..);
     let (tx, rx) = std::sync::mpsc::channel();
+    let state = std::sync::Arc::new(std::sync::atomic::AtomicU8::new(MAP_STATE_PENDING));
+    let state_cb = std::sync::Arc::clone(&state);
+    let buf_cb = buffer.clone();
     slice.map_async(wgpu::MapMode::Read, move |res| {
-        let _ = tx.send(res);
+        deliver_map_async_result(&state_cb, &tx, res, || buf_cb.unmap());
     });
     let poll_res = device.poll(wgpu::PollType::wait_indefinitely());
     let recv_res = if poll_res.is_ok() {
         rx.recv()
     } else {
-        rx.try_recv().map_err(|_| std::sync::mpsc::RecvError)
+        abandon_or_drain_map(&state, &rx)
     };
     complete_mapped_read(
         poll_res,
@@ -6795,6 +6834,36 @@ mod tests {
         assert_eq!(parsed_stats.visible_people, 42);
         assert_eq!(parsed_stats.crossfade_dual_people, 3);
         assert_eq!(parsed_stats.swap_deferred_people, 1);
+
+        // 6. Abandoned-then-late-Ok(()) callback self-unmaps reused staging buffer without race.
+        {
+            let state = std::sync::atomic::AtomicU8::new(MAP_STATE_PENDING);
+            let (tx, rx) = std::sync::mpsc::channel();
+            // Caller abandons first on poll error -> returns Err without blocking.
+            assert!(abandon_or_drain_map(&state, &rx).is_err());
+            // Late Ok(()) callback arrives after abandonment -> must call unmap() once.
+            let mut late_unmapped = 0u32;
+            deliver_map_async_result(&state, &tx, Ok(()), || late_unmapped += 1);
+            assert_eq!(late_unmapped, 1);
+
+            // Late Err(_) callback after abandonment -> already Idle, must NOT call unmap().
+            let state_err = std::sync::atomic::AtomicU8::new(MAP_STATE_PENDING);
+            let (tx_err, rx_err) = std::sync::mpsc::channel();
+            assert!(abandon_or_drain_map(&state_err, &rx_err).is_err());
+            let mut err_unmapped = 0u32;
+            deliver_map_async_result(&state_err, &tx_err, Err(wgpu::BufferAsyncError), || {
+                err_unmapped += 1;
+            });
+            assert_eq!(err_unmapped, 0);
+
+            // Callback wins before abandon -> abandon_or_drain_map drains Ok(Ok(())) so caller unmaps once.
+            let state_win = std::sync::atomic::AtomicU8::new(MAP_STATE_PENDING);
+            let (tx_win, rx_win) = std::sync::mpsc::channel();
+            let mut cb_unmapped = 0u32;
+            deliver_map_async_result(&state_win, &tx_win, Ok(()), || cb_unmapped += 1);
+            assert_eq!(cb_unmapped, 0);
+            assert!(matches!(abandon_or_drain_map(&state_win, &rx_win), Ok(Ok(()))));
+        }
 
         // Display impl remains informative.
         assert!(!CrowdReadbackError::ChannelClosed.to_string().is_empty());
