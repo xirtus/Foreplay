@@ -433,6 +433,19 @@ impl Dressed {
         self.hold(which);
     }
 
+    /// Which points of a top are forearm, as it was cut: what may vanish in a glove.
+    pub fn forearms(&self, which: usize) -> Vec<bool> {
+        let w = &self.worn[which];
+        let elbow = self.measures.joints[1];
+        let mut low = vec![false; w.sewn.at.len()];
+        for (t, q) in w.sewn.tris.iter().zip(&w.sewn.flat) {
+            for (i, p) in t.iter().zip(q) {
+                low[*i as usize] |= p.x.abs() > elbow.x + 0.04;
+            }
+        }
+        low
+    }
+
     /// Only the cuffs are strapped, and the hem hangs free: for somebody on foot, who bends right over.
     pub fn strap_cuffs(&mut self, which: usize) {
         self.worn[which].cuffs = true;
