@@ -26,11 +26,14 @@ const MAX_SUBSTEPS_PER_CALL: usize = 64;
 /// Strictly enforced post-constraint poke-through ceiling (meters, 0.35 mm < 0.5 mm).
 const MAX_POKE_THROUGH_M: f32 = 0.00035;
 
-/// Safety clamp for garment patch displacement magnitude (meters).
-const MAX_CLOTH_OFFSET_M: f32 = 0.25;
+/// Minimum safety clamp for garment patch displacement magnitude (meters).
+const MIN_CLOTH_OFFSET_M: f32 = 0.25;
 
 /// Safety clamp for garment patch speed magnitude (m/s).
 const MAX_CLOTH_SPEED_MPS: f32 = 15.0;
+
+/// Maximum physically valid Coulomb skin-to-fabric friction coefficient.
+const MAX_FRICTION_MU: f32 = 2.5;
 
 /// Rest clearance below which a snug garment develops circumferential wrap compression (m).
 const WRAP_MAX_CLEARANCE_M: f32 = 0.012;
@@ -48,7 +51,7 @@ pub struct GarmentLayerSpec {
     pub membrane_stiffness: f32,
     /// Effective viscous membrane damping of the garment patch (N*s/m).
     pub membrane_damping: f32,
-    /// Coulomb skin-to-fabric friction coefficient.
+    /// Coulomb skin-to-fabric friction coefficient (`0.0..=2.5`).
     pub friction_mu: f32,
     /// Unilateral skin-barrier contact stiffness (N/m).
     pub barrier_stiffness: f32,
@@ -131,7 +134,8 @@ pub struct CoupledStepResult {
     pub poke_through_mm: f32,
     /// Peak unilateral contact force magnitude during the step (N).
     pub contact_force_n: f32,
-    /// Instantaneous mechanical energy (kinetic + elastic membrane + tissue + barrier) in Joules.
+    /// Instantaneous mechanical energy estimate (kinetic + elastic membrane +
+    /// elastic wrap-shear + diagonal-modal tissue + unilateral barrier) in Joules.
     pub total_energy_j: f32,
 }
 
@@ -149,6 +153,7 @@ pub struct CoupledClothTissueSolver {
     side_sign: f32,
     prev_drive: ThoraxDrive,
     last_contact_force_n: f32,
+    max_cloth_offset_m: f32,
     tissue_stiffness_diag: [f32; 5],
 }
 
@@ -171,6 +176,8 @@ impl CoupledClothTissueSolver {
         let vol_scale = (clean_params.volume_ml / 300.0).powf(2.0 / 3.0);
         let patch_area_m2 = (0.045 * vol_scale).clamp(0.025, 0.090);
         let cloth_mass_kg = (garment.areal_mass_kg_m2 * patch_area_m2).max(1.0e-4);
+        let max_cloth_offset_m =
+            MIN_CLOTH_OFFSET_M.max(0.32 * vol_scale + garment.rest_clearance_m);
 
         // Outward dome normal: predominantly +Z forward with subtle lateral curvature and inferior slope.
         let normal = Vec3::new(0.24 * side_sign, -0.06, 0.9689).normalize();
@@ -189,6 +196,7 @@ impl CoupledClothTissueSolver {
             side_sign,
             prev_drive: ThoraxDrive::standing(),
             last_contact_force_n: 0.0,
+            max_cloth_offset_m,
             tissue_stiffness_diag,
         })
     }
@@ -240,7 +248,7 @@ impl CoupledClothTissueSolver {
             clearance_m,
             poke_through_mm,
             contact_force_n: self.last_contact_force_n,
-            total_energy_j: self.compute_total_energy_j(clearance_m),
+            total_energy_j: self.compute_total_energy_j(clearance_m, tissue_sample.tip_offset_m),
         }
     }
 
@@ -262,24 +270,17 @@ impl CoupledClothTissueSolver {
         let sub_dt = dt_capped / substeps as f32;
         let start_drive = self.prev_drive;
 
+        let (k_wrap, c_wrap) = self.wrap_params();
         let m_c = self.cloth_mass_kg;
         let m_t = self.tissue_mass_kg;
         let m_eff = (m_c * m_t) / (m_c + m_t);
         let c_barrier = 2.0 * 0.75 * (self.garment.barrier_stiffness * m_eff).sqrt();
-        let omega_max = (self
-            .garment
-            .barrier_stiffness
-            .max(self.garment.membrane_stiffness)
-            / m_c)
-            .sqrt();
-        let damp_rate = (self.garment.membrane_damping + c_barrier) / m_c;
+        let k_max = self.garment.membrane_stiffness + self.garment.barrier_stiffness.max(k_wrap);
+        let omega_max = (k_max / m_c).sqrt();
+        let damp_rate = (self.garment.membrane_damping + c_barrier + c_wrap) / m_c;
         let micro_dt_limit = (0.35 / omega_max.max(1.0)).min(0.40 / damp_rate.max(1.0));
         let micro_steps = ((sub_dt / micro_dt_limit).ceil() as usize).clamp(4, 64);
         let micro_dt = sub_dt / micro_steps as f32;
-        let tightness = ((WRAP_MAX_CLEARANCE_M - self.garment.rest_clearance_m)
-            / WRAP_MAX_CLEARANCE_M)
-            .clamp(0.0, 1.0);
-        let wrap_engage = tightness * tightness;
 
         let mut step_max_contact_n = 0.0f32;
 
@@ -312,24 +313,28 @@ impl CoupledClothTissueSolver {
 
                 let clearance =
                     self.garment.rest_clearance_m + (self.cloth_pos - tip_pos_est).dot(self.normal);
+                let mut f_wrap_damp_mag = 0.0f32;
                 let mut f_contact_cloth = Vec3::ZERO;
                 let mut f_contact_mag = 0.0f32;
 
                 // Circumferential hoop/wrap-compression shear for snug garments
                 // (strictly zero for loose silk/wool presets and zero at rest).
-                if wrap_engage > 0.0 {
+                if k_wrap > 0.0 || c_wrap > 0.0 {
                     let d_rel = tip_pos_est - self.cloth_pos;
                     let d_t = d_rel - d_rel.dot(self.normal) * self.normal;
                     let v_rel = tip_vel_est - vel_half;
                     let v_t = v_rel - v_rel.dot(self.normal) * self.normal;
-                    if d_t.length_squared() > 1.0e-12 || v_t.length_squared() > 1.0e-12 {
-                        let k_wrap = wrap_engage
-                            * (0.25 + 0.50 * self.garment.friction_mu)
-                            * self.garment.membrane_stiffness;
-                        let c_wrap = wrap_engage
-                            * (0.35 + 0.50 * self.garment.friction_mu)
-                            * self.garment.membrane_damping;
-                        f_contact_cloth += k_wrap * d_t + c_wrap * v_t;
+                    let v_t_len = v_t.length();
+                    if d_t.length_squared() > 1.0e-12 || v_t_len > 1.0e-7 {
+                        let f_wrap_el = k_wrap * d_t;
+                        let f_wrap_damp = if v_t_len > 1.0e-7 && c_wrap > 0.0 {
+                            let max_passive = m_eff * v_t_len / micro_dt;
+                            f_wrap_damp_mag = (c_wrap * v_t_len).min(max_passive);
+                            v_t * (f_wrap_damp_mag / v_t_len)
+                        } else {
+                            Vec3::ZERO
+                        };
+                        f_contact_cloth += f_wrap_el + f_wrap_damp;
                     }
                 }
 
@@ -344,7 +349,7 @@ impl CoupledClothTissueSolver {
                     let v_rel_t = rel_vel - closing_speed * self.normal;
                     let v_t_len = v_rel_t.length();
                     let f_t = if v_t_len > 1.0e-7 && f_n > 0.0 {
-                        let max_passive = m_eff * v_t_len / micro_dt;
+                        let max_passive = (m_eff * v_t_len / micro_dt - f_wrap_damp_mag).max(0.0);
                         let f_t_mag = (self.garment.friction_mu * f_n).min(max_passive);
                         v_rel_t * (f_t_mag / v_t_len)
                     } else {
@@ -353,7 +358,7 @@ impl CoupledClothTissueSolver {
 
                     f_contact_cloth += f_n * self.normal + f_t;
                     f_contact_mag = f_contact_cloth.length();
-                } else if wrap_engage > 0.0 {
+                } else if k_wrap > 0.0 || c_wrap > 0.0 {
                     f_contact_mag = f_contact_cloth.length();
                 }
 
@@ -376,17 +381,21 @@ impl CoupledClothTissueSolver {
             };
             let tissue_sample = self.tissue_solver.step(sub_dt, modified_drive);
 
+            // Sanitize before unilateral projection so clamping can never push
+            // the garment back inside a large-volume tissue dome.
+            self.sanitize_state();
+
             // Post-constraint unilateral projection keeping poke-through strictly < 0.5 mm.
             let (_, z_dot_1) = self.tissue_solver.state();
             let tip_pos_1 = tissue_sample.tip_offset_m;
             let tip_vel_1 = self.tip_vel_from_z_dot(z_dot_1);
             let post_clearance =
                 self.garment.rest_clearance_m + (self.cloth_pos - tip_pos_1).dot(self.normal);
-            if post_clearance < -MAX_POKE_THROUGH_M {
+            if post_clearance.is_finite() && post_clearance < -MAX_POKE_THROUGH_M {
                 let excess = (-post_clearance) - MAX_POKE_THROUGH_M;
                 self.cloth_pos += excess * self.normal;
                 let rel_n = (tip_vel_1 - self.cloth_vel).dot(self.normal);
-                if rel_n > 0.0 {
+                if rel_n.is_finite() && rel_n > 0.0 {
                     self.cloth_vel += rel_n * self.normal;
                     let proj_force = m_c * rel_n / sub_dt;
                     if proj_force > substep_peak_contact_n {
@@ -398,8 +407,6 @@ impl CoupledClothTissueSolver {
             if substep_peak_contact_n > step_max_contact_n {
                 step_max_contact_n = substep_peak_contact_n;
             }
-
-            self.sanitize_state();
         }
 
         self.prev_drive = clean_drive;
@@ -413,6 +420,24 @@ impl CoupledClothTissueSolver {
     }
 
     #[inline]
+    fn wrap_params(&self) -> (f32, f32) {
+        let tightness = ((WRAP_MAX_CLEARANCE_M - self.garment.rest_clearance_m)
+            / WRAP_MAX_CLEARANCE_M)
+            .clamp(0.0, 1.0);
+        let wrap_engage = tightness * tightness;
+        if wrap_engage <= 0.0 {
+            return (0.0, 0.0);
+        }
+        let k_wrap = wrap_engage
+            * (0.25 + 0.50 * self.garment.friction_mu)
+            * self.garment.membrane_stiffness;
+        let c_wrap = wrap_engage
+            * (0.35 + 0.50 * self.garment.friction_mu)
+            * self.garment.membrane_damping;
+        (k_wrap, c_wrap)
+    }
+
+    #[inline]
     fn tip_vel_from_z_dot(&self, v: [f32; 5]) -> Vec3 {
         Vec3::new(
             1.25 * v[0] + 0.55 * v[4],
@@ -421,7 +446,12 @@ impl CoupledClothTissueSolver {
         )
     }
 
-    fn compute_total_energy_j(&self, clearance_m: f32) -> f32 {
+    /// Estimates total instantaneous mechanical energy in Joules.
+    ///
+    /// The tissue term is a diagonal-modal estimate using uncoupled modal
+    /// masses and linearized `tissue_stiffness_diag` (omitting nonlinear strap
+    /// potentials and off-diagonal modal coupling inside `SoftTissueStrapSolver`).
+    fn compute_total_energy_j(&self, clearance_m: f32, tip_offset_m: Vec3) -> f32 {
         let (z, z_dot) = self.tissue_solver.state();
         let modal_mass = [
             self.tissue_mass_kg,
@@ -437,9 +467,17 @@ impl CoupledClothTissueSolver {
         }
         let e_k_cloth = 0.5 * self.cloth_mass_kg * self.cloth_vel.length_squared();
         let e_p_cloth = 0.5 * self.garment.membrane_stiffness * self.cloth_pos.length_squared();
+        let (k_wrap, _) = self.wrap_params();
+        let e_p_wrap = if k_wrap > 0.0 {
+            let d_rel = tip_offset_m - self.cloth_pos;
+            let d_t = d_rel - d_rel.dot(self.normal) * self.normal;
+            0.5 * k_wrap * d_t.length_squared()
+        } else {
+            0.0
+        };
         let pen = (-clearance_m).max(0.0);
         let e_p_barrier = 0.5 * self.garment.barrier_stiffness * pen * pen;
-        let total = e_tissue + e_k_cloth + e_p_cloth + e_p_barrier;
+        let total = e_tissue + e_k_cloth + e_p_cloth + e_p_wrap + e_p_barrier;
         if total.is_finite() { total } else { 0.0 }
     }
 
@@ -453,7 +491,7 @@ impl CoupledClothTissueSolver {
             self.cloth_acc = Vec3::ZERO;
             return;
         }
-        self.cloth_pos = self.cloth_pos.clamp_length_max(MAX_CLOTH_OFFSET_M);
+        self.cloth_pos = self.cloth_pos.clamp_length_max(self.max_cloth_offset_m);
         self.cloth_vel = self.cloth_vel.clamp_length_max(MAX_CLOTH_SPEED_MPS);
         self.cloth_acc = self.cloth_acc.clamp_length_max(2000.0);
     }
@@ -472,8 +510,8 @@ fn validate_garment(g: &GarmentLayerSpec) -> Result<(), &'static str> {
     if !g.membrane_damping.is_finite() || g.membrane_damping < 0.0 {
         return Err("membrane_damping must be finite and non-negative");
     }
-    if !g.friction_mu.is_finite() || g.friction_mu < 0.0 {
-        return Err("friction_mu must be finite and non-negative");
+    if !g.friction_mu.is_finite() || !(0.0..=MAX_FRICTION_MU).contains(&g.friction_mu) {
+        return Err("friction_mu must be finite and within 0.0..=2.5");
     }
     if !g.barrier_stiffness.is_finite() || g.barrier_stiffness <= 0.0 {
         return Err("barrier_stiffness must be finite and positive");
@@ -727,5 +765,61 @@ mod tests {
         let mut nan_garment = GarmentLayerSpec::fitted_cotton_tee();
         nan_garment.rest_clearance_m = f32::NAN;
         assert!(CoupledClothTissueSolver::new(tissue, nan_garment).is_err());
+
+        let mut high_mu_garment = GarmentLayerSpec::sports_compression_top();
+        high_mu_garment.friction_mu = 2.51;
+        assert!(CoupledClothTissueSolver::new(tissue, high_mu_garment).is_err());
+    }
+
+    #[test]
+    fn large_volume_and_high_valid_friction_stay_stable_without_poke_through() {
+        let tissue = StrapTissueParams::new(1000.0, SupportRegime::Bare, TissueSide::Left);
+
+        let mut max_valid = GarmentLayerSpec::sports_compression_top();
+        max_valid.friction_mu = MAX_FRICTION_MU;
+        assert!(CoupledClothTissueSolver::new(tissue, max_valid).is_ok());
+
+        let mut high_friction = GarmentLayerSpec::sports_compression_top();
+        high_friction.friction_mu = 2.0;
+        let mut solver =
+            CoupledClothTissueSolver::new(tissue, high_friction).expect("valid coupled solver");
+        let vol_scale = (1000.0_f32 / 300.0).powf(2.0 / 3.0);
+        assert!(solver.max_cloth_offset_m >= 0.32 * vol_scale + high_friction.rest_clearance_m);
+
+        let dt = 1.0 / 120.0;
+        let mut peak_energy_j = 0.0f32;
+        for frame in 0..360 {
+            let t = frame as f32 * dt;
+            let res = solver.step(dt, intense_run_drive(t));
+            assert!(res.tissue_offset_m.is_finite());
+            assert!(res.cloth_offset_m.is_finite());
+            assert!(res.clearance_m.is_finite());
+            assert!(res.poke_through_mm.is_finite());
+            assert!(res.contact_force_n.is_finite());
+            assert!(res.total_energy_j.is_finite());
+            assert!(res.total_energy_j >= 0.0);
+            assert!(
+                res.poke_through_mm < 0.5,
+                "1000 mL mu=2.0 exceeded 0.5 mm poke-through at frame {frame}: {} mm",
+                res.poke_through_mm
+            );
+            peak_energy_j = peak_energy_j.max(res.total_energy_j);
+        }
+        assert!(
+            peak_energy_j < 10.0,
+            "1000 mL mu=2.0 peak energy exceeded 10.0 J: {peak_energy_j}"
+        );
+
+        let shock = ThoraxDrive {
+            specific_force: Vec3::new(150.0, -250.0, 200.0),
+            omega: Vec3::new(15.0, 15.0, 15.0),
+            alpha: Vec3::new(80.0, 80.0, 80.0),
+            arm_swing: 1.0,
+        };
+        let shock_res = solver.step(100.0, shock);
+        assert!(shock_res.tissue_offset_m.is_finite());
+        assert!(shock_res.cloth_offset_m.is_finite());
+        assert!(shock_res.poke_through_mm < 0.5);
+        assert!(shock_res.total_energy_j.is_finite());
     }
 }
