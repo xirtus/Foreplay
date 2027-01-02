@@ -395,6 +395,43 @@
     "notes": "A new builder implements Kind and joins the shelf in crates/foreplay-florist/src/stock/mod.rs."
   },
   {
+    "id": "canopy-horizon",
+    "name": "Developmental canopy and horizon shell planner",
+    "category": "render",
+    "summary": "Pure-std developmental TreeAge pruning, two-sided leaf transmission and waxy specular optics, and 4-band horizon canopy shell planning.",
+    "status": "experimental",
+    "crate": "foreplay-render",
+    "paths": [
+      "crates/foreplay-render/src/canopy_horizon.rs"
+    ],
+    "entry": [
+      "SpeciesGrowthProfile",
+      "BranchDevelopmentalState",
+      "evaluate_branch_at_age",
+      "LeafMaterialSpec",
+      "evaluate_leaf_lighting",
+      "ForestBand",
+      "BandDistances",
+      "classify_tree_band",
+      "CanopyBandPlanner",
+      "HorizonCanopyGrid",
+      "estimate_luminance_match_pct"
+    ],
+    "used_by": [],
+    "controls": {},
+    "depends": [],
+    "tags": [
+      "render",
+      "vegetation"
+    ],
+    "license": "MPL-2.0",
+    "docs": [
+      "docs/maxvalue/five-repo-wave3/VALUE_LEDGER.md"
+    ],
+    "repo": "",
+    "notes": ""
+  },
+  {
     "id": "causal-fields",
     "name": "Gaussian causal fields",
     "category": "render",

@@ -397,6 +397,47 @@ fn sample_rgba8_bilinear_linear(
     (rgb, g_lin)
 }
 
+fn compute_person_camera(
+    positions: &[Vec3],
+    width: u32,
+    height: u32,
+    opts: &PersonGpuRenderOptions,
+) -> (crate::PerspectiveCamera3D, Vec3, Vec3, Vec3, Vec3) {
+    let mut bmin = Vec3::splat(f32::INFINITY);
+    let mut bmax = Vec3::splat(f32::NEG_INFINITY);
+    for &p in positions {
+        if p.is_finite() {
+            bmin = bmin.min(p);
+            bmax = bmax.max(p);
+        }
+    }
+    if !bmin.is_finite() || !bmax.is_finite() {
+        bmin = Vec3::new(-0.3, 0.0, -0.3);
+        bmax = Vec3::new(0.3, 1.7, 0.3);
+    }
+
+    let safe_bias = if opts.camera.target_y_bias.is_finite() {
+        opts.camera.target_y_bias
+    } else {
+        0.0
+    };
+    let target = (bmin + bmax) * 0.5 + Vec3::Y * ((bmax.y - bmin.y).max(1e-4) * safe_bias);
+
+    let aspect = width.max(1) as f32 / height.max(1) as f32;
+    let (cam, base_key, base_fill, base_rim) = persona_camera_for_bounds(
+        (bmin, bmax),
+        aspect,
+        opts.camera.yaw_deg,
+        opts.camera.pitch_deg,
+        1.10,
+        1.08,
+        opts.camera.target_y_bias,
+        opts.camera.fov_y_deg,
+        opts.camera.zoom,
+    );
+    (cam, base_key, base_fill, base_rim, target)
+}
+
 /// Rasterizes compact 16-byte [`PortraitSurfaceGuide`] records matching the exact
 /// camera framing used by [`render_person_surface_maps_rgba`], returning the
 /// surface guide buffer, camera-space key light direction, and unit-depth pixel size.
@@ -413,39 +454,7 @@ pub fn build_person_surface_guides(
     let (positions, normals, uvs, indices) =
         build_person_render_positions(person, flex, baked, opts.disp_scale);
 
-    let mut bmin = Vec3::splat(f32::INFINITY);
-    let mut bmax = Vec3::splat(f32::NEG_INFINITY);
-    for &p in &positions {
-        if p.is_finite() {
-            bmin = bmin.min(p);
-            bmax = bmax.max(p);
-        }
-    }
-    if !bmin.is_finite() || !bmax.is_finite() {
-        bmin = Vec3::new(-0.3, 0.0, -0.3);
-        bmax = Vec3::new(0.3, 1.7, 0.3);
-    }
-
-    let aspect = w as f32 / h as f32;
-    let (cam, base_key, _, _) = persona_camera_for_bounds(
-        (bmin, bmax),
-        aspect,
-        opts.camera.yaw_deg,
-        opts.camera.pitch_deg,
-        1.10,
-        1.08,
-        opts.camera.target_y_bias,
-        opts.camera.fov_y_deg,
-        opts.camera.zoom,
-    );
-    let target = (bmin + bmax) * 0.5
-        + Vec3::Y
-            * ((bmax.y - bmin.y).max(1e-4)
-                * if opts.camera.target_y_bias.is_finite() {
-                    opts.camera.target_y_bias
-                } else {
-                    0.0
-                });
+    let (cam, base_key, _, _, target) = compute_person_camera(&positions, w, h, opts);
     let cam_fwd = (target - cam.position).normalize_or(Vec3::NEG_Z);
     let cam_right = cam_fwd.cross(Vec3::Y).normalize_or(Vec3::X);
     let cam_up = cam_right.cross(cam_fwd).normalize_or(Vec3::Y);
@@ -624,6 +633,306 @@ pub fn render_person_with_cinema_post(
         out_rgba.push(src[3]);
     }
     Ok(out_rgba)
+}
+
+fn aces_filmic_cpu(v: Vec3) -> Vec3 {
+    let clamped = v.max(Vec3::ZERO);
+    let a = clamped * (clamped * 2.51 + Vec3::splat(0.03));
+    let b = clamped * (clamped * 2.43 + Vec3::splat(0.59)) + Vec3::splat(0.14);
+    (a / b).clamp(Vec3::ZERO, Vec3::ONE)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn render_person_beauty_software_fallback(
+    positions: &[Vec3],
+    normals: &[Vec3],
+    indices: &[u32],
+    person: &Person,
+    opts: &PersonGpuRenderOptions,
+    cam: crate::PerspectiveCamera3D,
+    base_key: Vec3,
+    base_fill: Vec3,
+    base_rim: Vec3,
+) -> Result<Vec<u8>, String> {
+    let width = opts.width;
+    let height = opts.height;
+    let pixel_count = (width as usize)
+        .checked_mul(height as usize)
+        .ok_or_else(|| format!("beauty software render pixel count overflow for {width}x{height}"))?;
+    let byte_len = pixel_count
+        .checked_mul(4)
+        .ok_or_else(|| format!("beauty software render buffer overflow for {width}x{height}"))?;
+
+    let lighting = opts
+        .lighting_override
+        .or_else(|| opts.lookdev.lighting_override());
+    let (
+        key_dir,
+        fill_dir,
+        rim_dir,
+        key_intensity,
+        key_color,
+        fill_intensity,
+        fill_color,
+        rim_intensity,
+        rim_color,
+        exposure,
+        ambient_scale,
+        black_background,
+    ) = match lighting {
+        Some(l) => {
+            let to_dir = |label: &str, d: [f32; 3]| -> Result<Vec3, String> {
+                if d.iter().any(|v| !v.is_finite()) {
+                    return Err(format!("persona lighting override {label} direction is not finite"));
+                }
+                let vec = Vec3::from_array(d);
+                if vec.length_squared() <= 1.0e-12 {
+                    return Err(format!("persona lighting override {label} direction is zero"));
+                }
+                Ok(vec.normalize_or(Vec3::Y))
+            };
+            if [l.key_intensity, l.fill_intensity, l.rim_intensity, l.ambient_scale]
+                .iter()
+                .any(|v| !v.is_finite() || *v < 0.0)
+            {
+                return Err(
+                    "persona lighting override intensities/ambient must be finite and non-negative"
+                        .to_owned(),
+                );
+            }
+            if !l.exposure.is_finite() || l.exposure <= 0.0 {
+                return Err("persona lighting override exposure must be finite and positive".to_owned());
+            }
+            (
+                to_dir("key", l.key_direction)?,
+                to_dir("fill", l.fill_direction)?,
+                to_dir("rim", l.rim_direction)?,
+                l.key_intensity,
+                l.key_color,
+                l.fill_intensity,
+                l.fill_color,
+                l.rim_intensity,
+                l.rim_color,
+                l.exposure,
+                l.ambient_scale,
+                l.black_background,
+            )
+        }
+        None => (
+            base_key,
+            base_fill,
+            base_rim,
+            3.85,
+            [1.0, 0.94, 0.87],
+            0.62,
+            [0.68, 0.82, 1.0],
+            2.55,
+            [0.66, 0.84, 1.0],
+            1.15,
+            1.0,
+            false,
+        ),
+    };
+
+    let mut out = vec![0_u8; byte_len];
+    let mut depth = vec![f32::INFINITY; pixel_count];
+
+    for py in 0..height {
+        let v = (py as f32 + 0.5) / height as f32;
+        for px in 0..width {
+            let idx = ((py as usize) * (width as usize) + (px as usize)) * 4;
+            if black_background {
+                out[idx + 3] = 255;
+            } else {
+                let u = (px as f32 + 0.5) / width as f32;
+                let cx = (u - 0.5) * 1.35;
+                let cy = (v - 0.44) * 1.15;
+                let radial = (1.0 - (cx * cx + cy * cy)).clamp(0.0, 1.0);
+                let bg = Vec3::new(0.005, 0.007, 0.012)
+                    .lerp(Vec3::new(0.022, 0.028, 0.044), radial * radial);
+                out[idx] = linear_to_srgb_u8(bg.x);
+                out[idx + 1] = linear_to_srgb_u8(bg.y);
+                out[idx + 2] = linear_to_srgb_u8(bg.z);
+                out[idx + 3] = 255;
+            }
+        }
+    }
+
+    let vp = cam.view_projection_matrix();
+    let default_melanin = SkinComplexionParams::default().melanin;
+    let melanin_in = if opts.complexion.melanin.is_finite() {
+        opts.complexion.melanin
+    } else {
+        default_melanin
+    };
+    let melanin = (0.24 + melanin_in - default_melanin).clamp(0.0, 1.0);
+    let melanin_delta = (melanin - 0.22).clamp(-0.22, 0.78);
+    let melanin_gain = Vec3::new(
+        (-melanin_delta * 0.85).exp(),
+        (-melanin_delta * 1.45).exp(),
+        (-melanin_delta * 2.25).exp(),
+    );
+    let base_albedo = Vec3::from_array(person.skin_albedo()) * melanin_gain;
+
+    let safe_rgb = |c: [f32; 3], intensity: f32| {
+        let gain = if intensity.is_finite() && intensity >= 0.0 {
+            intensity
+        } else {
+            0.0
+        };
+        Vec3::new(
+            if c[0].is_finite() && c[0] >= 0.0 { c[0] } else { 0.0 },
+            if c[1].is_finite() && c[1] >= 0.0 { c[1] } else { 0.0 },
+            if c[2].is_finite() && c[2] >= 0.0 { c[2] } else { 0.0 },
+        ) * gain
+    };
+    let key_rgb = safe_rgb(key_color, key_intensity);
+    let fill_rgb = safe_rgb(fill_color, fill_intensity);
+    let rim_rgb = safe_rgb(rim_color, rim_intensity);
+    let ambient = Vec3::splat(0.04 * ambient_scale);
+    let wf = width as f32;
+    let hf = height as f32;
+
+    for tri in indices.chunks_exact(3) {
+        let [i0, i1, i2] = [tri[0] as usize, tri[1] as usize, tri[2] as usize];
+        let (Some(&wp0), Some(&wp1), Some(&wp2)) =
+            (positions.get(i0), positions.get(i1), positions.get(i2))
+        else {
+            continue;
+        };
+        let p0 = vp * wp0.extend(1.0);
+        let p1 = vp * wp1.extend(1.0);
+        let p2 = vp * wp2.extend(1.0);
+        if p0.w <= 1e-4 || p1.w <= 1e-4 || p2.w <= 1e-4 {
+            continue;
+        }
+        let s0 = Vec3::new((p0.x / p0.w * 0.5 + 0.5) * wf, (0.5 - p0.y / p0.w * 0.5) * hf, p0.z / p0.w);
+        let s1 = Vec3::new((p1.x / p1.w * 0.5 + 0.5) * wf, (0.5 - p1.y / p1.w * 0.5) * hf, p1.z / p1.w);
+        let s2 = Vec3::new((p2.x / p2.w * 0.5 + 0.5) * wf, (0.5 - p2.y / p2.w * 0.5) * hf, p2.z / p2.w);
+        let area = (s1.x - s0.x) * (s2.y - s0.y) - (s2.x - s0.x) * (s1.y - s0.y);
+        if area.abs() < 1e-5 {
+            continue;
+        }
+        let min_x = s0.x.min(s1.x).min(s2.x).floor().max(0.0) as u32;
+        let max_x = s0.x.max(s1.x).max(s2.x).ceil().min((width - 1) as f32) as u32;
+        let min_y = s0.y.min(s1.y).min(s2.y).floor().max(0.0) as u32;
+        let max_y = s0.y.max(s1.y).max(s2.y).ceil().min((height - 1) as f32) as u32;
+        let n0 = normals.get(i0).copied().unwrap_or(Vec3::Z);
+        let n1 = normals.get(i1).copied().unwrap_or(Vec3::Z);
+        let n2 = normals.get(i2).copied().unwrap_or(Vec3::Z);
+        let n_tri = (n0 + n1 + n2).normalize_or(Vec3::Z);
+        let wrap_k = ((n_tri.dot(key_dir) + 0.35) / 1.35).clamp(0.0, 1.0);
+        let wrap_f = ((n_tri.dot(fill_dir) + 0.35) / 1.35).clamp(0.0, 1.0);
+        let rim = ((n_tri.dot(rim_dir) + 0.25) / 1.25).clamp(0.0, 1.0);
+        let hdr = base_albedo
+            * (ambient
+                + (key_rgb * wrap_k + fill_rgb * wrap_f + rim_rgb * rim)
+                    * std::f32::consts::FRAC_1_PI);
+        let mapped = aces_filmic_cpu(hdr * exposure);
+        let px_rgb = [
+            linear_to_srgb_u8(mapped.x),
+            linear_to_srgb_u8(mapped.y),
+            linear_to_srgb_u8(mapped.z),
+            255,
+        ];
+
+        for py in min_y..=max_y {
+            let fy = py as f32 + 0.5;
+            for px in min_x..=max_x {
+                let fx = px as f32 + 0.5;
+                let w0 = ((s1.x - fx) * (s2.y - fy) - (s2.x - fx) * (s1.y - fy)) / area;
+                let w1 = ((s2.x - fx) * (s0.y - fy) - (s0.x - fx) * (s2.y - fy)) / area;
+                let w2 = 1.0 - w0 - w1;
+                if w0 >= 0.0 && w1 >= 0.0 && w2 >= 0.0 {
+                    let z = w0 * s0.z + w1 * s1.z + w2 * s2.z;
+                    let idx = (py as usize) * (width as usize) + (px as usize);
+                    if z >= 0.0 && z <= 1.0 && z < depth[idx] {
+                        depth[idx] = z;
+                        out[idx * 4..idx * 4 + 4].copy_from_slice(&px_rgb);
+                    }
+                }
+            }
+        }
+    }
+
+    Ok(out)
+}
+
+/// Renders a posed [`Person`] beauty image alongside a matched software clay
+/// truth render using the identical camera projection matrix, returning
+/// `(composited_rgba, out_width, out_height, metrics)`.
+///
+/// Uses [`render_person_surface_maps_rgba`] when `device` is `Some`, and falls
+/// back gracefully to deterministic CPU shading when `device` is `None`.
+pub fn render_person_beauty_clay_pair(
+    device: Option<&crate::WgpuRenderDevice>,
+    person: &Person,
+    opts: &PersonGpuRenderOptions,
+    width: u32,
+    height: u32,
+    divider_px: u32,
+) -> Result<(Vec<u8>, u32, u32, crate::beauty_clay::PairCoverageMetrics), String> {
+    if width == 0 || height == 0 {
+        return Err(format!("invalid beauty/clay render dimensions: {width}x{height}"));
+    }
+    let mut render_opts = *opts;
+    render_opts.width = width;
+    render_opts.height = height;
+
+    let (positions, normals, _uvs, indices) =
+        build_person_render_positions(person, None, None, render_opts.disp_scale);
+    if positions.is_empty() || indices.len() < 3 {
+        return Err("person mesh has zero triangles".to_owned());
+    }
+    let (cam, base_key, base_fill, base_rim, _target) =
+        compute_person_camera(&positions, width, height, &render_opts);
+
+    let beauty_rgba = match device {
+        Some(gpu) => render_person_surface_maps_rgba(gpu, person, None, None, &render_opts)?,
+        None => render_person_beauty_software_fallback(
+            &positions,
+            &normals,
+            &indices,
+            person,
+            &render_opts,
+            cam,
+            base_key,
+            base_fill,
+            base_rim,
+        )?,
+    };
+
+    let clay_cfg = crate::beauty_clay::ClayShadingConfig {
+        cull_backfaces: false,
+        ..Default::default()
+    };
+    let clay_rgba = crate::beauty_clay::render_clay_mesh_rgba(
+        &positions,
+        &normals,
+        &indices,
+        width,
+        height,
+        cam.view_projection_matrix(),
+        &clay_cfg,
+    )?;
+
+    let lighting = render_opts
+        .lighting_override
+        .or_else(|| render_opts.lookdev.lighting_override());
+    let bg_tolerance = if lighting.is_some_and(|l| l.black_background) {
+        12
+    } else {
+        30
+    };
+
+    crate::beauty_clay::compose_beauty_clay_pair(
+        &beauty_rgba,
+        &clay_rgba,
+        width,
+        height,
+        divider_px,
+        bg_tolerance,
+    )
 }
 
 #[cfg(test)]
@@ -978,5 +1287,29 @@ mod tests {
         }
         assert!(skin_changed > 200, "cinema post must grade skin pixels (changed={skin_changed})");
         assert!(bg_drift_max <= 1, "sky/background pixels must stay untouched (max_drift={bg_drift_max})");
+    }
+
+    #[test]
+    fn render_person_beauty_clay_pair_headless_matches_silhouette() {
+        let person = Person::new(&PersonRecipe::woman(42, 1.68, 62.0)).expect("person");
+        let opts = PersonGpuRenderOptions::default();
+        let (rgba, out_w, out_h, metrics) =
+            render_person_beauty_clay_pair(None, &person, &opts, 128, 160, 4)
+                .expect("headless beauty/clay pair should succeed");
+        assert_eq!(out_w, 128 * 2 + 4);
+        assert_eq!(out_h, 160);
+        assert_eq!(rgba.len(), (out_w * out_h * 4) as usize);
+        assert!(metrics.mean_beauty_luma > 0.0 && metrics.mean_clay_luma > 0.0);
+        assert!(rgba.chunks_exact(4).any(|px| px[0] > 30 || px[1] > 30 || px[2] > 30));
+        assert!(
+            metrics.clay_foreground_ratio > 0.05,
+            "clay_foreground_ratio={} should be > 0.05",
+            metrics.clay_foreground_ratio
+        );
+        assert!(
+            metrics.silhouette_iou > 0.50,
+            "silhouette_iou={} should be > 0.50",
+            metrics.silhouette_iou
+        );
     }
 }

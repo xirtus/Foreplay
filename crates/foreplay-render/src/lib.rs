@@ -6,6 +6,7 @@ pub mod atmosphere;
 pub mod beauty_clay;
 pub mod benchmark;
 pub mod coverage_mips;
+pub mod canopy_horizon;
 pub mod det_math;
 pub mod bobbin_jit;
 pub mod canvas2d;

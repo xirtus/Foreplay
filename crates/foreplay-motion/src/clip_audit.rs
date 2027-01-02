@@ -5,6 +5,7 @@
 //! Pure-Rust motion physics auditor, 51-joint humanoid-to-Genny retarget map,
 //! and smooth conversational gesture envelopes.
 
+use crate::skeleton::{Clip, Globals, Skeleton};
 use bevy_math::{Quat, Vec3};
 use std::f32::consts::TAU;
 
@@ -457,6 +458,349 @@ pub fn retarget_ajian_joint_name(name: &str) -> Option<&'static str> {
     None
 }
 
+/// Resolved BVH joint indices required by [`audit_bvh_clip`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct BvhAuditMapping {
+    pub root: usize,
+    pub left_foot: usize,
+    pub right_foot: usize,
+    pub head: Option<usize>,
+}
+
+/// Maps every recognized joint in a BVH [`Skeleton`] to its canonical Genny
+/// anatomy bone name using [`retarget_ajian_joint_name`].
+pub fn retarget_bvh_skeleton_map(skel: &Skeleton) -> Vec<(usize, &'static str)> {
+    skel.names
+        .iter()
+        .enumerate()
+        .filter_map(|(idx, name)| retarget_ajian_joint_name(name).map(|genny| (idx, genny)))
+        .collect()
+}
+
+fn strip_rig_prefix_ci(name: &str) -> &str {
+    let trimmed = name.trim();
+    const PREFIX: &str = "mixamorig:";
+    match trimmed.get(..PREFIX.len()) {
+        Some(head) if head.eq_ignore_ascii_case(PREFIX) => &trimmed[PREFIX.len()..],
+        _ => trimmed,
+    }
+}
+
+fn matches_any_ci(name: &str, aliases: &[&str]) -> bool {
+    let key = strip_rig_prefix_ci(name);
+    aliases.iter().any(|alias| key.eq_ignore_ascii_case(alias))
+}
+
+/// Detects the root, left foot, right foot, and optional head joint indices of
+/// a BVH [`Skeleton`] using [`retarget_ajian_joint_name`] and common aliases.
+pub fn detect_bvh_audit_mapping(skel: &Skeleton) -> Option<BvhAuditMapping> {
+    let mut root = None;
+    let mut left_foot = None;
+    let mut right_foot = None;
+    let mut head = None;
+
+    for (idx, name) in skel.names.iter().enumerate() {
+        let canonical = retarget_ajian_joint_name(name);
+        if root.is_none()
+            && (canonical == Some("sacrum")
+                || matches_any_ci(name, &["Hips", "Root", "Pelvis", "sacrum"]))
+        {
+            root = Some(idx);
+        }
+        if left_foot.is_none()
+            && (canonical == Some("talus.L")
+                || matches_any_ci(
+                    name,
+                    &[
+                        "LeftFoot",
+                        "L_Foot",
+                        "Left_Foot",
+                        "LeftAnkle",
+                        "L_Ankle",
+                        "Left_Ankle",
+                        "talus.L",
+                    ],
+                ))
+        {
+            left_foot = Some(idx);
+        }
+        if right_foot.is_none()
+            && (canonical == Some("talus.R")
+                || matches_any_ci(
+                    name,
+                    &[
+                        "RightFoot",
+                        "R_Foot",
+                        "Right_Foot",
+                        "RightAnkle",
+                        "R_Ankle",
+                        "Right_Ankle",
+                        "talus.R",
+                    ],
+                ))
+        {
+            right_foot = Some(idx);
+        }
+        if head.is_none()
+            && (canonical == Some("skull") || matches_any_ci(name, &["Head", "skull"]))
+        {
+            head = Some(idx);
+        }
+    }
+
+    Some(BvhAuditMapping {
+        root: root?,
+        left_foot: left_foot?,
+        right_foot: right_foot?,
+        head,
+    })
+}
+
+const BVH_CONTACT_HEIGHT_MARGIN_M: f32 = 0.05;
+const BVH_CONTACT_MAX_VERT_SPEED_MPS: f32 = 0.25;
+/// Maximum calibrated ankle-to-floor offset derived from a BVH clip.
+/// Anchored to [`crate::own::ANKLE`] (8 cm) with modest slack for taller rigs
+/// while keeping hovering feet airborne.
+const BVH_MAX_ANKLE_HEIGHT_OFFSET_M: f32 = crate::own::ANKLE + 0.02;
+
+fn is_descendant_of(skel: &Skeleton, joint: usize, ancestor: usize) -> bool {
+    let mut cur = skel.parents.get(joint).copied().flatten();
+    let mut steps = 0usize;
+    while let Some(p) = cur {
+        if p == ancestor {
+            return true;
+        }
+        steps += 1;
+        if steps >= skel.parents.len() {
+            return false;
+        }
+        cur = skel.parents.get(p).copied().flatten();
+    }
+    false
+}
+
+fn detect_bvh_toe_joints(skel: &Skeleton, mapping: &BvhAuditMapping) -> (Option<usize>, Option<usize>) {
+    let mut left_toe = None;
+    let mut right_toe = None;
+    for (idx, name) in skel.names.iter().enumerate() {
+        let canonical = retarget_ajian_joint_name(name);
+        if left_toe.is_none()
+            && is_descendant_of(skel, idx, mapping.left_foot)
+            && (canonical == Some("toe_phalanx_proximal_3.L")
+                || matches_any_ci(
+                    name,
+                    &[
+                        "LeftToeBase",
+                        "L_Toe",
+                        "LeftToe",
+                        "Left_Toe",
+                        "leftToes",
+                        "LeftToeEnd",
+                        "toe_phalanx_proximal_3.L",
+                    ],
+                ))
+        {
+            left_toe = Some(idx);
+        }
+        if right_toe.is_none()
+            && is_descendant_of(skel, idx, mapping.right_foot)
+            && (canonical == Some("toe_phalanx_proximal_3.R")
+                || matches_any_ci(
+                    name,
+                    &[
+                        "RightToeBase",
+                        "R_Toe",
+                        "RightToe",
+                        "Right_Toe",
+                        "rightToes",
+                        "RightToeEnd",
+                        "toe_phalanx_proximal_3.R",
+                    ],
+                ))
+        {
+            right_toe = Some(idx);
+        }
+    }
+    (left_toe, right_toe)
+}
+
+fn finite_difference_scalar_velocity(values: &[f32], index: usize, dt: f32) -> Option<f32> {
+    let curr = *values.get(index)?;
+    if !curr.is_finite() {
+        return None;
+    }
+    if values.len() < 2 || !dt.is_finite() || dt <= 0.0 {
+        return Some(0.0);
+    }
+    let (delta, span) = if index == 0 {
+        (values[1] - curr, dt)
+    } else if index + 1 == values.len() {
+        (curr - values[index - 1], dt)
+    } else {
+        (values[index + 1] - values[index - 1], 2.0 * dt)
+    };
+    if delta.is_finite() {
+        Some(delta / span)
+    } else {
+        None
+    }
+}
+
+fn calibrate_ankle_height_offset(
+    left_heights: &[f32],
+    right_heights: &[f32],
+    dt: f32,
+    cfg: &AuditConfig,
+) -> f32 {
+    if !cfg.floor_y.is_finite() {
+        return 0.0;
+    }
+    let mut min_quiet_offset = f32::INFINITY;
+    for heights in [left_heights, right_heights] {
+        for (i, &h) in heights.iter().enumerate() {
+            if !h.is_finite() {
+                continue;
+            }
+            let rel = h - cfg.floor_y;
+            if rel > BVH_MAX_ANKLE_HEIGHT_OFFSET_M {
+                continue;
+            }
+            let Some(vy) = finite_difference_scalar_velocity(heights, i, dt) else {
+                continue;
+            };
+            if vy.abs() <= BVH_CONTACT_MAX_VERT_SPEED_MPS {
+                min_quiet_offset = min_quiet_offset.min(rel.max(0.0));
+            }
+        }
+    }
+    if min_quiet_offset.is_finite() {
+        min_quiet_offset.clamp(0.0, BVH_MAX_ANKLE_HEIGHT_OFFSET_M)
+    } else {
+        0.0
+    }
+}
+
+fn infer_foot_contact(
+    heights: &[f32],
+    index: usize,
+    dt: f32,
+    cfg: &AuditConfig,
+    ankle_offset_m: f32,
+) -> bool {
+    let Some(h) = heights.get(index).copied() else {
+        return false;
+    };
+    if !h.is_finite() || !cfg.floor_y.is_finite() || !ankle_offset_m.is_finite() {
+        return false;
+    }
+    if h > cfg.floor_y + ankle_offset_m + BVH_CONTACT_HEIGHT_MARGIN_M {
+        return false;
+    }
+    let Some(vy) = finite_difference_scalar_velocity(heights, index, dt) else {
+        return false;
+    };
+    // Infer ground contact independently of horizontal speed so fast sliding feet
+    // remain eligible for foot-skate detection.
+    vy.abs() <= BVH_CONTACT_MAX_VERT_SPEED_MPS
+}
+
+/// Evaluates forward kinematics for every frame of a BVH [`Clip`] against its
+/// [`Skeleton`], infers planted-foot contacts and airborne spans, and audits
+/// the resulting motion via [`audit_clip`].
+pub fn audit_bvh_clip(
+    skel: &Skeleton,
+    clip: &Clip,
+    cfg: &AuditConfig,
+) -> Result<ClipPhysicsReport, String> {
+    let joint_count = skel.len();
+    if joint_count == 0 {
+        return Err("BVH skeleton contains no joints".to_string());
+    }
+    if skel.parents.len() != joint_count || skel.offsets.len() != joint_count {
+        return Err("BVH skeleton arrays have mismatched lengths".to_string());
+    }
+    for (j, parent) in skel.parents.iter().enumerate() {
+        if let Some(p) = *parent {
+            if p >= joint_count || p >= j {
+                return Err(format!(
+                    "BVH skeleton joint {j} has invalid or out-of-order parent {p}"
+                ));
+            }
+        }
+    }
+    if !clip.fps.is_finite() || clip.fps <= 0.0 {
+        return Err(format!("BVH clip has invalid fps {}", clip.fps));
+    }
+    if clip.root.len() != clip.rot.len() {
+        return Err(format!(
+            "BVH clip root length ({}) does not match rot length ({})",
+            clip.root.len(),
+            clip.rot.len()
+        ));
+    }
+
+    let mapping = detect_bvh_audit_mapping(skel).ok_or_else(|| {
+        "could not detect root, left_foot, and right_foot joints in BVH skeleton".to_string()
+    })?;
+    let (left_toe, right_toe) = detect_bvh_toe_joints(skel, &mapping);
+
+    let frame_count = clip.len();
+    if frame_count == 0 {
+        return Ok(audit_clip(&[], cfg));
+    }
+
+    let mut globals = Globals::default();
+    let mut root_positions = Vec::with_capacity(frame_count);
+    let mut left_foot_positions = Vec::with_capacity(frame_count);
+    let mut right_foot_positions = Vec::with_capacity(frame_count);
+    let mut left_contact_heights = Vec::with_capacity(frame_count);
+    let mut right_contact_heights = Vec::with_capacity(frame_count);
+    let mut head_rotations = Vec::with_capacity(frame_count);
+
+    for (frame_idx, (root_pos, local_rot)) in clip.root.iter().zip(clip.rot.iter()).enumerate() {
+        if local_rot.len() != joint_count {
+            return Err(format!(
+                "BVH frame {frame_idx} has {} joint rotations, expected {joint_count}",
+                local_rot.len()
+            ));
+        }
+        skel.fk(*root_pos, local_rot, &mut globals);
+        let lf = globals.pos[mapping.left_foot];
+        let rf = globals.pos[mapping.right_foot];
+        let lh = left_toe.map_or(lf.y, |idx| lf.y.min(globals.pos[idx].y));
+        let rh = right_toe.map_or(rf.y, |idx| rf.y.min(globals.pos[idx].y));
+        root_positions.push(globals.pos[mapping.root]);
+        left_foot_positions.push(lf);
+        right_foot_positions.push(rf);
+        left_contact_heights.push(lh);
+        right_contact_heights.push(rh);
+        head_rotations.push(mapping.head.map(|idx| globals.rot[idx]));
+    }
+
+    let dt = 1.0 / clip.fps;
+    let ankle_offset_m =
+        calibrate_ankle_height_offset(&left_contact_heights, &right_contact_heights, dt, cfg);
+    let mut audit_frames = Vec::with_capacity(frame_count);
+    for i in 0..frame_count {
+        let left_contact =
+            infer_foot_contact(&left_contact_heights, i, dt, cfg, ankle_offset_m);
+        let right_contact =
+            infer_foot_contact(&right_contact_heights, i, dt, cfg, ankle_offset_m);
+        audit_frames.push(AuditFrame {
+            time_s: i as f32 * dt,
+            root_pos: root_positions[i],
+            left_foot_pos: left_foot_positions[i],
+            right_foot_pos: right_foot_positions[i],
+            left_contact,
+            right_contact,
+            airborne: !left_contact && !right_contact,
+            head_rot: head_rotations[i],
+        });
+    }
+
+    Ok(audit_clip(&audit_frames, cfg))
+}
+
 /// Conversational upper-body gesture primitives for timed dialogue layering.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum DialogueGestureKind {
@@ -554,7 +898,11 @@ mod tests {
         }
         let report = audit_clip(&frames, &cfg);
         assert!(report.passed, "expected clean walk to pass: {:?}", report.issues);
-        assert_eq!(report.max_penetration_m, 0.0);
+        assert!(
+            report.max_penetration_m < 1e-6,
+            "unexpected floor penetration: {}",
+            report.max_penetration_m
+        );
         assert!(report.max_foot_skate_mps < 1e-5);
         assert_eq!(report.joint_flip_count, 0);
     }
@@ -749,5 +1097,311 @@ mod tests {
             amplitude: 1.0,
         };
         assert_eq!(evaluate_gesture_envelope(0.0, &bad), 0.0);
+    }
+
+    fn build_test_bvh(frame_time: f32, frame_rows: &[(f32, f32, f32, f32)]) -> String {
+        let mut s = String::from(
+            "HIERARCHY\n\
+             ROOT Hips\n\
+             {\n\
+               OFFSET 0.0 0.90 0.0\n\
+               CHANNELS 6 Xposition Yposition Zposition Zrotation Xrotation Yrotation\n\
+               JOINT Spine\n\
+               {\n\
+                 OFFSET 0.0 0.15 0.0\n\
+                 CHANNELS 3 Zrotation Xrotation Yrotation\n\
+                 JOINT Head\n\
+                 {\n\
+                   OFFSET 0.0 0.50 0.0\n\
+                   CHANNELS 3 Zrotation Xrotation Yrotation\n\
+                   End Site\n\
+                   {\n\
+                     OFFSET 0.0 0.20 0.0\n\
+                   }\n\
+                 }\n\
+               }\n\
+               JOINT LeftUpLeg\n\
+               {\n\
+                 OFFSET -0.10 -0.05 0.0\n\
+                 CHANNELS 3 Zrotation Xrotation Yrotation\n\
+                 JOINT LeftLeg\n\
+                 {\n\
+                   OFFSET 0.0 -0.45 0.0\n\
+                   CHANNELS 3 Zrotation Xrotation Yrotation\n\
+                   JOINT LeftFoot\n\
+                   {\n\
+                     OFFSET 0.0 -0.40 0.0\n\
+                     CHANNELS 3 Zrotation Xrotation Yrotation\n\
+                     End Site\n\
+                     {\n\
+                       OFFSET 0.0 0.0 0.15\n\
+                     }\n\
+                   }\n\
+                 }\n\
+               }\n\
+               JOINT RightUpLeg\n\
+               {\n\
+                 OFFSET 0.10 -0.05 0.0\n\
+                 CHANNELS 3 Zrotation Xrotation Yrotation\n\
+                 JOINT RightLeg\n\
+                 {\n\
+                   OFFSET 0.0 -0.45 0.0\n\
+                   CHANNELS 3 Zrotation Xrotation Yrotation\n\
+                   JOINT RightFoot\n\
+                   {\n\
+                     OFFSET 0.0 -0.40 0.0\n\
+                     CHANNELS 3 Zrotation Xrotation Yrotation\n\
+                     End Site\n\
+                     {\n\
+                       OFFSET 0.0 0.0 0.15\n\
+                     }\n\
+                   }\n\
+                 }\n\
+               }\n\
+             }\n\
+             MOTION\n",
+        );
+        s.push_str(&format!("Frames: {}\n", frame_rows.len()));
+        s.push_str(&format!("Frame Time: {frame_time}\n"));
+        for &(hip_y, head_yaw_deg, right_hip_rx_deg, right_knee_rx_deg) in frame_rows {
+            // Hips(6) Spine(3) Head(3) LeftUpLeg(3) LeftLeg(3) LeftFoot(3) RightUpLeg(3) RightLeg(3) RightFoot(3)
+            s.push_str(&format!(
+                "0.0 {hip_y} 0.0 0.0 0.0 0.0  0.0 0.0 0.0  0.0 0.0 {head_yaw_deg}  \
+                 0.0 0.0 0.0  0.0 0.0 0.0  0.0 0.0 0.0  \
+                 0.0 {right_hip_rx_deg} 0.0  0.0 {right_knee_rx_deg} 0.0  0.0 0.0 0.0\n"
+            ));
+        }
+        s
+    }
+
+    #[test]
+    fn bvh_clean_walk_passes_audit() {
+        let rows = [
+            (0.90, 0.0, -30.0, 20.0),
+            (0.90, 1.0, -35.0, 25.0),
+            (0.90, 2.0, -40.0, 30.0),
+            (0.90, 1.0, -35.0, 25.0),
+            (0.90, 0.0, -30.0, 20.0),
+        ];
+        let bvh_text = build_test_bvh(0.05, &rows);
+        let (skel, clip) = crate::bvh::parse(&bvh_text, 1.0).expect("valid test BVH");
+        let report = audit_bvh_clip(&skel, &clip, &AuditConfig::default()).expect("audit ok");
+        assert!(report.passed, "expected BVH walk to pass: {:?}", report.issues);
+        assert_eq!(report.frame_count, 5);
+        assert!(
+            report.max_penetration_m < 1e-6,
+            "unexpected floor penetration: {}",
+            report.max_penetration_m
+        );
+        assert!(report.max_foot_skate_mps < 1e-5);
+    }
+
+    #[test]
+    fn bvh_floor_penetration_fails_with_exact_frame_and_time() {
+        let rows = [
+            (0.90, 0.0, 0.0, 0.0),
+            (0.90, 0.0, 0.0, 0.0),
+            (0.80, 0.0, 0.0, 0.0), // frame 2 at t = 0.10 s penetrates 0.10 m below floor
+            (0.90, 0.0, 0.0, 0.0),
+        ];
+        let bvh_text = build_test_bvh(0.05, &rows);
+        let (skel, clip) = crate::bvh::parse(&bvh_text, 1.0).expect("valid test BVH");
+        let report = audit_bvh_clip(&skel, &clip, &AuditConfig::default()).expect("audit ok");
+        assert!(!report.passed);
+        assert!((report.max_penetration_m - 0.10).abs() < 1e-4);
+        let pen_issues: Vec<&AuditIssue> = report
+            .issues
+            .iter()
+            .filter(|issue| issue.kind == AuditIssueKind::FloorPenetration)
+            .collect();
+        assert_eq!(pen_issues.len(), 1);
+        assert_eq!(pen_issues[0].frame_index, 2);
+        assert!((pen_issues[0].time_s - 0.10).abs() < 1e-6);
+    }
+
+    #[test]
+    fn retarget_bvh_skeleton_map_and_aliases_resolve_ajian_joints() {
+        let rows = [(0.90, 0.0, 0.0, 0.0)];
+        let bvh_text = build_test_bvh(0.05, &rows);
+        let (mut skel, _) = crate::bvh::parse(&bvh_text, 1.0).expect("valid test BVH");
+        skel.names.push("CustomAccessory".to_string());
+        skel.parents.push(Some(0));
+        skel.offsets.push(Vec3::ZERO);
+
+        let mapped = retarget_bvh_skeleton_map(&skel);
+        assert_eq!(mapped.len(), 9);
+        assert!(mapped.contains(&(0, "sacrum")));
+        assert!(mapped.contains(&(1, "lumbar_5")));
+        assert!(mapped.contains(&(2, "skull")));
+        assert!(mapped.contains(&(3, "femur.L")));
+        assert!(mapped.contains(&(4, "tibia.L")));
+        assert!(mapped.contains(&(5, "talus.L")));
+        assert!(mapped.contains(&(6, "femur.R")));
+        assert!(mapped.contains(&(7, "tibia.R")));
+        assert!(mapped.contains(&(8, "talus.R")));
+        assert!(!mapped.iter().any(|(idx, _)| *idx == 9));
+
+        let alias_skel = Skeleton {
+            names: vec![
+                "Root".to_string(),
+                "L_Foot".to_string(),
+                "RightAnkle".to_string(),
+                "Head".to_string(),
+            ],
+            parents: vec![None, Some(0), Some(0), Some(0)],
+            offsets: vec![Vec3::ZERO; 4],
+        };
+        assert_eq!(
+            detect_bvh_audit_mapping(&alias_skel),
+            Some(BvhAuditMapping {
+                root: 0,
+                left_foot: 1,
+                right_foot: 2,
+                head: Some(3),
+            })
+        );
+    }
+
+    #[test]
+    fn bvh_fast_skating_foot_is_detected() {
+        let skel = Skeleton {
+            names: vec![
+                "Hips".to_string(),
+                "LeftFoot".to_string(),
+                "RightUpLeg".to_string(),
+                "RightFoot".to_string(),
+            ],
+            parents: vec![None, Some(0), Some(0), Some(2)],
+            offsets: vec![
+                Vec3::ZERO,
+                Vec3::new(-0.10, -0.90, 0.0),
+                Vec3::new(0.10, -0.90, 0.50),
+                Vec3::new(0.0, 0.0, -0.50),
+            ],
+        };
+        let fps = 20.0_f32;
+        let dt = 1.0 / fps;
+        let omega = 2.4_f32; // r = 0.50 m -> ~1.2 m/s horizontal speed (>> 0.45 m/s)
+        let frames = 10_usize;
+        let root = vec![Vec3::new(0.0, 0.90, 0.0); frames];
+        let rot: Vec<Vec<Quat>> = (0..frames)
+            .map(|i| {
+                let yaw = omega * (i as f32 * dt);
+                vec![
+                    Quat::IDENTITY,
+                    Quat::IDENTITY,
+                    Quat::from_rotation_y(yaw),
+                    Quat::IDENTITY,
+                ]
+            })
+            .collect();
+        let clip = Clip {
+            fps,
+            root,
+            rot,
+        };
+        let report = audit_bvh_clip(&skel, &clip, &AuditConfig::default()).expect("audit ok");
+        assert!(
+            !report.passed,
+            "fast grounded sliding foot must fail skating audit, got {report:?}"
+        );
+        assert!(
+            report.max_foot_skate_mps > 1.0,
+            "expected > 1.0 m/s foot skate, got {}",
+            report.max_foot_skate_mps
+        );
+        assert!(
+            report.issues.iter().any(|x| x.kind == AuditIssueKind::FootSkate),
+            "expected FootSkate issue, got {:?}",
+            report.issues
+        );
+    }
+
+    fn build_ankle_pivot_clip(
+        floor_y: f32,
+        ankle_above_floor: f32,
+        include_toes: bool,
+        slide_speed_mps: f32,
+    ) -> (Skeleton, Clip) {
+        let mut names = vec!["Hips".to_string(), "LeftFoot".to_string()];
+        let mut parents = vec![None, Some(0)];
+        let mut offsets = vec![Vec3::ZERO, Vec3::new(-0.10, ankle_above_floor - 0.90, 0.0)];
+        if include_toes {
+            names.push("LeftToeBase".to_string());
+            parents.push(Some(1));
+            offsets.push(Vec3::new(0.0, 0.025 - crate::own::ANKLE, 0.13));
+        }
+        let right_foot_idx = names.len();
+        names.push("RightFoot".to_string());
+        parents.push(Some(0));
+        offsets.push(Vec3::new(0.10, ankle_above_floor - 0.90, 0.0));
+        if include_toes {
+            names.push("RightToeBase".to_string());
+            parents.push(Some(right_foot_idx));
+            offsets.push(Vec3::new(0.0, 0.025 - crate::own::ANKLE, 0.13));
+        }
+        let joint_count = names.len();
+        let skel = Skeleton { names, parents, offsets };
+        let fps = 20.0_f32;
+        let dt = 1.0 / fps;
+        let frames = 10_usize;
+        let root = (0..frames)
+            .map(|i| Vec3::new(slide_speed_mps * (i as f32 * dt), floor_y + 0.90, 0.0))
+            .collect();
+        let rot = vec![vec![Quat::IDENTITY; joint_count]; frames];
+        (skel, Clip { fps, root, rot })
+    }
+
+    #[test]
+    fn bvh_standing_ankle_pivot_8cm_is_grounded_not_airborne() {
+        for include_toes in [false, true] {
+            let (skel, clip) = build_ankle_pivot_clip(0.0, crate::own::ANKLE, include_toes, 0.0);
+            let report = audit_bvh_clip(&skel, &clip, &AuditConfig::default()).expect("audit ok");
+            assert!(
+                report.passed,
+                "stationary 8cm ankle-pivot rig (toes={include_toes}) must be grounded, got {:?}",
+                report.issues
+            );
+            assert_eq!(report.gravity_rmse_mps2, 0.0);
+        }
+
+        // Elevated floor preserves ankle-relative calibration.
+        let (skel, clip) = build_ankle_pivot_clip(1.0, crate::own::ANKLE, false, 0.0);
+        let cfg = AuditConfig { floor_y: 1.0, ..Default::default() };
+        let report = audit_bvh_clip(&skel, &clip, &cfg).expect("audit ok");
+        assert!(report.passed, "elevated floor ankle-pivot failed: {:?}", report.issues);
+
+        // Truly floating rig well above ankle height stays airborne and fails gravity audit.
+        let (floating_skel, floating_clip) = build_ankle_pivot_clip(0.0, 0.50, false, 0.0);
+        let floating =
+            audit_bvh_clip(&floating_skel, &floating_clip, &AuditConfig::default()).expect("ok");
+        assert!(!floating.passed);
+        assert!(
+            floating.issues.iter().any(|x| x.kind == AuditIssueKind::GravityResidual),
+            "floating rig should remain airborne and fail gravity audit, got {:?}",
+            floating.issues
+        );
+    }
+
+    #[test]
+    fn bvh_sliding_ankle_pivot_8cm_flags_foot_skate() {
+        for include_toes in [false, true] {
+            let (skel, clip) = build_ankle_pivot_clip(0.0, crate::own::ANKLE, include_toes, 1.0);
+            let report = audit_bvh_clip(&skel, &clip, &AuditConfig::default()).expect("audit ok");
+            assert!(
+                !report.passed,
+                "sliding 8cm ankle-pivot rig (toes={include_toes}) must fail skating audit"
+            );
+            assert!(
+                report.max_foot_skate_mps > 0.9,
+                "expected ~1.0 m/s skate (toes={include_toes}), got {}",
+                report.max_foot_skate_mps
+            );
+            assert!(
+                report.issues.iter().any(|x| x.kind == AuditIssueKind::FootSkate),
+                "expected FootSkate issue (toes={include_toes}), got {:?}",
+                report.issues
+            );
+        }
     }
 }

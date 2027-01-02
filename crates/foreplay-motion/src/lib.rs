@@ -105,6 +105,7 @@ pub mod combat;
 pub mod cab;
 pub mod choice;
 pub mod clip_audit;
+pub mod pose_reconstruct;
 pub mod comfort;
 pub mod control;
 pub mod crowd_instinct;
