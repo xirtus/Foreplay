@@ -436,9 +436,13 @@ impl Rig {
     }
 
     /// Opt-in `FpinstRuntime` neural pose driver (`None` preserves Track H parity).
-    #[allow(dead_code)]
     pub fn set_instinct(&mut self, slot: Option<foreplay_player::instinct_rig::InstinctSlot>) {
         self.instinct = slot;
+    }
+
+    /// Joint names for the loaded rig skeleton.
+    pub fn joint_names(&self) -> &[String] {
+        &self.clips[0].joint_names
     }
 
     #[cfg(test)]
@@ -941,12 +945,15 @@ impl HyperActor {
         self.rig.fernbank_combat_pose = pose;
     }
     /// Set the optional `FpinstRuntime` neural pose driver (`None` preserves Track H parity).
-    #[allow(dead_code)]
     pub(crate) fn set_instinct(
         &mut self,
         slot: Option<foreplay_player::instinct_rig::InstinctSlot>,
     ) {
         self.rig.set_instinct(slot);
+    }
+    /// Joint names for the loaded actor rig skeleton.
+    pub(crate) fn joint_names(&self) -> &[String] {
+        self.rig.joint_names()
     }
     pub(crate) fn new(
         device: &Device,

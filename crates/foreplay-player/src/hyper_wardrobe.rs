@@ -170,6 +170,14 @@ impl HyperActor {
                     if requested { "outfit1" } else { "outfit0" },
                 )?),
             };
+            if let Err(err) = foreplay_player::instinct_rig::transfer_instinct_slot(
+                &mut self.rig.instinct,
+                &mut changed.rig.instinct,
+                &changed.rig.clips[0].joint_names,
+            ) {
+                active.alternate = Some(changed);
+                return Err(err);
+            }
             changed.sun = self.sun;
             std::mem::swap(changed.as_mut(), self);
             self.wardrobe
