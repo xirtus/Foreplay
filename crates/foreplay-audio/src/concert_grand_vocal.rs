@@ -13,6 +13,7 @@ const MIDI_MAX: u8 = 108;
 const MAX_VOICES: usize = 16;
 const NUM_PARTIALS: usize = 6;
 const CONTROL_SUBBLOCK: usize = 32;
+const NYQUIST_RATIO: f32 = 0.47;
 
 /// Convert a MIDI note number to equal-tempered frequency in Hz (`A4 = 69 -> 440 Hz`).
 #[inline]
@@ -131,6 +132,7 @@ pub struct ConcertGrandSynth {
     sympathetic_energy: [f32; NUM_KEYS],
     symp_phases: [f32; NUM_KEYS],
     symp_phase_incs: [f32; NUM_KEYS],
+    symp_oct_enabled: [bool; NUM_KEYS],
     symp_undamped_decay: f32,
     symp_damped_decay: f32,
 }
@@ -144,10 +146,19 @@ impl ConcertGrandSynth {
             ));
         }
 
+        let nyquist_limit = NYQUIST_RATIO * sample_rate;
         let mut symp_phase_incs = [0.0_f32; NUM_KEYS];
-        for (idx, inc) in symp_phase_incs.iter_mut().enumerate() {
-            let midi = MIDI_MIN + idx as u8;
-            *inc = midi_to_hz(midi as f32) / sample_rate;
+        let mut symp_oct_enabled = [false; NUM_KEYS];
+        for (idx, (inc, oct_enabled)) in symp_phase_incs
+            .iter_mut()
+            .zip(symp_oct_enabled.iter_mut())
+            .enumerate()
+        {
+            let f_hz = midi_to_hz((MIDI_MIN + idx as u8) as f32);
+            if f_hz < nyquist_limit {
+                *inc = f_hz / sample_rate;
+                *oct_enabled = 2.0 * f_hz < nyquist_limit;
+            }
         }
 
         // Sub-block decay rates for sympathetic resonance (~2.8 s undamped, ~45 ms damped).
@@ -165,6 +176,7 @@ impl ConcertGrandSynth {
             sympathetic_energy: [0.0; NUM_KEYS],
             symp_phases: [0.0; NUM_KEYS],
             symp_phase_incs,
+            symp_oct_enabled,
             symp_undamped_decay,
             symp_damped_decay,
         })
@@ -192,7 +204,7 @@ impl ConcertGrandSynth {
         let f0 = midi_to_hz(midi as f32);
         let b_coeff = string_inharmonicity_b(midi);
         let brightness = vel.powf(1.6);
-        let nyquist_limit = 0.47 * self.sample_rate;
+        let nyquist_limit = NYQUIST_RATIO * self.sample_rate;
 
         // Register-dependent fundamental decay time: ~7.5 s at A0 down to ~0.65 s at C8.
         let norm_pitch = (midi - MIDI_MIN) as f32 / (NUM_KEYS - 1) as f32;
@@ -343,17 +355,21 @@ impl ConcertGrandSynth {
                 // Synthesize active sympathetic string bloom across undamped keys.
                 for k in 0..NUM_KEYS {
                     let symp = self.sympathetic_energy[k];
-                    if symp <= 1e-6 {
+                    let inc = self.symp_phase_incs[k];
+                    if symp <= 1e-6 || inc == 0.0 {
                         continue;
                     }
-                    let mut ph = self.symp_phases[k] + self.symp_phase_incs[k];
+                    let mut ph = self.symp_phases[k] + inc;
                     if ph >= 1.0 {
                         ph -= ph.floor();
                     }
                     self.symp_phases[k] = ph;
                     let fund = (ph * TAU).sin();
-                    let oct = (ph * 2.0 * TAU).sin();
-                    mix += symp * (0.65 * fund + 0.35 * oct) * 0.045;
+                    let mut sig = 0.65 * fund;
+                    if self.symp_oct_enabled[k] {
+                        sig += 0.35 * (ph * 2.0 * TAU).sin();
+                    }
+                    mix += symp * sig * 0.045;
                 }
 
                 *sample_out = soft_limit(mix);
@@ -1321,5 +1337,88 @@ mod tests {
         let (out, rep) = tuner.retune(&frame, sr).expect("retune ok");
         assert_eq!(out.len(), frame.len());
         assert!(rep.peak_out > 0.0);
+    }
+
+    #[test]
+    fn concert_grand_sympathetic_oscillators_respect_nyquist() {
+        let hann_dft_mag = |buf: &[f32], sr: f32, target_hz: f32| -> f32 {
+            let n = buf.len() as f32;
+            let mut re = 0.0_f64;
+            let mut im = 0.0_f64;
+            let mut win_sum = 0.0_f64;
+            for (i, &s) in buf.iter().enumerate() {
+                let w = 0.5 * (1.0 - (TAU * i as f32 / (n - 1.0)).cos());
+                let angle = f64::from(TAU * target_hz * i as f32 / sr);
+                let ws = f64::from(w * s);
+                re += ws * angle.cos();
+                im -= ws * angle.sin();
+                win_sum += f64::from(w);
+            }
+            ((re * re + im * im).sqrt() * 2.0 / win_sum.max(1e-9)) as f32
+        };
+
+        let sr = 8000.0_f32;
+        let idx_84 = (84 - MIDI_MIN) as usize;
+        let idx_106 = (106 - MIDI_MIN) as usize;
+        let idx_108 = (108 - MIDI_MIN) as usize;
+
+        // Verify per-key Nyquist flags at 8 kHz (limit = 3760 Hz).
+        let mut coupled = ConcertGrandSynth::new(sr).expect("valid sample rate");
+        assert!(coupled.symp_phase_incs[idx_84] > 0.0 && coupled.symp_oct_enabled[idx_84]);
+        assert!(coupled.symp_phase_incs[idx_106] > 0.0 && !coupled.symp_oct_enabled[idx_106]);
+        assert_eq!(coupled.symp_phase_incs[idx_108], 0.0);
+        assert!(!coupled.symp_oct_enabled[idx_108]);
+
+        // MIDI 84 still couples into MIDI 108 energy when sustained, while audio stays muted.
+        coupled.set_sustain_pedal(true);
+        coupled.note_on(84, 1.0);
+        let mut tmp = [0.0_f32; 256];
+        coupled.render_block(&mut tmp);
+        coupled.render_block(&mut tmp);
+        assert!(coupled.string_activity_88()[idx_108].1 > 0.0);
+
+        let mut muted = ConcertGrandSynth::new(sr).expect("valid sample rate");
+        muted.set_sustain_pedal(true);
+        muted.sympathetic_energy[idx_108] = 1.0;
+        let mut buf = [0.0_f32; 1024];
+        muted.render_block(&mut buf);
+        assert!(
+            buf.iter().all(|&s| s == 0.0),
+            "sympathetic MIDI 108 above Nyquist at 8 kHz must stay silent"
+        );
+
+        // MIDI 106 keeps its 3729 Hz fundamental while suppressing its aliasing octave (~541 Hz).
+        let mut oct_cut = ConcertGrandSynth::new(sr).expect("valid sample rate");
+        oct_cut.set_sustain_pedal(true);
+        oct_cut.sympathetic_energy[idx_106] = 1.0;
+        oct_cut.render_block(&mut buf);
+        let f106 = midi_to_hz(106.0);
+        let mag_fund_106 = hann_dft_mag(&buf, sr, f106);
+        let mag_alias_106 = hann_dft_mag(&buf, sr, sr - 2.0 * f106);
+        assert!(
+            mag_fund_106 > 0.005,
+            "expected audible fundamental for MIDI 106 at 8 kHz, got {mag_fund_106}"
+        );
+        assert!(
+            mag_alias_106 < mag_fund_106 * 1e-3,
+            "expected aliased octave suppressed for MIDI 106: alias={mag_alias_106}, fund={mag_fund_106}"
+        );
+
+        // MIDI 84 keeps both fundamental (1046.5 Hz) and octave (2093 Hz) active at 8 kHz.
+        let mut both_ok = ConcertGrandSynth::new(sr).expect("valid sample rate");
+        both_ok.set_sustain_pedal(true);
+        both_ok.sympathetic_energy[idx_84] = 1.0;
+        both_ok.render_block(&mut buf);
+        let f84 = midi_to_hz(84.0);
+        let mag_fund_84 = hann_dft_mag(&buf, sr, f84);
+        let mag_oct_84 = hann_dft_mag(&buf, sr, 2.0 * f84);
+        assert!(
+            mag_fund_84 > 0.005 && mag_oct_84 > mag_fund_84 * 0.3,
+            "expected both fundamental and octave for MIDI 84 at 8 kHz: fund={mag_fund_84}, oct={mag_oct_84}"
+        );
+
+        // At 44.1 kHz, MIDI 108 retains both fundamental and octave oscillators.
+        let hi_sr = ConcertGrandSynth::new(44100.0).expect("valid sample rate");
+        assert!(hi_sr.symp_phase_incs[idx_108] > 0.0 && hi_sr.symp_oct_enabled[idx_108]);
     }
 }

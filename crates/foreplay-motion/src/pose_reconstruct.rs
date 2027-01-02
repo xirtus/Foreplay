@@ -116,7 +116,7 @@ fn validate_inputs(keys: &[SparseKeyPose], cfg: &ReconstructConfig) -> Result<()
 
 fn compute_clamped_tangents(
     keys: &[SparseKeyPose],
-    get_pos: impl Fn(&SparseKeyPose) -> Vec3,
+    get_pos: impl Fn(usize) -> Vec3,
 ) -> Vec<Vec3> {
     let n = keys.len();
     let mut tangents = vec![Vec3::ZERO; n];
@@ -128,7 +128,7 @@ fn compute_clamped_tangents(
         let mut slopes = vec![0.0_f32; n - 1];
         for i in 0..(n - 1) {
             let dt = keys[i + 1].time_s - keys[i].time_s;
-            slopes[i] = (get_pos(&keys[i + 1])[axis] - get_pos(&keys[i])[axis]) / dt;
+            slopes[i] = (get_pos(i + 1)[axis] - get_pos(i)[axis]) / dt;
         }
 
         let mut m = vec![0.0_f32; n];
@@ -207,6 +207,45 @@ fn sample_span_flag(b0: bool, b1: bool, u: f32) -> bool {
     } else {
         false
     }
+}
+
+fn anchor_foot_positions(keys: &[SparseKeyPose], floor_y: f32, is_left: bool) -> Vec<Vec3> {
+    let mut positions: Vec<Vec3> = keys
+        .iter()
+        .map(|k| if is_left { k.left_foot } else { k.right_foot })
+        .collect();
+    let mut i = 0;
+    while i < keys.len() {
+        let in_contact = if is_left {
+            keys[i].left_contact
+        } else {
+            keys[i].right_contact
+        };
+        if !in_contact {
+            i += 1;
+            continue;
+        }
+        let start = i;
+        while i + 1 < keys.len() {
+            let next_contact = if is_left {
+                keys[i + 1].left_contact
+            } else {
+                keys[i + 1].right_contact
+            };
+            if !next_contact {
+                break;
+            }
+            i += 1;
+        }
+        let end = i;
+        let raw_anchor = positions[start];
+        let anchor = Vec3::new(raw_anchor.x, raw_anchor.y.max(floor_y), raw_anchor.z);
+        for pos in &mut positions[start..=end] {
+            *pos = anchor;
+        }
+        i = end + 1;
+    }
+    positions
 }
 
 fn lock_foot_spans(frames: &mut [AuditFrame], floor_y: f32, is_left: bool) {
@@ -311,9 +350,21 @@ pub fn reconstruct_motion(
     }
     let n_intervals = steps_f64 as usize;
 
-    let tangents_root = compute_clamped_tangents(keys, |k| k.root_pos);
-    let tangents_left = compute_clamped_tangents(keys, |k| k.left_foot);
-    let tangents_right = compute_clamped_tangents(keys, |k| k.right_foot);
+    let (left_positions, right_positions) = if cfg.lock_planted_feet {
+        (
+            anchor_foot_positions(keys, cfg.floor_y, true),
+            anchor_foot_positions(keys, cfg.floor_y, false),
+        )
+    } else {
+        (
+            keys.iter().map(|k| k.left_foot).collect(),
+            keys.iter().map(|k| k.right_foot).collect(),
+        )
+    };
+
+    let tangents_root = compute_clamped_tangents(keys, |i| keys[i].root_pos);
+    let tangents_left = compute_clamped_tangents(keys, |i| left_positions[i]);
+    let tangents_right = compute_clamped_tangents(keys, |i| right_positions[i]);
 
     let mut frames = Vec::with_capacity(n_intervals + 1);
     for i in 0..=n_intervals {
@@ -346,17 +397,17 @@ pub fn reconstruct_motion(
             u,
         );
         let left_foot_pos = eval_hermite(
-            k0.left_foot,
+            left_positions[seg],
             tangents_left[seg],
-            k1.left_foot,
+            left_positions[seg + 1],
             tangents_left[seg + 1],
             dt,
             u,
         );
         let right_foot_pos = eval_hermite(
-            k0.right_foot,
+            right_positions[seg],
             tangents_right[seg],
-            k1.right_foot,
+            right_positions[seg + 1],
             tangents_right[seg + 1],
             dt,
             u,
@@ -730,6 +781,93 @@ mod tests {
             mid.angle_between(expected_mid) < 1e-3,
             "expected midpoint ~0.1 rad yaw, angle err = {}",
             mid.angle_between(expected_mid)
+        );
+    }
+
+    #[test]
+    fn releasing_locked_drifting_foot_preserves_swing_continuity() {
+        let keys = [
+            SparseKeyPose {
+                time_s: 0.0,
+                root_pos: Vec3::new(0.0, 0.9, 0.0),
+                left_foot: Vec3::new(0.0, 0.0, 0.0),
+                right_foot: Vec3::new(0.0, 0.0, 0.2),
+                left_contact: true,
+                right_contact: false,
+                airborne: false,
+                head_rot: Quat::IDENTITY,
+            },
+            SparseKeyPose {
+                time_s: 1.0,
+                root_pos: Vec3::new(0.0, 0.9, 0.0),
+                left_foot: Vec3::new(0.1, 0.0, 0.0),
+                right_foot: Vec3::new(0.1, 0.0, 0.2),
+                left_contact: true,
+                right_contact: true,
+                airborne: false,
+                head_rot: Quat::IDENTITY,
+            },
+            SparseKeyPose {
+                time_s: 2.0,
+                root_pos: Vec3::new(0.0, 0.9, 0.0),
+                left_foot: Vec3::new(0.2, 0.0, 0.0),
+                right_foot: Vec3::new(0.2, 0.0, 0.2),
+                left_contact: false,
+                right_contact: true,
+                airborne: false,
+                head_rot: Quat::IDENTITY,
+            },
+        ];
+
+        let (frames, report) = reconstruct_and_audit(
+            &keys,
+            &[],
+            &ReconstructConfig::default(),
+            &AuditConfig::default(),
+        )
+        .expect("drifting release reconstruction should succeed");
+
+        assert!(report.passed, "audit failed: {:?}", report.issues);
+        assert!(report.max_foot_skate_mps <= 1e-6);
+
+        let toe_off = frames
+            .iter()
+            .position(|f| (f.time_s - 1.0).abs() < 1e-4)
+            .expect("frame at t = 1.0s");
+        assert!(frames[toe_off].left_contact);
+        assert!(!frames[toe_off + 1].left_contact);
+        assert_eq!(frames[toe_off].left_foot_pos.x, 0.0);
+
+        let toe_off_step =
+            (frames[toe_off + 1].left_foot_pos.x - frames[toe_off].left_foot_pos.x).abs();
+        assert!(
+            toe_off_step < 0.005,
+            "left foot teleported at toe-off: step = {toe_off_step} m"
+        );
+        assert!(
+            (frames.last().expect("last frame").left_foot_pos.x - 0.2).abs() < 1e-5,
+            "left foot should still reach final swing key"
+        );
+
+        let max_left_step = frames
+            .windows(2)
+            .map(|w| (w[1].left_foot_pos - w[0].left_foot_pos).length())
+            .fold(0.0_f32, f32::max);
+        assert!(
+            max_left_step < 0.01,
+            "expected smooth left swing without jumps, max step = {max_left_step} m"
+        );
+
+        // Right foot enters contact at t = 1.0s and stays anchored at x = 0.1 without jumping.
+        assert_eq!(frames[toe_off].right_foot_pos.x, 0.1);
+        assert_eq!(frames.last().expect("last frame").right_foot_pos.x, 0.1);
+        let max_right_step = frames
+            .windows(2)
+            .map(|w| (w[1].right_foot_pos - w[0].right_foot_pos).length())
+            .fold(0.0_f32, f32::max);
+        assert!(
+            max_right_step < 0.01,
+            "expected smooth right approach without jumps, max step = {max_right_step} m"
         );
     }
 }
