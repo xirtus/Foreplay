@@ -832,6 +832,57 @@ fn compute_gradient(gram: &[f64], rhs: &[f64], x: &[f64], grad: &mut [f64]) {
     }
 }
 
+#[inline]
+fn active_dual_violation(
+    gram: &[f64],
+    n: usize,
+    i: usize,
+    grad_i: f64,
+    lb_i: f64,
+    ub_i: f64,
+    state_i: BoundState,
+) -> Option<f64> {
+    let diag = gram[i * n + i];
+    if !diag.is_finite() || diag <= 0.0 {
+        return None;
+    }
+    let scaled_g = grad_i / diag;
+    let violation = match state_i {
+        BoundState::Free => scaled_g.abs(),
+        BoundState::Lower if lb_i < ub_i => (-scaled_g).max(0.0),
+        BoundState::Upper if lb_i < ub_i => scaled_g.max(0.0),
+        BoundState::Lower | BoundState::Upper => 0.0,
+    };
+    Some(violation)
+}
+
+fn worst_active_dual_violation(
+    gram: &[f64],
+    grad: &[f64],
+    lb: &[f64],
+    ub: &[f64],
+    state: &[BoundState],
+) -> FitResult<(f64, Option<usize>)> {
+    let n = grad.len();
+    let mut best_violation = 0.0_f64;
+    let mut release_idx = None;
+    for i in 0..n {
+        if state[i] == BoundState::Free || lb[i] == ub[i] {
+            continue;
+        }
+        if !grad[i].is_finite() {
+            return Err("Landmark solver encountered a nonfinite gradient".into());
+        }
+        let violation = active_dual_violation(gram, n, i, grad[i], lb[i], ub[i], state[i])
+            .ok_or("Landmark Hessian diagonal is singular or nonfinite")?;
+        if violation > best_violation {
+            best_violation = violation;
+            release_idx = Some(i);
+        }
+    }
+    Ok((best_violation, release_idx))
+}
+
 fn is_kkt_optimal(
     gram: &[f64],
     x: &[f64],
@@ -848,24 +899,12 @@ fn is_kkt_optimal(
         if x[i] < lb[i] - KKT_PRIMAL_TOL || x[i] > ub[i] + KKT_PRIMAL_TOL {
             return false;
         }
-        let diag = gram[i * n + i].max(1.0);
-        let scaled_g = grad[i] / diag;
-        match state[i] {
-            BoundState::Free => {
-                if scaled_g.abs() > KKT_DUAL_TOL {
-                    return false;
-                }
-            }
-            BoundState::Lower => {
-                if lb[i] < ub[i] && scaled_g < -KKT_DUAL_TOL {
-                    return false;
-                }
-            }
-            BoundState::Upper => {
-                if lb[i] < ub[i] && scaled_g > KKT_DUAL_TOL {
-                    return false;
-                }
-            }
+        let Some(violation) = active_dual_violation(gram, n, i, grad[i], lb[i], ub[i], state[i])
+        else {
+            return false;
+        };
+        if violation > KKT_DUAL_TOL {
+            return false;
         }
     }
     true
@@ -1095,23 +1134,8 @@ fn solve_box_qp(
 
         // Exact free-subspace optimum reached: test dual multipliers on active bounds.
         compute_gradient(gram, rhs, &x, &mut grad);
-        let mut best_violation = 0.0_f64;
-        let mut release_idx = None;
-        for i in 0..n {
-            if lb[i] == ub[i] {
-                continue;
-            }
-            let diag = gram[i * n + i].max(1.0);
-            let violation = match state[i] {
-                BoundState::Lower => -grad[i] / diag,
-                BoundState::Upper => grad[i] / diag,
-                BoundState::Free => 0.0,
-            };
-            if violation > best_violation {
-                best_violation = violation;
-                release_idx = Some(i);
-            }
-        }
+        let (best_violation, release_idx) =
+            worst_active_dual_violation(gram, &grad, lb, ub, &state)?;
         if best_violation <= KKT_DUAL_TOL {
             return Ok(x);
         }
@@ -1664,6 +1688,84 @@ mod tests {
         // Direct singular Hessian guard in solve_box_qp.
         let zero_h = vec![0.0; 4];
         assert!(solve_box_qp(&zero_h, &[1.0, 1.0], &[-1.0, -1.0], &[1.0, 1.0], None).is_err());
+    }
+
+    #[test]
+    fn solve_step_and_kkt_checks_are_scale_invariant_for_small_hessians() {
+        let scale = 1e-11_f64;
+        let sqrt_s = scale.sqrt();
+        let sqrt_075 = 0.75_f64.sqrt();
+        // Orthographic sample whose Jacobian J = sqrt(scale) * [[1, 0.5], [0, sqrt(0.75)]]
+        // produces H = scale * [[1, 0.5], [0.5, 1]] and rhs = scale * [2, 0].
+        // Unconstrained optimum is [8/3, -4/3]; box-constrained optimum on [-0.5, 0.5]^2
+        // is [0.5, -0.25].
+        let cam = Camera::Orthographic {
+            projection: [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0]],
+            offset: [0.0, 0.0],
+        };
+        let samples = vec![Sample {
+            view: "front",
+            name: "scaled".into(),
+            vertex: 0,
+            holdout: false,
+            observed: [2.0 * sqrt_s, -sqrt_s / sqrt_075],
+            camera: cam,
+            position: [0.0, 0.0, 0.0],
+            offsets: vec![[sqrt_s, 0.0, 0.0], [0.5 * sqrt_s, sqrt_075 * sqrt_s, 0.0]],
+        }];
+        let bounds = [[-0.5, 0.5], [-0.5, 0.5]];
+        let weights = [0.0, 0.0];
+
+        let sol_small = solve_step(&samples, &weights, &bounds, 0.0).unwrap();
+        assert!(
+            (sol_small[0] - 0.5).abs() < 1e-11 && (sol_small[1] + 0.25).abs() < 1e-11,
+            "expected [0.5, -0.25] for small Hessian, got {sol_small:?}"
+        );
+
+        let h_unit = [1.0, 0.5, 0.5, 1.0];
+        let rhs_unit = [2.0, 0.0];
+        let h_small = h_unit.map(|v| v * scale);
+        let rhs_small = rhs_unit.map(|v| v * scale);
+        let lb = [-0.5, -0.5];
+        let ub = [0.5, 0.5];
+
+        let qp_unit = solve_box_qp(&h_unit, &rhs_unit, &lb, &ub, None).unwrap();
+        let qp_small = solve_box_qp(&h_small, &rhs_small, &lb, &ub, None).unwrap();
+        for (a, b) in qp_small.iter().zip(&qp_unit) {
+            assert!((a - b).abs() < 1e-12, "scale drift: small={a} vs unit={b}");
+        }
+
+        // Wrong active-bound point [0.5, -0.5] must be rejected by both KKT optimality
+        // and the active-set fallback dual-multiplier check at small scale.
+        let wrong_x = [0.5, -0.5];
+        let mut grad_small = [0.0; 2];
+        compute_gradient(&h_small, &rhs_small, &wrong_x, &mut grad_small);
+        let wrong_state = [BoundState::Upper, BoundState::Lower];
+        assert!(
+            !is_kkt_optimal(&h_small, &wrong_x, &grad_small, &lb, &ub, &wrong_state),
+            "is_kkt_optimal must reject [0.5, -0.5] on scaled Hessian"
+        );
+        let (violation, release_idx) =
+            worst_active_dual_violation(&h_small, &grad_small, &lb, &ub, &wrong_state).unwrap();
+        assert_eq!(release_idx, Some(1));
+        assert!(
+            (violation - 0.25).abs() < 1e-12,
+            "expected scale-invariant violation 0.25, got {violation:e}"
+        );
+
+        // Large-scale invariance check and nonpositive diagonal rejection.
+        let big = 1e8_f64;
+        let h_big = h_unit.map(|v| v * big);
+        let rhs_big = rhs_unit.map(|v| v * big);
+        let qp_big = solve_box_qp(&h_big, &rhs_big, &lb, &ub, None).unwrap();
+        for (a, b) in qp_big.iter().zip(&qp_unit) {
+            assert!((a - b).abs() < 1e-12, "scale drift: big={a} vs unit={b}");
+        }
+        let zero_diag = [1.0, 0.5, 0.5, 0.0];
+        assert!(!is_kkt_optimal(&zero_diag, &wrong_x, &grad_small, &lb, &ub, &wrong_state));
+        assert!(
+            worst_active_dual_violation(&zero_diag, &grad_small, &lb, &ub, &wrong_state).is_err()
+        );
     }
 
     #[test]
