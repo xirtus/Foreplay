@@ -419,6 +419,221 @@ class RealVideoScorecardTests(unittest.TestCase):
         res_bad = self._run_cli("--frames", str(pfm), "--diffuse-white-nits", "0")
         self.assertEqual(res_bad.returncode, 2)
 
+    def test_psnr_ssim_identical_vs_degraded_and_hdr(self) -> None:
+        base = np.zeros((32, 32, 3), dtype=np.uint8)
+        base[:, :16] = [40, 70, 120]
+        base[:, 16:] = [220, 210, 195]
+        ref = _save_png(self.tmp / "iq_ref.png", base)
+        same = _save_png(self.tmp / "iq_same.png", base)
+        rep_same = rvs.evaluate_scorecard(seq_paths=[same], ref_path=ref)
+        iq_same = rep_same["metrics"]["image_quality"]
+        self.assertEqual(iq_same["status"], "OK")
+        self.assertEqual(iq_same["mode"], "ref")
+        self.assertTrue(np.isinf(iq_same["psnr_db"]))
+        self.assertAlmostEqual(iq_same["ssim"], 1.0, places=5)
+
+        noisy = base.astype(np.int16)
+        noisy[::2, ::2] += 25
+        noisy[1::2, 1::2] -= 25
+        deg = _save_png(self.tmp / "iq_deg.png", np.clip(noisy, 0, 255).astype(np.uint8))
+        rep_deg = rvs.evaluate_scorecard(seq_paths=[deg], ref_path=ref)
+        iq_deg = rep_deg["metrics"]["image_quality"]
+        self.assertLess(iq_deg["psnr_db"], 30.0)
+        self.assertGreater(iq_deg["psnr_db"], 10.0)
+        self.assertLess(iq_deg["ssim"], 0.99)
+        self.assertGreater(iq_deg["ssim"], 0.2)
+
+        hdr_ref = np.full((24, 24, 3), 0.6, dtype=np.float32)
+        hdr_ref[12, 12] = [6.0, 5.5, 5.0]
+        hdr_cur = hdr_ref.copy()
+        hdr_cur[4:8, 4:8] = 0.65
+        p_ref = _save_pfm(self.tmp / "iq_hdr_ref.pfm", hdr_ref)
+        p_cur = _save_pfm(self.tmp / "iq_hdr_cur.pfm", hdr_cur)
+        rep_hdr = rvs.evaluate_scorecard(seq_paths=[p_cur], ref_path=p_ref)
+        iq_hdr = rep_hdr["metrics"]["image_quality"]
+        self.assertEqual(iq_hdr["status"], "OK")
+        self.assertTrue(np.isfinite(iq_hdr["psnr_db"]))
+        self.assertGreater(iq_hdr["psnr_db"], 35.0)
+        self.assertGreater(iq_hdr["ssim"], 0.95)
+
+    def test_oracle_compare_pass_full_9_metrics_and_report_md(self) -> None:
+        # Build a clean 2-frame linear HDR sequence with cobalt shadow, sunlit snow,
+        # super-white sun glint (800 nits = +3.0 EV @ 100-nit diffuse white), and locked UI.
+        frame = np.zeros((32, 32, 3), dtype=np.float32)
+        frame[:16, :] = [0.15, 0.24, 0.42]  # cobalt shadow B/R = 2.8
+        frame[16:, :] = [0.92, 0.88, 0.82]  # warm sunlit snow B/R = 0.89
+        frame[24, 24] = [8.0, 7.6, 7.0]     # 800-nit glint
+        frame[0:6, 0:6] = [0.25, 0.75, 0.875]  # locked UI region
+        ref = _save_pfm(self.tmp / "or_ref.pfm", frame)
+        f0 = _save_pfm(self.tmp / "or_f0.pfm", frame)
+        f1 = _save_pfm(self.tmp / "or_f1.pfm", frame)
+        mask_arr = np.zeros((32, 32), dtype=np.uint8)
+        mask_arr[0:6, 0:6] = 255
+        mask = _save_png(self.tmp / "or_mask.png", mask_arr)
+
+        timings = self.tmp / "or_timings.json"
+        timings.write_text(
+            json.dumps({"gpu_ms": [6.8, 7.0, 7.2, 7.4], "vram_mib": 78.77}),
+            encoding="utf-8",
+        )
+        oracle = self.tmp / "x17_ue58_oracle.json"
+        oracle.write_text(
+            json.dumps(
+                {
+                    "label": "x17 RTX 3070 / UE 5.8 Lumen+DLSS",
+                    "hardware": "RTX 3070 Laptop 8GB",
+                    "gpu_ms_p50": 14.2,
+                    "gpu_ms_p99": 18.9,
+                    "vram_mib": 1420.0,
+                    "psnr_db": 34.5,
+                    "ssim": 0.945,
+                    "halo_score": 0.035,
+                    "flicker_rms": 0.018,
+                    "ui_drift_lsb": 0.0,
+                    "hdr_pq_headroom_stops": 2.4,
+                }
+            ),
+            encoding="utf-8",
+        )
+        json_out = self.tmp / "out" / "oracle_report.json"
+        report_md = self.tmp / "out" / "oracle_bench.md"
+
+        res = self._run_cli(
+            "--frames", str(f0), str(f1),
+            "--ref", str(ref),
+            "--ui-mask", str(mask),
+            "--timings-json", str(timings),
+            "--compare-oracle", str(oracle),
+            "--json-out", str(json_out),
+            "--report-md", str(report_md),
+            "--enforce-gates",
+        )
+        self.assertEqual(res.returncode, 0, msg=res.stderr + "\n" + res.stdout)
+        data = json.loads(json_out.read_text(encoding="utf-8"))
+        self.assertTrue(data["passed"])
+        oc = data["oracle_comparison"]
+        self.assertEqual(oc["verdict"], "PASS")
+        self.assertTrue(oc["passed"])
+        self.assertEqual(oc["compared_metrics"], 9)
+        self.assertEqual(oc["passed_metrics"], 9)
+        self.assertEqual(oc["failed_metrics"], [])
+
+        rows = {r["metric"]: r for r in oc["rows"]}
+        self.assertAlmostEqual(rows["frame_time_p50_ms"]["ratio"], 14.2 / 7.1, places=2)
+        self.assertAlmostEqual(rows["vram_mib"]["ratio"], 1420.0 / 78.77, places=2)
+        self.assertEqual(rows["ui_drift_lsb"]["status"], "PASS")
+        self.assertEqual(rows["hdr_pq_headroom_stops"]["status"], "PASS")
+
+        md = report_md.read_text(encoding="utf-8")
+        self.assertIn("## Oracle Comparison: Foreplay vs x17 RTX 3070 / UE 5.8 Lumen+DLSS", md)
+        self.assertIn("| Metric | Goal | Foreplay | Oracle | Delta / Speedup | Verdict |", md)
+        self.assertIn("Gate 10 HDR PQ Headroom (EV)", md)
+        self.assertIn("faster", md)
+        self.assertIn("less", md)
+        self.assertIn("**Oracle Verdict:** PASS (9/9 metrics)", md)
+
+    def test_oracle_compare_fail_and_tolerances(self) -> None:
+        fp_json = self.tmp / "fp_slow.json"
+        fp_json.write_text(
+            json.dumps(
+                {
+                    "gpu_ms_p50": 15.0,
+                    "gpu_ms_p99": 21.0,
+                    "vram_mib": 600.0,
+                    "psnr_db": 31.0,
+                    "ssim": 0.910,
+                    "halo_score": 0.050,
+                    "flicker_rms": 0.025,
+                    "ui_drift_lsb": 1.0,
+                    "hdr_pq_headroom_stops": 1.8,
+                }
+            ),
+            encoding="utf-8",
+        )
+        oracle = self.tmp / "oracle_strict.json"
+        oracle.write_text(
+            json.dumps(
+                {
+                    "label": "UE 5.8 Reference",
+                    "gpu_ms_p50": 14.0,
+                    "gpu_ms_p99": 18.0,
+                    "vram_mib": 500.0,
+                    "psnr_db": 34.0,
+                    "ssim": 0.940,
+                    "halo_score": 0.030,
+                    "flicker_rms": 0.015,
+                    "ui_drift_lsb": 0.0,
+                    "hdr_pq_headroom_stops": 2.4,
+                }
+            ),
+            encoding="utf-8",
+        )
+        md_fail = self.tmp / "fail.md"
+        res_fail = self._run_cli(
+            "--foreplay-json", str(fp_json),
+            "--compare-oracle", str(oracle),
+            "--report-md", str(md_fail),
+            "--enforce-gates",
+        )
+        self.assertEqual(res_fail.returncode, 1)
+        md_text = md_fail.read_text(encoding="utf-8")
+        self.assertIn("**Oracle Verdict:** FAIL", md_text)
+        self.assertIn("frame_time_p50_ms", md_text)
+        self.assertIn("ui_drift_lsb", md_text)
+
+        # With explicit tolerances covering the small p50 margin, p50 passes deterministically.
+        oracle_tol = self.tmp / "oracle_tol.json"
+        oracle_tol.write_text(
+            json.dumps(
+                {
+                    "label": "UE 5.8 Tolerance",
+                    "gpu_ms_p50": 14.0,
+                    "tolerances": {"frame_time_p50_ms": 1.5},
+                }
+            ),
+            encoding="utf-8",
+        )
+        res_tol = self._run_cli(
+            "--foreplay-json", str(fp_json),
+            "--compare-oracle", str(oracle_tol),
+            "--enforce-gates",
+        )
+        self.assertEqual(res_tol.returncode, 0, msg=res_tol.stderr + "\n" + res_tol.stdout)
+
+    def test_oracle_compare_inconclusive_and_input_validation(self) -> None:
+        fp_json = self.tmp / "fp_min.json"
+        fp_json.write_text(json.dumps({"gpu_ms_p50": 8.0}), encoding="utf-8")
+        empty_oracle = self.tmp / "oracle_empty.json"
+        empty_oracle.write_text(json.dumps({"label": "Empty Oracle"}), encoding="utf-8")
+        json_out = self.tmp / "inconc.json"
+
+        res_inc = self._run_cli(
+            "--foreplay-json", str(fp_json),
+            "--compare-oracle", str(empty_oracle),
+            "--json-out", str(json_out),
+            "--enforce-gates",
+        )
+        self.assertEqual(res_inc.returncode, 1)
+        data = json.loads(json_out.read_text(encoding="utf-8"))
+        self.assertEqual(data["oracle_comparison"]["verdict"], "INCONCLUSIVE")
+        self.assertFalse(data["oracle_comparison"]["passed"])
+
+        # Negative --vram-mib and non-finite oracle values are rejected with exit code 2.
+        res_neg_vram = self._run_cli(
+            "--foreplay-json", str(fp_json),
+            "--compare-oracle", str(empty_oracle),
+            "--vram-mib", "-5",
+        )
+        self.assertEqual(res_neg_vram.returncode, 2)
+
+        bad_oracle = self.tmp / "oracle_nan.json"
+        bad_oracle.write_text('{"label": "Bad", "gpu_ms_p50": NaN}', encoding="utf-8")
+        res_nan = self._run_cli(
+            "--foreplay-json", str(fp_json),
+            "--compare-oracle", str(bad_oracle),
+        )
+        self.assertEqual(res_nan.returncode, 2)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
-"""Unified real-video quality & performance scorecard CLI.
+"""Unified real-video quality, performance & oracle comparison scorecard CLI.
 
-Measures 9 real-video gates on any capture pair (--before, --after) or frame
-sequence (--seq-dir / --frames ...), with optional --ref, --ui-mask, and
---timings-json inputs.
+Measures 10 real-video gates on any capture pair (--before, --after) or frame
+sequence (--seq-dir / --frames ...), with optional --ref, --ui-mask,
+--timings-json, --compare-oracle, and --report-md inputs.
 
 Dependencies: Python stdlib, numpy, Pillow (PIL). OpenEXR/imageio/cv2 are
 optional and used only when reading .exr files.
@@ -56,6 +56,18 @@ DEFAULT_THRESHOLDS: dict[str, Any] = {
     "min_hdr_peak_nits": 150.0,
     "max_hdr_peak_nits": PQ_PEAK_NITS,
 }
+
+ORACLE_METRIC_SPECS: tuple[tuple[str, str, str, str], ...] = (
+    ("frame_time_p50_ms", "Frame Time p50 (ms)", "lower", "ms"),
+    ("frame_time_p99_ms", "Frame Time p99 (ms)", "lower", "ms"),
+    ("vram_mib", "VRAM (MiB)", "lower", "MiB"),
+    ("psnr_db", "PSNR (dB)", "higher", "dB"),
+    ("ssim", "SSIM", "higher", ""),
+    ("halo_score", "Halo Score", "lower", ""),
+    ("flicker_rms", "Flicker RMS", "lower", ""),
+    ("ui_drift_lsb", "Locked-UI Drift (LSB)", "lower", "LSB"),
+    ("hdr_pq_headroom_stops", "Gate 10 HDR PQ Headroom (EV)", "higher", "EV"),
+)
 
 
 @dataclass(frozen=True)
@@ -885,10 +897,12 @@ def compute_gpu_timings(timings_json: Path | None) -> dict[str, Any]:
     data = json.loads(timings_json.read_text(encoding="utf-8"))
     values: list[float] = []
     scale = 1.0
+    vram_mib: float | None = None
 
     if isinstance(data, list):
         raw_list = data
     elif isinstance(data, dict):
+        vram_mib = _extract_vram_mib(data)
         for key, key_scale in (
             ("gpu_ms", 1.0),
             ("frame_ms", 1.0),
@@ -939,7 +953,7 @@ def compute_gpu_timings(timings_json: Path | None) -> dict[str, Any]:
     p95 = float(np.percentile(arr, 95))
     p99 = float(np.percentile(arr, 99))
     mean = float(np.mean(arr))
-    return {
+    res: dict[str, Any] = {
         "status": "OK",
         "samples": int(arr.size),
         "non_finite_or_negative": bad_count,
@@ -952,6 +966,364 @@ def compute_gpu_timings(timings_json: Path | None) -> dict[str, Any]:
         "fps_p99": (1000.0 / p99) if p99 > 0.0 else float("inf"),
         "budget_ms": BUDGET_60FPS_MS,
         "over_budget_frac": float(np.mean(arr > BUDGET_60FPS_MS)),
+    }
+    if vram_mib is not None:
+        res["vram_mib"] = vram_mib
+    return res
+
+
+def _pair_psnr_ssim(target: LoadedFrame, ref: LoadedFrame) -> tuple[float, float]:
+    t_rgb = target.rgb.astype(np.float64, copy=False)
+    r_rgb = ref.rgb.astype(np.float64, copy=False)
+    data_range = max(1.0, float(np.max(r_rgb)) - float(np.min(r_rgb))) if (target.is_float or ref.is_float) else 1.0
+    mse = float(np.mean((t_rgb - r_rgb) ** 2))
+    psnr = float("inf") if mse <= 0.0 else float(10.0 * math.log10((data_range * data_range) / mse))
+
+    t_l = _luminance(target.rgb).astype(np.float32, copy=False)
+    r_l = _luminance(ref.rgb).astype(np.float32, copy=False)
+    h, w = t_l.shape
+    c1 = (0.01 * data_range) ** 2
+    c2 = (0.03 * data_range) ** 2
+    if h >= 7 and w >= 7:
+        radius = min(5, max(1, min(h, w) // 4))
+        mu_x = _box_mean_2d(t_l, radius).astype(np.float64)
+        mu_y = _box_mean_2d(r_l, radius).astype(np.float64)
+        mu_x2 = mu_x * mu_x
+        mu_y2 = mu_y * mu_y
+        mu_xy = mu_x * mu_y
+        sig_x2 = np.maximum(0.0, _box_mean_2d((t_l * t_l).astype(np.float32), radius).astype(np.float64) - mu_x2)
+        sig_y2 = np.maximum(0.0, _box_mean_2d((r_l * r_l).astype(np.float32), radius).astype(np.float64) - mu_y2)
+        sig_xy = _box_mean_2d((t_l * r_l).astype(np.float32), radius).astype(np.float64) - mu_xy
+        num = (2.0 * mu_xy + c1) * (2.0 * sig_xy + c2)
+        den = (mu_x2 + mu_y2 + c1) * (sig_x2 + sig_y2 + c2)
+        ssim = float(np.mean(num / np.maximum(den, 1e-12)))
+    else:
+        mu_x = float(np.mean(t_l))
+        mu_y = float(np.mean(r_l))
+        sig_x2 = float(np.var(t_l))
+        sig_y2 = float(np.var(r_l))
+        sig_xy = float(np.mean((t_l - mu_x) * (r_l - mu_y)))
+        num = (2.0 * mu_x * mu_y + c1) * (2.0 * sig_xy + c2)
+        den = (mu_x * mu_x + mu_y * mu_y + c1) * (sig_x2 + sig_y2 + c2)
+        ssim = float(num / max(den, 1e-12))
+    return psnr, float(max(-1.0, min(1.0, ssim)))
+
+
+def compute_psnr_ssim(
+    target_frames: Sequence[LoadedFrame],
+    ref_frame: LoadedFrame | None = None,
+    before_frames: Sequence[LoadedFrame] | None = None,
+) -> dict[str, Any]:
+    pairs: list[tuple[LoadedFrame, LoadedFrame]] = []
+    mode = "na"
+    if ref_frame is not None:
+        pairs = [(f, ref_frame) for f in target_frames]
+        mode = "ref"
+    elif before_frames and len(before_frames) == len(target_frames):
+        pairs = list(zip(target_frames, before_frames))
+        mode = "vs_before"
+    if not pairs:
+        return {"status": "SKIP", "mode": mode, "psnr_db": None, "ssim": None}
+
+    psnr_vals: list[float] = []
+    ssim_vals: list[float] = []
+    for target, ref in pairs:
+        p, s = _pair_psnr_ssim(target, ref)
+        psnr_vals.append(p)
+        ssim_vals.append(s)
+
+    if any(math.isinf(v) for v in psnr_vals) and all(math.isinf(v) for v in psnr_vals):
+        mean_psnr = float("inf")
+    else:
+        finite = [v for v in psnr_vals if math.isfinite(v)]
+        mean_psnr = float(np.mean(finite)) if finite else float("inf")
+    return {
+        "status": "OK",
+        "mode": mode,
+        "psnr_db": mean_psnr,
+        "ssim": float(np.mean(ssim_vals)),
+    }
+
+
+def _finite_number(val: Any, name: str) -> float | None:
+    if val is None:
+        return None
+    if isinstance(val, bool) or not isinstance(val, (int, float)):
+        raise ValueError(f"Expected numeric value for '{name}', got {val!r}")
+    f = float(val)
+    if not math.isfinite(f):
+        raise ValueError(f"Non-finite value for '{name}': {val!r}")
+    return f
+
+
+def _extract_vram_mib(data: Mapping[str, Any]) -> float | None:
+    for key in ("vram_mib", "chain_vram_mib", "resident_vram_mib", "gpu_vram_mib"):
+        if key in data and data[key] is not None:
+            return _finite_number(data[key], key)
+    if "vram_bytes" in data and data["vram_bytes"] is not None:
+        b = _finite_number(data["vram_bytes"], "vram_bytes")
+        return None if b is None else b / (1024.0 * 1024.0)
+    return None
+
+
+def _extract_oracle_metrics(data: Mapping[str, Any]) -> dict[str, float | None]:
+    """Normalize flat benchmark JSON, carve_live scorecard JSON, or scorecard report JSON."""
+    metrics_obj = data.get("metrics") if isinstance(data.get("metrics"), Mapping) else {}
+    gpu_obj = metrics_obj.get("gpu_ms") if isinstance(metrics_obj.get("gpu_ms"), Mapping) else {}
+    iq_obj = (
+        metrics_obj.get("image_quality")
+        if isinstance(metrics_obj.get("image_quality"), Mapping)
+        else {}
+    )
+    halo_obj = metrics_obj.get("halo") if isinstance(metrics_obj.get("halo"), Mapping) else {}
+    fl_obj = metrics_obj.get("flicker") if isinstance(metrics_obj.get("flicker"), Mapping) else {}
+    ui_obj = metrics_obj.get("ui_drift") if isinstance(metrics_obj.get("ui_drift"), Mapping) else {}
+    hdr_obj = (
+        metrics_obj.get("hdr_headroom")
+        if isinstance(metrics_obj.get("hdr_headroom"), Mapping)
+        else {}
+    )
+
+    def _first(
+        candidates: Sequence[tuple[str, Any]], *, allow_pos_inf: bool = False
+    ) -> float | None:
+        for name, val in candidates:
+            if val is not None:
+                if allow_pos_inf and (
+                    val == "Infinity"
+                    or (isinstance(val, (int, float)) and not isinstance(val, bool) and math.isinf(val) and val > 0)
+                ):
+                    return float("inf")
+                return _finite_number(val, name)
+        return None
+
+    gpu_ok = gpu_obj.get("status") == "OK"
+    iq_ok = iq_obj.get("status") == "OK"
+    ui_ok = ui_obj.get("status") == "OK"
+    hdr_ok = hdr_obj.get("status") == "OK"
+
+    vram_mib = _extract_vram_mib(data)
+    if vram_mib is None and isinstance(gpu_obj, Mapping):
+        vram_mib = _extract_vram_mib(gpu_obj)
+
+    p50_ms = _first([
+        ("frame_time_p50_ms", data.get("frame_time_p50_ms")),
+        ("gpu_ms_p50", data.get("gpu_ms_p50")),
+        ("p50_ms", data.get("p50_ms")),
+        ("metrics.gpu_ms.p50_ms", gpu_obj.get("p50_ms") if gpu_ok else None),
+    ])
+    p99_ms = _first([
+        ("frame_time_p99_ms", data.get("frame_time_p99_ms")),
+        ("gpu_ms_p99", data.get("gpu_ms_p99")),
+        ("p99_ms", data.get("p99_ms")),
+        ("metrics.gpu_ms.p99_ms", gpu_obj.get("p99_ms") if gpu_ok else None),
+    ])
+    psnr_db = _first(
+        [
+            ("psnr_db", data.get("psnr_db")),
+            ("psnr", data.get("psnr")),
+            ("metrics.image_quality.psnr_db", iq_obj.get("psnr_db") if iq_ok else None),
+        ],
+        allow_pos_inf=True,
+    )
+    ssim = _first([
+        ("ssim", data.get("ssim")),
+        ("metrics.image_quality.ssim", iq_obj.get("ssim") if iq_ok else None),
+    ])
+    halo_score = _first([
+        ("halo_score", data.get("halo_score")),
+        ("metrics.halo.halo_score", halo_obj.get("halo_score")),
+    ])
+    flicker_rms = _first([
+        ("flicker_rms", data.get("flicker_rms")),
+        ("flicker_rms_mean", data.get("flicker_rms_mean")),
+        (
+            "metrics.flicker.flicker_rms",
+            fl_obj.get("flicker_rms") if fl_obj.get("mode") in ("sequence", "pair_delta") else None,
+        ),
+    ])
+    ui_drift_lsb = _first([
+        ("ui_drift_lsb", data.get("ui_drift_lsb")),
+        ("metrics.ui_drift.ui_drift_lsb", ui_obj.get("ui_drift_lsb") if ui_ok else None),
+    ])
+    hdr_stops = _first([
+        ("hdr_pq_headroom_stops", data.get("hdr_pq_headroom_stops")),
+        ("pq_headroom_stops", data.get("pq_headroom_stops")),
+        ("metrics.hdr_headroom.pq_headroom_stops", hdr_obj.get("pq_headroom_stops") if hdr_ok else None),
+    ])
+    return {
+        "frame_time_p50_ms": p50_ms,
+        "frame_time_p99_ms": p99_ms,
+        "vram_mib": vram_mib,
+        "psnr_db": psnr_db,
+        "ssim": ssim,
+        "halo_score": halo_score,
+        "flicker_rms": flicker_rms,
+        "ui_drift_lsb": ui_drift_lsb,
+        "hdr_pq_headroom_stops": hdr_stops,
+    }
+
+
+def load_oracle_baseline(oracle_path: Path) -> dict[str, Any]:
+    if not oracle_path.is_file():
+        raise FileNotFoundError(f"Oracle JSON not found: {oracle_path}")
+    data = json.loads(oracle_path.read_text(encoding="utf-8"))
+    if not isinstance(data, dict):
+        raise ValueError(f"Oracle JSON must be a JSON object: {oracle_path}")
+    label = str(
+        data.get("label")
+        or data.get("name")
+        or data.get("reference")
+        or oracle_path.stem
+    )
+    hardware = str(data.get("hardware") or data.get("adapter") or "")
+    tolerances_raw = data.get("tolerances") or {}
+    if not isinstance(tolerances_raw, dict):
+        raise ValueError(f"Oracle 'tolerances' must be a JSON object in {oracle_path}")
+    tolerances: dict[str, float] = {}
+    for k, v in tolerances_raw.items():
+        fv = _finite_number(v, f"tolerances.{k}")
+        if fv is None or fv < 0.0:
+            raise ValueError(f"Oracle tolerance '{k}' must be >= 0, got {v!r}")
+        tolerances[str(k)] = fv
+    return {
+        "path": str(oracle_path),
+        "label": label,
+        "hardware": hardware,
+        "metrics": _extract_oracle_metrics(data),
+        "tolerances": tolerances,
+    }
+
+
+def _fmt_metric_val(key: str, val: float | None, unit: str) -> str:
+    if val is None:
+        return "N/A"
+    if math.isinf(val):
+        return f"inf{' ' + unit if unit else ''}"
+    if key in ("frame_time_p50_ms", "frame_time_p99_ms", "vram_mib", "psnr_db", "hdr_pq_headroom_stops"):
+        return f"{val:.2f}{' ' + unit if unit else ''}"
+    if key == "ssim":
+        return f"{val:.4f}"
+    if key == "ui_drift_lsb":
+        return f"{val:.3f} LSB"
+    return f"{val:.5f}"
+
+
+def compare_against_oracle(
+    foreplay_report: Mapping[str, Any],
+    oracle: Mapping[str, Any],
+    *,
+    vram_mib_override: float | None = None,
+) -> dict[str, Any]:
+    fp_metrics = _extract_oracle_metrics(foreplay_report)
+    if vram_mib_override is not None:
+        fp_metrics["vram_mib"] = _finite_number(vram_mib_override, "vram_mib")
+    oracle_metrics = oracle["metrics"]
+    tolerances = oracle.get("tolerances") or {}
+
+    rows: list[dict[str, Any]] = []
+    failed_metrics: list[str] = []
+    compared = 0
+
+    for key, label, direction, unit in ORACLE_METRIC_SPECS:
+        fp_val = fp_metrics.get(key)
+        or_val = oracle_metrics.get(key)
+        tol = float(tolerances.get(key, 0.0))
+
+        if fp_val is None or or_val is None:
+            rows.append(
+                {
+                    "metric": key,
+                    "label": label,
+                    "direction": direction,
+                    "unit": unit,
+                    "foreplay": fp_val,
+                    "oracle": or_val,
+                    "foreplay_str": _fmt_metric_val(key, fp_val, unit),
+                    "oracle_str": _fmt_metric_val(key, or_val, unit),
+                    "delta": None,
+                    "ratio": None,
+                    "delta_str": "N/A",
+                    "tolerance": tol,
+                    "status": "SKIP",
+                }
+            )
+            continue
+
+        compared += 1
+        delta = (
+            0.0
+            if (math.isinf(fp_val) and math.isinf(or_val) and (fp_val > 0) == (or_val > 0))
+            else (fp_val - or_val)
+        )
+        ratio: float | None = None
+        if direction == "lower":
+            passed = fp_val <= (or_val + tol)
+            if key in ("frame_time_p50_ms", "frame_time_p99_ms", "vram_mib"):
+                if fp_val > EPS and or_val > 0.0:
+                    ratio = or_val / fp_val
+                elif fp_val <= EPS and or_val <= EPS:
+                    ratio = 1.0
+                if ratio is not None:
+                    tag = "faster" if "frame_time" in key else "less"
+                    delta_str = f"{delta:+.2f} {unit} ({ratio:.2f}x {tag})"
+                else:
+                    delta_str = f"{delta:+.2f} {unit}".strip()
+            elif key == "ui_drift_lsb":
+                delta_str = f"{delta:+.3f} LSB"
+            else:
+                delta_str = f"{delta:+.5f}"
+        else:
+            passed = fp_val >= (or_val - tol)
+            if math.isinf(fp_val) and not math.isinf(or_val):
+                delta_str = f"+inf {unit}".strip()
+            elif key == "ssim":
+                delta_str = f"{delta:+.4f}"
+            else:
+                delta_str = f"{delta:+.2f} {unit}".strip()
+
+        status = "PASS" if passed else "FAIL"
+        if not passed:
+            failed_metrics.append(key)
+
+        rows.append(
+            {
+                "metric": key,
+                "label": label,
+                "direction": direction,
+                "unit": unit,
+                "foreplay": fp_val,
+                "oracle": or_val,
+                "foreplay_str": _fmt_metric_val(key, fp_val, unit),
+                "oracle_str": _fmt_metric_val(key, or_val, unit),
+                "delta": delta,
+                "ratio": ratio,
+                "delta_str": delta_str,
+                "tolerance": tol,
+                "status": status,
+            }
+        )
+
+    if compared == 0:
+        verdict = "INCONCLUSIVE"
+        passed_all = False
+    elif not failed_metrics:
+        verdict = "PASS"
+        passed_all = True
+    else:
+        verdict = "FAIL"
+        passed_all = False
+
+    return {
+        "oracle_label": oracle["label"],
+        "oracle_hardware": oracle.get("hardware", ""),
+        "oracle_path": oracle.get("path", ""),
+        "compared_metrics": compared,
+        "passed_metrics": compared - len(failed_metrics),
+        "failed_metrics": failed_metrics,
+        "passed": passed_all,
+        "verdict": verdict,
+        "rows": rows,
     }
 
 
@@ -1228,6 +1600,9 @@ def evaluate_scorecard(
         "non_finite": compute_non_finite(all_frames),
         "gpu_ms": compute_gpu_timings(timings_json),
         "hdr_headroom": compute_hdr_headroom(target_frames, diffuse_white_nits=diffuse_white_nits),
+        "image_quality": compute_psnr_ssim(
+            target_frames, ref_frame=ref_frame, before_frames=compare_before
+        ),
     }
 
     before_summary: dict[str, Any] | None = None
@@ -1286,39 +1661,95 @@ def format_table(report: Mapping[str, Any]) -> str:
         )
     verdict = "PASS" if report["passed"] else f"FAIL ({len(report['failed_gates'])} gate(s))"
     lines.append(f"Result: {verdict}")
+    oc = report.get("oracle_comparison")
+    if oc is not None:
+        lines.append("")
+        lines.append(f"Oracle Comparison vs {oc['oracle_label']}")
+        lines.append("-" * 104)
+        lines.append(
+            f"{'Metric':<30} {'Foreplay':<18} {'Oracle':<18} {'Delta / Speedup':<28} Status"
+        )
+        lines.append("-" * 104)
+        for row in oc["rows"]:
+            lines.append(
+                f"{row['label']:<30} {row['foreplay_str']:<18} {row['oracle_str']:<18} "
+                f"{row['delta_str']:<28} {row['status']}"
+            )
+        lines.append("-" * 104)
+        lines.append(
+            f"Oracle Verdict: {oc['verdict']} "
+            f"({oc['passed_metrics']}/{oc['compared_metrics']} compared metric(s) passed)"
+        )
     return "\n".join(lines)
 
 
-def format_markdown(report: Mapping[str, Any]) -> str:
-    w, h = report["resolution"]
+def format_oracle_markdown(oc: Mapping[str, Any]) -> str:
+    hw = f" ({oc['oracle_hardware']})" if oc.get("oracle_hardware") else ""
     lines = [
-        f"# Real-Video Scorecard ({w}x{h}, {report['frame_count']} frame(s))",
+        f"## Oracle Comparison: Foreplay vs {oc['oracle_label']}{hw}",
         "",
-        "| # | Gate | Value | Threshold | Status | Note |",
-        "|---:|---|---|---|:---:|---|",
+        "| Metric | Goal | Foreplay | Oracle | Delta / Speedup | Verdict |",
+        "|---|:---:|---:|---:|---|:---:|",
     ]
-    for g in report["gates"]:
+    for row in oc["rows"]:
+        goal = "Lower" if row["direction"] == "lower" else "Higher"
         lines.append(
-            f"| {g['id']} | `{g['name']}` | `{g['value']}` | `{g['threshold']}` "
-            f"| **{g['status']}** | {g['note']} |"
+            f"| {row['label']} | {goal} | `{row['foreplay_str']}` | `{row['oracle_str']}` "
+            f"| `{row['delta_str']}` | **{row['status']}** |"
         )
     lines.append("")
-    if report["passed"]:
-        lines.append("**Overall:** PASS")
+    if oc["verdict"] == "PASS":
+        lines.append(
+            f"**Oracle Verdict:** PASS ({oc['passed_metrics']}/{oc['compared_metrics']} metrics)"
+        )
+    elif oc["verdict"] == "INCONCLUSIVE":
+        lines.append("**Oracle Verdict:** INCONCLUSIVE (0 overlapping metrics)")
     else:
-        lines.append("**Overall:** FAIL (" + ", ".join(report["failed_gates"]) + ")")
+        lines.append(
+            "**Oracle Verdict:** FAIL (" + ", ".join(oc["failed_metrics"]) + ")"
+        )
+    return "\n".join(lines) + "\n"
+
+
+def format_markdown(report: Mapping[str, Any]) -> str:
+    lines: list[str] = []
+    if report.get("gates"):
+        w, h = report["resolution"]
+        lines.extend(
+            [
+                f"# Real-Video Scorecard ({w}x{h}, {report['frame_count']} frame(s))",
+                "",
+                "| # | Gate | Value | Threshold | Status | Note |",
+                "|---:|---|---|---|:---:|---|",
+            ]
+        )
+        for g in report["gates"]:
+            lines.append(
+                f"| {g['id']} | `{g['name']}` | `{g['value']}` | `{g['threshold']}` "
+                f"| **{g['status']}** | {g['note']} |"
+            )
+        lines.append("")
+        if report["passed"]:
+            lines.append("**Overall:** PASS")
+        else:
+            lines.append("**Overall:** FAIL (" + ", ".join(report["failed_gates"]) + ")")
+    oc = report.get("oracle_comparison")
+    if oc is not None:
+        if lines:
+            lines.append("")
+        lines.append(format_oracle_markdown(oc).rstrip("\n"))
     return "\n".join(lines) + "\n"
 
 
 def _build_parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(
-        description="Unified 9-gate real-video quality and performance scorecard."
+        description="Unified 10-gate real-video quality, performance, and oracle comparison scorecard."
     )
     p.add_argument("--before", type=Path, help="Before frame file or directory of frames")
     p.add_argument("--after", type=Path, help="After frame file or directory of frames")
     p.add_argument("--seq-dir", type=Path, help="Directory of ordered frames to score")
     p.add_argument("--frames", type=Path, nargs="+", help="Explicit ordered list of frame paths")
-    p.add_argument("--ref", type=Path, help="Optional reference frame for ghost_err/ui_drift_lsb")
+    p.add_argument("--ref", type=Path, help="Optional reference frame for ghost_err/ui_drift_lsb/PSNR/SSIM")
     p.add_argument("--ui-mask", type=Path, help="Optional mask image or .npy marking UI pixels")
     p.add_argument("--timings-json", type=Path, help="Optional JSON file with GPU frame timings")
     p.add_argument("--thresholds-json", type=Path, help="Optional JSON overrides for gate thresholds")
@@ -1328,12 +1759,33 @@ def _build_parser() -> argparse.ArgumentParser:
         default=DEFAULT_DIFFUSE_WHITE_NITS,
         help=f"Absolute luminance (nits) of linear 1.0 diffuse white for HDR10 ST.2084 PQ metrics (default: {DEFAULT_DIFFUSE_WHITE_NITS:.0f})",
     )
+    p.add_argument(
+        "--foreplay-json",
+        type=Path,
+        help="Optional precomputed Foreplay scorecard JSON to compare against --compare-oracle without reloading frames",
+    )
+    p.add_argument(
+        "--compare-oracle",
+        type=Path,
+        help="Optional oracle benchmark JSON (e.g., x17 RTX 3070 / UE 5.8 Lumen+DLSS) for side-by-side pass/fail comparison",
+    )
+    p.add_argument(
+        "--vram-mib",
+        type=float,
+        default=None,
+        help="Optional Foreplay resident VRAM (MiB) override for oracle comparison",
+    )
     p.add_argument("--json-out", type=Path, help="Write JSON report to path")
     p.add_argument("--md-out", type=Path, help="Write Markdown report to path")
     p.add_argument(
+        "--report-md",
+        type=Path,
+        help="Write GitHub-ready Markdown benchmark report (including oracle comparison table when --compare-oracle is set)",
+    )
+    p.add_argument(
         "--enforce-gates",
         action="store_true",
-        help="Exit non-zero (1) if any evaluated gate fails its threshold",
+        help="Exit non-zero (1) if any evaluated gate or oracle comparison metric fails",
     )
     return p
 
@@ -1342,38 +1794,69 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser = _build_parser()
     args = parser.parse_args(argv)
 
+    has_frames = any([args.before, args.after, args.seq_dir, args.frames])
     if args.seq_dir and args.frames:
         parser.error("Use either --seq-dir or --frames, not both.")
-    if not any([args.before, args.after, args.seq_dir, args.frames]):
-        parser.error("Provide --before/--after, --seq-dir, or --frames.")
+    if args.foreplay_json and has_frames:
+        parser.error("Use either --foreplay-json or frame inputs (--before/--after/--seq-dir/--frames), not both.")
+    if not has_frames and not args.foreplay_json:
+        parser.error("Provide --before/--after, --seq-dir, --frames, or --foreplay-json.")
+    if args.foreplay_json and not args.compare_oracle:
+        parser.error("--foreplay-json requires --compare-oracle.")
 
     try:
-        before_paths = collect_paths(args.before) if args.before else None
-        after_paths = collect_paths(args.after) if args.after else None
-        seq_paths = None
-        if args.seq_dir:
-            seq_paths = collect_paths(args.seq_dir)
-        elif args.frames:
-            seq_paths = list(args.frames)
-            if not seq_paths:
-                raise ValueError("Empty --frames list")
+        if args.vram_mib is not None and (not math.isfinite(args.vram_mib) or args.vram_mib < 0.0):
+            raise ValueError(f"--vram-mib must be finite and >= 0, got {args.vram_mib!r}")
 
-        thresholds = None
-        if args.thresholds_json:
-            thresholds = json.loads(args.thresholds_json.read_text(encoding="utf-8"))
-            if not isinstance(thresholds, dict):
-                raise ValueError("--thresholds-json must contain a JSON object")
+        if args.foreplay_json:
+            if not args.foreplay_json.is_file():
+                raise FileNotFoundError(f"Foreplay JSON not found: {args.foreplay_json}")
+            loaded = json.loads(args.foreplay_json.read_text(encoding="utf-8"))
+            if not isinstance(loaded, dict):
+                raise ValueError("--foreplay-json must contain a JSON object")
+            report: dict[str, Any] = dict(loaded)
+            report.setdefault("schema_version", 1)
+            report.setdefault("resolution", [0, 0])
+            report.setdefault("frame_count", 0)
+            report.setdefault("before_frame_count", 0)
+            report.setdefault("gates", [])
+            report.setdefault("failed_gates", [])
+            report.setdefault("passed", True)
+        else:
+            before_paths = collect_paths(args.before) if args.before else None
+            after_paths = collect_paths(args.after) if args.after else None
+            seq_paths = None
+            if args.seq_dir:
+                seq_paths = collect_paths(args.seq_dir)
+            elif args.frames:
+                seq_paths = list(args.frames)
+                if not seq_paths:
+                    raise ValueError("Empty --frames list")
 
-        report = evaluate_scorecard(
-            before_paths=before_paths,
-            after_paths=after_paths,
-            seq_paths=seq_paths,
-            ref_path=args.ref,
-            ui_mask_path=args.ui_mask,
-            timings_json=args.timings_json,
-            thresholds=thresholds,
-            diffuse_white_nits=args.diffuse_white_nits,
-        )
+            thresholds = None
+            if args.thresholds_json:
+                thresholds = json.loads(args.thresholds_json.read_text(encoding="utf-8"))
+                if not isinstance(thresholds, dict):
+                    raise ValueError("--thresholds-json must contain a JSON object")
+
+            report = evaluate_scorecard(
+                before_paths=before_paths,
+                after_paths=after_paths,
+                seq_paths=seq_paths,
+                ref_path=args.ref,
+                ui_mask_path=args.ui_mask,
+                timings_json=args.timings_json,
+                thresholds=thresholds,
+                diffuse_white_nits=args.diffuse_white_nits,
+            )
+
+        if args.compare_oracle:
+            oracle = load_oracle_baseline(args.compare_oracle)
+            report["oracle_comparison"] = compare_against_oracle(
+                report,
+                oracle,
+                vram_mib_override=args.vram_mib,
+            )
     except (FileNotFoundError, ValueError, json.JSONDecodeError, OSError) as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 2
@@ -1385,11 +1868,21 @@ def main(argv: Sequence[str] | None = None) -> int:
         args.json_out.write_text(
             json.dumps(_json_safe(report), indent=2) + "\n", encoding="utf-8"
         )
+    md_text: str | None = None
     if args.md_out:
+        md_text = format_markdown(report)
         args.md_out.parent.mkdir(parents=True, exist_ok=True)
-        args.md_out.write_text(format_markdown(report), encoding="utf-8")
+        args.md_out.write_text(md_text, encoding="utf-8")
+    if args.report_md:
+        if md_text is None:
+            md_text = format_markdown(report)
+        args.report_md.parent.mkdir(parents=True, exist_ok=True)
+        args.report_md.write_text(md_text, encoding="utf-8")
 
-    if args.enforce_gates and not report["passed"]:
+    oracle_failed = bool(
+        report.get("oracle_comparison") and not report["oracle_comparison"]["passed"]
+    )
+    if args.enforce_gates and (not report["passed"] or oracle_failed):
         return 1
     return 0
 
