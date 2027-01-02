@@ -402,6 +402,8 @@ pub struct CaptureBalanceController {
     active_step: Option<RecoveryStep>,
     prefer_left_next: bool,
     windmill_phase: f32,
+    slope_xz: [f32; 2],
+    residual_policy: Option<crate::balance_policy::BalanceResidualPolicy>,
 }
 
 impl Default for CaptureBalanceController {
@@ -430,7 +432,69 @@ impl CaptureBalanceController {
             active_step: None,
             prefer_left_next: true,
             windmill_phase: 0.0,
+            slope_xz: [0.0, 0.0],
+            residual_policy: None,
         }
+    }
+
+    /// Sets the local ground slope in radians `(slope_x, slope_z)` fed into the
+    /// optional residual balance policy (`±0.45 rad` clamp, non-finite -> `0.0`).
+    pub fn set_slope(&mut self, slope_x_rad: f32, slope_z_rad: f32) {
+        self.slope_xz = [
+            sanitize_f32(slope_x_rad, 0.0).clamp(-0.45, 0.45),
+            sanitize_f32(slope_z_rad, 0.0).clamp(-0.45, 0.45),
+        ];
+    }
+
+    /// Current local ground slope in radians `(slope_x, slope_z)`.
+    #[must_use]
+    pub fn slope(&self) -> [f32; 2] {
+        self.slope_xz
+    }
+
+    /// Installs or clears an optional learned [`crate::balance_policy::BalanceResidualPolicy`].
+    pub fn set_residual_policy(
+        &mut self,
+        policy: Option<crate::balance_policy::BalanceResidualPolicy>,
+    ) {
+        self.residual_policy = policy;
+    }
+
+    /// Returns a reference to the installed residual balance policy, if any.
+    #[must_use]
+    pub fn residual_policy(&self) -> Option<&crate::balance_policy::BalanceResidualPolicy> {
+        self.residual_policy.as_ref()
+    }
+
+    fn eval_policy_delta(
+        &self,
+        com_xz: Vec2,
+        vel_xz: Vec2,
+        support: &SupportPolygon,
+    ) -> crate::balance_policy::BalancePolicyDelta {
+        let Some(policy) = &self.residual_policy else {
+            return crate::balance_policy::BalancePolicyDelta::default();
+        };
+        let omega0 = self.omega0();
+        let xi = com_xz + vel_xz / omega0;
+        let center = support.center_xz();
+        let margin = support.signed_distance_xz([xi.x, xi.y]);
+        policy.predict(&crate::balance_policy::BalancePolicyInput {
+            com_rel_x: com_xz.x - center[0],
+            com_rel_z: com_xz.y - center[1],
+            vel_x: vel_xz.x,
+            vel_z: vel_xz.y,
+            xi_rel_x: xi.x - center[0],
+            xi_rel_z: xi.y - center[1],
+            support_margin_m: margin,
+            friction_mu: self.config.friction_mu,
+            ang_pos_x: self.ang_pos.x,
+            ang_pos_z: self.ang_pos.z,
+            ang_vel_x: self.ang_vel.x,
+            ang_vel_z: self.ang_vel.z,
+            slope_x: self.slope_xz[0],
+            slope_z: self.slope_xz[1],
+        })
     }
 
     /// Returns the sanitized configuration.
@@ -767,7 +831,21 @@ impl CaptureBalanceController {
             * STEP_OVERSHOOT_SLIP_GAIN_M;
         let vel_proj = (self.com_vel.x * dir.x + self.com_vel.z * dir.y).max(0.0);
         let overshoot = STEP_OVERSHOOT_BASE_M + vel_proj * STEP_OVERSHOOT_VEL_GAIN_S + slip_extra;
-        let raw_target_xz = Vec2::new(xi[0] + dir.x * overshoot, xi[1] + dir.y * overshoot);
+        let policy_support = SupportPolygon::from_feet(
+            self.left_foot,
+            self.right_foot,
+            DEFAULT_FOOT_HALF_LENGTH_M,
+            DEFAULT_FOOT_HALF_WIDTH_M,
+        );
+        let delta = self.eval_policy_delta(
+            Vec2::new(self.com_pos.x, self.com_pos.z),
+            Vec2::new(self.com_vel.x, self.com_vel.z),
+            &policy_support,
+        );
+        let raw_target_xz = Vec2::new(
+            xi[0] + dir.x * overshoot + delta.step_lead_dx,
+            xi[1] + dir.y * overshoot + delta.step_lead_dz,
+        );
 
         // Keep a natural lateral foot lane on mostly forward/backward steps.
         let mut desired = if lateral > 0.55 * (lateral + forward) {
@@ -798,13 +876,15 @@ impl CaptureBalanceController {
         let clearance =
             (STEP_CLEARANCE_MIN_M + reach_len * 0.11).clamp(STEP_CLEARANCE_MIN_M, STEP_CLEARANCE_MAX_M);
 
+        let step_dur = (self.config.step_duration_s * delta.step_dur_scale)
+            .clamp(MIN_STEP_DURATION_S, MAX_STEP_DURATION_S);
         self.active_step = Some(RecoveryStep {
             swing_left,
             start_pos: Vec3::new(start_foot.x, ground_y, start_foot.z),
             target_pos: Vec3::new(target_xz.x, ground_y, target_xz.y),
             peak_clearance_m: clearance,
             elapsed_s: 0.0,
-            duration_s: self.config.step_duration_s,
+            duration_s: step_dur,
         });
         self.phase = RecoveryPhase::Stepping;
     }
@@ -869,7 +949,13 @@ impl CaptureBalanceController {
             RecoveryPhase::Fallen => -vel_xz * 4.5,
         };
 
-        raw.clamp_length_max(a_max)
+        let adjusted = if self.phase == RecoveryPhase::Fallen {
+            raw
+        } else {
+            let delta = self.eval_policy_delta(com_xz, vel_xz, support);
+            raw + Vec2::new(delta.hip_brake_x, delta.hip_brake_z)
+        };
+        adjusted.clamp_length_max(a_max)
     }
 
     fn build_command(&self, ground_y: f32) -> BalanceCommand {
