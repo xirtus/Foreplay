@@ -261,7 +261,10 @@ impl Ride {
     #[must_use]
     pub fn fork(&self) -> (Vec3, Quat) {
         let steer = if self.down { 0.0 } else { self.rig.steer };
-        (self.bike.fit.head - self.origin, Quat::from_axis_angle(self.bike.fit.up.normalize(), -steer))
+        (
+            self.bike.fit.head - self.origin,
+            Quat::from_axis_angle(self.bike.fit.up.normalize_or(Vec3::Y), -steer),
+        )
     }
 
     /// How far each wheel has moved up against the frame, front and rear; only where there are springs.
@@ -560,23 +563,36 @@ impl Vehicle {
             self.ang *= 1.0 - 2.0 * SIM_DT;
         }
         // both tyres at the road, ahead and behind, then all that sticks out on either side
-        let mut points = Vec::with_capacity(20);
+        let mut points = [(Vec3::ZERO, false); 17];
+        let mut pt_count = 0usize;
         for (k, r) in radii.into_iter().enumerate() {
             let hub = self.wheels[2 * k].hub_rest;
-            for (s, c) in [(0.0f32, 1.0f32), (0.7071, 0.7071), (-0.7071, 0.7071), (1.0, 0.0), (-1.0, 0.0), (0.0, -1.0)] {
-                points.push((hub.with_x(0.0) + Vec3::new(0.0, -r * c, r * s), c > 0.6));
+            let diag = std::f32::consts::FRAC_1_SQRT_2;
+            for (s, c) in [
+                (0.0f32, 1.0f32),
+                (diag, diag),
+                (-diag, diag),
+                (1.0, 0.0),
+                (-1.0, 0.0),
+                (0.0, -1.0),
+            ] {
+                points[pt_count] = (hub.with_x(0.0) + Vec3::new(0.0, -r * c, r * s), c > 0.6);
+                pt_count += 1;
             }
         }
         for p in [fit.grip, fit.peg] {
-            points.push((p - origin, false));
-            points.push((Vec3::new(-p.x, p.y, p.z) - origin, false));
+            points[pt_count] = (p - origin, false);
+            points[pt_count + 1] = (Vec3::new(-p.x, p.y, p.z) - origin, false);
+            pt_count += 2;
         }
-        points.push((fit.seat - origin, false));
+        points[pt_count] = (fit.seat - origin, false);
+        pt_count += 1;
         let spin = |rot: Quat, v: Vec3| rot * ((rot.inverse() * v) / inertia);
         let heart = self.pos + self.rot * middle;
         let mut vel = self.vel + self.ang.cross(self.rot * middle);
         let mut ang = self.ang;
         let ahead = self.forward();
+        #[derive(Clone, Copy)]
         struct Touch {
             arm: Vec3,
             normal: Vec3,
@@ -585,23 +601,55 @@ impl Vehicle {
             pushed: f32,
             rubbed: Vec3,
         }
-        let mut touches = Vec::new();
-        for (p, rolls) in points {
+        const EMPTY_TOUCH: Touch = Touch {
+            arm: Vec3::ZERO,
+            normal: Vec3::Y,
+            rolls: false,
+            deep: 0.0,
+            pushed: 0.0,
+            rubbed: Vec3::ZERO,
+        };
+        let mut touches = [EMPTY_TOUCH; 34];
+        let mut touch_count = 0usize;
+        for &(p, rolls) in &points[..pt_count] {
             let at = self.pos + self.rot * p;
             let g = world.ground_below(at + Vec3::Y * 0.6);
-            let normal = if (g - world.height(at.x, at.z)).abs() < 0.05 { world.normal(at.x, at.z) } else { Vec3::Y };
+            let normal = if (g - world.height(at.x, at.z)).abs() < 0.05 {
+                world.normal(at.x, at.z).normalize_or(Vec3::Y)
+            } else {
+                Vec3::Y
+            };
             let deep = (g - at.y) * normal.y;
             if deep > -0.01 {
-                touches.push(Touch { arm: at - heart, normal, rolls, deep, pushed: 0.0, rubbed: Vec3::ZERO });
+                touches[touch_count] = Touch {
+                    arm: at - heart,
+                    normal,
+                    rolls,
+                    deep,
+                    pushed: 0.0,
+                    rubbed: Vec3::ZERO,
+                };
+                touch_count += 1;
             }
             let out = world.push_out(at - Vec3::Y * 0.2, 0.05);
-            if out != Vec2::ZERO {
-                let out = Vec3::new(out.x, 0.0, out.y);
-                touches.push(Touch { arm: at - heart, normal: out.normalize(), rolls: false, deep: out.length() - 0.05, pushed: 0.0, rubbed: Vec3::ZERO });
+            let out3 = Vec3::new(out.x, 0.0, out.y);
+            if let Some(push_normal) = out3.try_normalize() {
+                let len = out3.length();
+                if len.is_finite() {
+                    touches[touch_count] = Touch {
+                        arm: at - heart,
+                        normal: push_normal,
+                        rolls: false,
+                        deep: len - 0.05,
+                        pushed: 0.0,
+                        rubbed: Vec3::ZERO,
+                    };
+                    touch_count += 1;
+                }
             }
         }
         for _ in 0..LOOPS {
-            for t in &mut touches {
+            for t in &mut touches[..touch_count] {
                 let soft = |d: Vec3| 1.0 / mass + spin(self.rot, t.arm.cross(d)).cross(t.arm).dot(d);
                 let v = vel + ang.cross(t.arm);
                 // come out of the ground gently, and never bounce
@@ -628,7 +676,7 @@ impl Vehicle {
                 }
             }
         }
-        if touches.len() > 2 {
+        if touch_count > 2 {
             // scraping and rocking die away
             vel *= 1.0 - 0.8 * SIM_DT;
             ang *= 1.0 - 2.5 * SIM_DT;
@@ -673,7 +721,7 @@ impl Vehicle {
         if r.down {
             r.still = if self.vel.length() < 0.5 && self.ang.length() < 0.6 { r.still + SIM_DT } else { 0.0 };
             if !(self.occupied && r.still > 0.8 && self.rideable()) {
-                if r.still < 1.5 {
+                if r.still < 1.5 || self.up().y >= 0.7 {
                     self.tumble(&r.bike.fit, r.origin, world);
                 } else {
                     (self.vel, self.ang) = (Vec3::ZERO, Vec3::ZERO);
@@ -797,7 +845,7 @@ impl Vehicle {
             let w = &mut self.wheels[k];
             let mut hub = w.hub_rest;
             if i == 0 {
-                hub = head + turn * (hub + r.bike.fit.up.normalize() * stroke[0] - head);
+                hub = head + turn * (hub + r.bike.fit.up.normalize_or(Vec3::Y) * stroke[0] - head);
             } else {
                 hub.y += stroke[1];
             }
@@ -839,7 +887,7 @@ impl Vehicle {
         let about = |at: Vec3, q: Quat| Mat4::from_translation(at) * Mat4::from_quat(q) * Mat4::from_translation(-at);
         let (head, steer) = r.fork();
         let stroke = r.stroke();
-        let up = Mat4::from_translation(f.up.normalize() * stroke[0]);
+        let up = Mat4::from_translation(f.up.normalize_or(Vec3::Y) * stroke[0]);
         let round = |k: usize| about(self.wheels[k].hub_rest.with_x(0.0), Quat::from_rotation_x(self.wheels[k].spin));
         let axle = self.wheels[2].hub_rest;
         let arm = about(axle.with_x(0.0) + Vec3::Z * ARM, Quat::from_rotation_x((stroke[1] / ARM).clamp(-0.5, 0.5).asin()));
@@ -928,3 +976,72 @@ impl Vehicle {
 #[cfg(test)]
 #[path = "cycle_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+mod w14b_cycle_tests {
+    use super::*;
+    use crate::testworld::TestWorld;
+    use crate::{Surface, WaterSample};
+    use foreplay_crumple::cycles::CYCLES;
+    use std::sync::Arc;
+
+    struct SubnormalPushCycleWorld {
+        push: Vec2,
+    }
+
+    impl WorldQuery for SubnormalPushCycleWorld {
+        fn height(&self, _x: f32, _z: f32) -> f32 {
+            0.0
+        }
+
+        fn blocked(&self, _p: Vec3, _r: f32) -> bool {
+            false
+        }
+
+        fn push_out(&self, _p: Vec3, _r: f32) -> Vec2 {
+            self.push
+        }
+
+        fn surface(&self, _x: f32, _z: f32) -> Surface {
+            Surface::Asphalt
+        }
+
+        fn water(&self, _x: f32, _z: f32, _t: f32) -> Option<WaterSample> {
+            None
+        }
+    }
+
+    #[test]
+    fn tumble_subnormal_push_out_never_produces_nan() {
+        let flat = TestWorld::flat();
+        let bike = &CYCLES[0];
+        let pat = Arc::new(Pattern::new(&bike.car));
+        for subnormal in [
+            Vec2::new(1e-30, 0.0),
+            Vec2::new(0.0, f32::MIN_POSITIVE * 1e-4),
+            Vec2::new(-1e-38, 1e-38),
+            Vec2::new(f32::NAN, 0.0),
+        ] {
+            let mut v = Vehicle::from_parts(pat.clone(), Vec3::ZERO, 0.0, &flat);
+            v.occupied = false;
+            {
+                let r = v.ride.as_mut().expect("two-wheeler ride");
+                r.down = true;
+                r.still = 0.0;
+            }
+            v.vel = Vec3::new(0.0, -0.5, 2.0);
+            let w = SubnormalPushCycleWorld { push: subnormal };
+            for _ in 0..30 {
+                v.step_120hz(&VehicleInput::default(), &w);
+                assert!(
+                    v.pos.is_finite() && v.vel.is_finite() && v.ang.is_finite() && v.rot.is_finite() && v.rot.is_normalized(),
+                    "tumble produced non-finite state on subnormal push {subnormal:?}: pos={:?} vel={:?} ang={:?} rot={:?}",
+                    v.pos,
+                    v.vel,
+                    v.ang,
+                    v.rot,
+                );
+            }
+        }
+    }
+}

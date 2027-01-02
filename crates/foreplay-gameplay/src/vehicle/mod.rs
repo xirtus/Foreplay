@@ -1135,7 +1135,7 @@ impl Vehicle {
                 // the tyre rides an edge (rock step, kerb): push from the edge to the hub
                 let n = (w.hub - cp).normalize_or(Vec3::Y);
                 if n.y < 0.7 {
-                    (n + Vec3::Y * (0.7 - n.y) * 2.0).normalize()
+                    (n + Vec3::Y * (0.7 - n.y) * 2.0).normalize_or(Vec3::Y)
                 } else {
                     n
                 }
@@ -2017,11 +2017,15 @@ impl Vehicle {
         }
     }
 
-    /// Chassis hull points (car-local) used against terrain and props.
-    fn hull_points(&self) -> Vec<Vec3> {
+    /// Chassis hull points (car-local) used against terrain and props, stack-allocated
+    /// (14 points for road vehicles, 18 points for crawl-capable off-roaders).
+    fn hull_points(&self) -> ([Vec3; 18], usize) {
         let [_, hy, hz] = self.spec.half_extents;
         let (lo, hi) = self.hull_box();
-        let (hx, zs) = (|s: f32| if s < 0.0 { -lo.x } else { hi.x }, |s: f32| if s < 0.0 { -lo.z } else { hi.z });
+        let (hx, zs) = (
+            |s: f32| if s < 0.0 { -lo.x } else { hi.x },
+            |s: f32| if s < 0.0 { -lo.z } else { hi.z },
+        );
         let yb = -hy * 0.78;
         let roof = hy * 0.9 + self.spec.cabin_height_m;
         // off-roaders have approach / departure angles: the bumpers sit high
@@ -2032,25 +2036,28 @@ impl Vehicle {
         } else {
             yb
         };
-        let mut v = Vec::with_capacity(30);
+        let mut pts = [Vec3::ZERO; 18];
+        let mut len = 0usize;
         for sx in [-1.0f32, 1.0] {
             for sz in [-1.0f32, 1.0] {
-                v.push(Vec3::new(sx * hx(sx) * 0.9, yb_end, sz * zs(sz) * 0.95));
+                pts[len] = Vec3::new(sx * hx(sx) * 0.9, yb_end, sz * zs(sz) * 0.95);
+                len += 1;
                 if self.crawl.capable {
                     // the belly between the axles stays low (skid plates)
-                    v.push(Vec3::new(
-                        sx * hx(sx) * 0.9,
-                        yb,
-                        sz * self.spec.wheelbase_half_z,
-                    ));
+                    pts[len] = Vec3::new(sx * hx(sx) * 0.9, yb, sz * self.spec.wheelbase_half_z);
+                    len += 1;
                 }
-                v.push(Vec3::new(sx * hx(sx) * 0.68, roof, sz * zs(sz) * 0.25));
-                v.push(Vec3::new(sx * hx(sx), hy * 0.6, sz * zs(sz) * 0.9));
+                pts[len] = Vec3::new(sx * hx(sx) * 0.68, roof, sz * zs(sz) * 0.25);
+                len += 1;
+                pts[len] = Vec3::new(sx * hx(sx), hy * 0.6, sz * zs(sz) * 0.9);
+                len += 1;
             }
         }
-        v.push(Vec3::new(0.0, yb_end, hi.z));
-        v.push(Vec3::new(0.0, yb_end, lo.z));
-        v
+        pts[len] = Vec3::new(0.0, yb_end, hi.z);
+        len += 1;
+        pts[len] = Vec3::new(0.0, yb_end, lo.z);
+        len += 1;
+        (pts, len)
     }
 
     /// Wheel `i` runs into a sharp edge at `at`, `high` metres above its road.
@@ -2160,39 +2167,61 @@ impl Vehicle {
     }
 
     fn collide_terrain(&mut self, world: &dyn WorldQuery) {
-        let pts = self.hull_points();
+        let (pts, pts_len) = self.hull_points();
         let mut sum = HitSum::default();
-        let probe = |car: &Self, lp: Vec3| {
-            let p = car.pos + car.rot * lp;
-            let g = world.ground_below(Vec3::new(p.x, p.y + 0.6, p.z));
-            (p.y < g).then(|| {
-                let n = if (g - world.height(p.x, p.z)).abs() < 0.05 {
-                    world.normal(p.x, p.z)
-                } else {
-                    Vec3::Y
-                };
-                (p, n, g - p.y)
-            })
-        };
+        let mut hits: Option<[(Vec3, Vec3, f32); 18]> = None;
+        let mut hit_count = 0usize;
         let inv = self.rot.inverse();
-        for &lp in &pts {
-            if let Some((p, n, d)) = probe(self, lp) {
+        let probe_ground = |p: Vec3| -> Option<(Vec3, f32)> {
+            let g = world.ground_below(Vec3::new(p.x, p.y + 0.6, p.z));
+            if p.y >= g {
+                return None;
+            }
+            let n = if (g - world.height(p.x, p.z)).abs() < 0.05 {
+                world.normal(p.x, p.z).normalize_or(Vec3::Y)
+            } else {
+                Vec3::Y
+            };
+            Some((n, g - p.y))
+        };
+        for &lp in &pts[..pts_len] {
+            let p = self.pos + self.rot * lp;
+            if let Some((n, d)) = probe_ground(p) {
                 sum.touch(d, p, n, lp, inv * n);
+                let buf = hits.get_or_insert([(Vec3::ZERO, Vec3::ZERO, 0.0); 18]);
+                buf[hit_count] = (p, n, d);
+                hit_count += 1;
             }
         }
-        if sum.w == 0.0 || self.crash_starts(&sum, shell::SLAM_SPEED, world) {
+        if hit_count == 0 || self.crash_starts(&sum, shell::SLAM_SPEED, world) {
             return;
         }
-        for lp in pts {
-            let Some((p, n, d)) = probe(self, lp) else {
-                continue;
+        let Some(hits) = hits else {
+            return;
+        };
+        let pos0 = self.pos;
+        for &(p, n, d) in &hits[..hit_count] {
+            let delta = self.pos - pos0;
+            let p_cur = p + delta;
+            let horiz_sq = delta.x * delta.x + delta.z * delta.z;
+            let (n, d_rem) = if !(delta.y >= -1e-6 && horiz_sq <= 1e-10) {
+                let Some((n_cur, d_cur)) = probe_ground(p_cur) else {
+                    continue;
+                };
+                (n_cur, d_cur)
+            } else {
+                let d_rem = d - delta.dot(n) / n.y.max(0.1);
+                if d_rem <= 0.0 {
+                    continue;
+                }
+                (n, d_rem)
             };
-            let j = self.apply_contact(p, n, d, 0.12, 0.55);
+            let j = self.apply_contact(p_cur, n, d_rem, 0.12, 0.55);
             if j > 0.0 {
                 sum.j += j;
                 if j > 400.0 {
                     self.events.push(VehicleEvent::Scrape {
-                        pos: p,
+                        pos: p_cur,
                         intensity: (j / 6000.0).min(1.0),
                     });
                 }
@@ -2204,52 +2233,81 @@ impl Vehicle {
     fn collide_props(&mut self, world: &dyn WorldQuery) {
         let hy = self.spec.half_extents[1];
         let (lo, hi) = self.hull_box();
-        let (hx, hz) = (|s: f32| if s < 0.0 { -lo.x } else { hi.x }, |s: f32| if s < 0.0 { -lo.z } else { hi.z });
-        let mut pts = Vec::with_capacity(20);
+        let (hx, hz) = (
+            |s: f32| if s < 0.0 { -lo.x } else { hi.x },
+            |s: f32| if s < 0.0 { -lo.z } else { hi.z },
+        );
         // off-roaders: bumpers sit high above the approach / departure angles
         let end_low = if self.crawl.capable {
             (-hy * 0.35).max(hy * 0.1)
         } else {
             -hy * 0.35
         };
+        let mut sum = HitSum::default();
+        let mut hits: Option<[(Vec3, Vec3, f32); 32]> = None;
+        let mut hit_count = 0usize;
+        let rot = self.rot;
+        let inv = rot.inverse();
+        let pos = self.pos;
+        let probe_push = |p: Vec3| -> Option<(Vec3, f32)> {
+            let push = world.push_out_span(Vec3::new(p.x, p.y - 0.02, p.z), 0.12, 0.04);
+            if push == Vec2::ZERO {
+                return None;
+            }
+            let push3 = Vec3::new(push.x, 0.0, push.y);
+            let n = push3.try_normalize()?;
+            let depth = push3.length();
+            (depth.is_finite() && depth > 0.0).then_some((n, depth))
+        };
+        let mut probe_local = |lp: Vec3| {
+            let p = pos + rot * lp;
+            if let Some((n, depth)) = probe_push(p) {
+                sum.touch(depth, p, n, lp, inv * n);
+                let buf = hits.get_or_insert([(Vec3::ZERO, Vec3::ZERO, 0.0); 32]);
+                buf[hit_count] = (p, n, depth);
+                hit_count += 1;
+            }
+        };
         for y in [-hy * 0.35, hy * 0.4] {
             let ye = if y < 0.0 { end_low } else { y };
             for k in [-1.0f32, -0.5, 0.0, 0.5, 1.0] {
-                pts.push(Vec3::new(k * hx(k), ye, hi.z + 0.08));
-                pts.push(Vec3::new(k * hx(k), ye, lo.z - 0.08));
+                probe_local(Vec3::new(k * hx(k), ye, hi.z + 0.08));
+                probe_local(Vec3::new(k * hx(k), ye, lo.z - 0.08));
             }
             for k in [-0.6f32, 0.0, 0.6] {
-                pts.push(Vec3::new(hi.x, y, k * hz(k)));
-                pts.push(Vec3::new(lo.x, y, k * hz(k)));
+                probe_local(Vec3::new(hi.x, y, k * hz(k)));
+                probe_local(Vec3::new(lo.x, y, k * hz(k)));
             }
         }
-        let mut sum = HitSum::default();
-        let probe = |car: &Self, lp: Vec3| {
-            let p = car.pos + car.rot * lp;
-            let push = world.push_out_span(Vec3::new(p.x, p.y - 0.02, p.z), 0.12, 0.04);
-            (push != Vec2::ZERO).then(|| {
-                let depth = push.length();
-                (p, Vec3::new(push.x, 0.0, push.y) / depth, depth)
-            })
-        };
-        let inv = self.rot.inverse();
-        for &lp in &pts {
-            if let Some((p, n, d)) = probe(self, lp) {
-                sum.touch(d, p, n, lp, inv * n);
-            }
-        }
-        if sum.w == 0.0 || self.crash_starts(&sum, shell::CRASH_SPEED, world) {
+        if hit_count == 0 || self.crash_starts(&sum, shell::CRASH_SPEED, world) {
             return;
         }
+        let Some(hits) = hits else {
+            return;
+        };
         if sum.w > 0.0 {
             let (p, n) = (sum.p / sum.w, (sum.n / sum.w).normalize_or(Vec3::Y));
             self.soft_bump(p, n, -(self.vel + self.ang.cross(p - self.pos)).dot(n), 1.0);
         }
-        for lp in pts {
-            let Some((p, n, depth)) = probe(self, lp) else {
-                continue;
+        let pos0 = self.pos;
+        for &(p, n, depth) in &hits[..hit_count] {
+            let delta = self.pos - pos0;
+            let p_cur = p + delta;
+            let along = delta.dot(n);
+            let tan_sq = (delta - n * along).length_squared();
+            let (n, d_rem) = if !(along >= -1e-6 && tan_sq <= 1e-10) {
+                let Some((n_cur, d_cur)) = probe_push(p_cur) else {
+                    continue;
+                };
+                (n_cur, d_cur)
+            } else {
+                let d_rem = depth - along;
+                if d_rem <= 0.0 {
+                    continue;
+                }
+                (n, d_rem)
             };
-            let j = self.apply_contact(p, n, depth, 0.2, 0.35);
+            let j = self.apply_contact(p_cur, n, d_rem, 0.2, 0.35);
             if j > 0.0 {
                 sum.j += j;
             }
@@ -2635,7 +2693,8 @@ fn contact_pass(a: &mut Vehicle, b: &mut Vehicle) {
     let hy = b.spec.half_extents[1];
     let ay = a.spec.half_extents[1];
     let ((blo, bhi), (alo, ahi)) = (b.hull_box(), a.hull_box());
-    let mut pts = Vec::new();
+    let mut pts = [Vec3::ZERO; 24];
+    let mut pts_len = 0usize;
     for y in [-ay * 0.3, ay * 0.5] {
         for kx in [-1.0f32, 0.0, 1.0] {
             for kz in [-1.0f32, -0.5, 0.0, 0.5, 1.0] {
@@ -2644,16 +2703,17 @@ fn contact_pass(a: &mut Vehicle, b: &mut Vehicle) {
                 }
                 let ax = if kx < 0.0 { -alo.x } else { ahi.x };
                 let az = if kz < 0.0 { -alo.z } else { ahi.z };
-                pts.push(Vec3::new(kx * ax, y, kz * az));
+                pts[pts_len] = Vec3::new(kx * ax, y, kz * az);
+                pts_len += 1;
             }
         }
     }
     let cab = b.spec.cabin_height_m;
-    // a probe inside b's box -> (world point, b-local point, normal pushing a out, depth)
-    let probe = |a: &Vehicle, b: &Vehicle, lp: Vec3| {
-        let binv = b.rot.inverse();
-        let p = a.pos + a.rot * lp;
-        let q = binv * (p - b.pos);
+    let binv = b.rot.inverse();
+    let brot = b.rot;
+    let ainv = a.rot.inverse();
+    let probe_box = |p: Vec3, b_pos: Vec3| -> Option<(Vec3, Vec3, f32)> {
+        let q = binv * (p - b_pos);
         let hx = if q.x < 0.0 { -blo.x } else { bhi.x };
         let hz = if q.z < 0.0 { -blo.z } else { bhi.z };
         if q.x.abs() > hx || q.z.abs() > hz || q.y.abs() > hy + cab {
@@ -2667,24 +2727,41 @@ fn contact_pass(a: &mut Vehicle, b: &mut Vehicle) {
         } else {
             (Vec3::Z * q.z.signum(), dz)
         };
-        Some((p, q, b.rot * ln, depth))
+        Some((q, brot * ln, depth))
     };
-    let binv = b.rot.inverse();
-    let ainv = a.rot.inverse();
     let mut sa = HitSum::default();
     let mut sb = HitSum::default();
-    for &lp in &pts {
-        if let Some((p, q, n, depth)) = probe(a, b, lp) {
-            sa.touch(depth, p, n, lp, ainv * n);
-            sb.touch(depth, p, -n, q, binv * -n);
-        }
+    let mut hits: Option<[Vec3; 24]> = None;
+    let mut hit_count = 0usize;
+    for &lp in &pts[..pts_len] {
+        let p = a.pos + a.rot * lp;
+        let Some((q, n, depth)) = probe_box(p, b.pos) else {
+            continue;
+        };
+        sa.touch(depth, p, n, lp, ainv * n);
+        sb.touch(depth, p, -n, q, binv * -n);
+        let buf = hits.get_or_insert([Vec3::ZERO; 24]);
+        buf[hit_count] = p;
+        hit_count += 1;
     }
+    if hit_count == 0 {
+        return;
+    }
+    let Some(hits) = hits else {
+        return;
+    };
     if sa.w > 0.0 && (a.shell.is_some() || b.shell.is_some()) {
         let (p, n) = (sa.p / sa.w, (sa.n / sa.w).normalize_or(Vec3::Y));
         let closing = -(a.vel + a.ang.cross(p - a.pos) - b.vel - b.ang.cross(p - b.pos)).dot(n);
         if closing > shell::CRASH_SPEED {
             // the wheels stand on the ground right now
-            let ground = |c: &Vehicle| c.wheels.iter().filter(|w| w.contact).map(|w| w.contact_point.y).fold(f32::MIN, f32::max);
+            let ground = |c: &Vehicle| {
+                c.wheels
+                    .iter()
+                    .filter(|w| w.contact)
+                    .map(|w| w.contact_point.y)
+                    .fold(f32::MIN, f32::max)
+            };
             let (ga, gb) = (ground(a), ground(b));
             a.begin_crash(p, n, closing, ga);
             b.begin_crash(p, -n, closing, gb);
@@ -2695,28 +2772,33 @@ fn contact_pass(a: &mut Vehicle, b: &mut Vehicle) {
         a.soft_bump(p, n, closing, of_a);
         b.soft_bump(p, -n, closing, of_b);
     }
-    for lp in pts {
-        let Some((p, _q, n, depth)) = probe(a, b, lp) else {
+    let a_pos0 = a.pos;
+    let ma = a.spec.mass_kg;
+    let mb = b.spec.mass_kg;
+    let tot = ma + mb;
+    for &p in &hits[..hit_count] {
+        let p_cur = p + (a.pos - a_pos0);
+        let Some((_q, n, d_rem)) = probe_box(p_cur, b.pos) else {
             continue;
         };
-        let r_a = p - a.pos;
-        let r_b = p - b.pos;
+        if d_rem <= 0.0 {
+            continue;
+        }
+        let r_a = p_cur - a.pos;
+        let r_b = p_cur - b.pos;
         let va = a.vel + a.ang.cross(r_a);
         let vb = b.vel + b.ang.cross(r_b);
         let vn = (va - vb).dot(n);
-        let ma = a.spec.mass_kg;
-        let mb = b.spec.mass_kg;
-        let tot = ma + mb;
-        a.pos += n * depth * 0.5 * (mb / tot);
-        b.pos -= n * depth * 0.5 * (ma / tot);
+        a.pos += n * d_rem * 0.5 * (mb / tot);
+        b.pos -= n * d_rem * 0.5 * (ma / tot);
         if vn >= 0.0 {
             continue;
         }
-        let k = a.lever(p, n) + b.lever(p, n);
+        let k = a.lever(p_cur, n) + b.lever(p_cur, n);
         let j = -(1.0 + 0.15) * vn / k;
         let imp = n * j;
-        a.knock(p, imp);
-        b.knock(p, -imp);
+        a.knock(p_cur, imp);
+        b.knock(p_cur, -imp);
         sa.j += j;
         sb.j += j;
     }
@@ -2728,3 +2810,609 @@ fn contact_pass(a: &mut Vehicle, b: &mut Vehicle) {
 mod tests;
 #[cfg(test)]
 mod level_tests;
+
+#[cfg(test)]
+mod w14b_tests {
+    use super::*;
+    use crate::testworld::{SolidBox, TestWorld};
+    use crate::WaterSample;
+    use std::cell::Cell;
+
+    struct CountingWorld<'a> {
+        inner: &'a TestWorld,
+        ground_below_calls: Cell<usize>,
+        height_calls: Cell<usize>,
+        normal_calls: Cell<usize>,
+        push_out_span_calls: Cell<usize>,
+    }
+
+    impl<'a> CountingWorld<'a> {
+        fn new(inner: &'a TestWorld) -> Self {
+            Self {
+                inner,
+                ground_below_calls: Cell::new(0),
+                height_calls: Cell::new(0),
+                normal_calls: Cell::new(0),
+                push_out_span_calls: Cell::new(0),
+            }
+        }
+
+        fn reset(&self) {
+            self.ground_below_calls.set(0);
+            self.height_calls.set(0);
+            self.normal_calls.set(0);
+            self.push_out_span_calls.set(0);
+        }
+
+        fn total_calls(&self) -> usize {
+            self.ground_below_calls.get()
+                + self.height_calls.get()
+                + self.normal_calls.get()
+                + self.push_out_span_calls.get()
+        }
+    }
+
+    impl WorldQuery for CountingWorld<'_> {
+        fn height(&self, x: f32, z: f32) -> f32 {
+            self.height_calls.set(self.height_calls.get() + 1);
+            self.inner.height(x, z)
+        }
+
+        fn normal(&self, x: f32, z: f32) -> Vec3 {
+            self.normal_calls.set(self.normal_calls.get() + 1);
+            self.inner.normal(x, z)
+        }
+
+        fn blocked(&self, p: Vec3, r: f32) -> bool {
+            self.inner.blocked(p, r)
+        }
+
+        fn push_out(&self, p: Vec3, r: f32) -> Vec2 {
+            self.inner.push_out(p, r)
+        }
+
+        fn push_out_span(&self, p: Vec3, r: f32, h: f32) -> Vec2 {
+            self.push_out_span_calls.set(self.push_out_span_calls.get() + 1);
+            self.inner.push_out_span(p, r, h)
+        }
+
+        fn surface(&self, x: f32, z: f32) -> Surface {
+            self.inner.surface(x, z)
+        }
+
+        fn water(&self, x: f32, z: f32, t: f32) -> Option<WaterSample> {
+            self.inner.water(x, z, t)
+        }
+
+        fn ground_below(&self, p: Vec3) -> f32 {
+            self.ground_below_calls.set(self.ground_below_calls.get() + 1);
+            self.inner.ground_below(p)
+        }
+    }
+
+    struct SubnormalPushWorld {
+        push: Vec2,
+    }
+
+    impl WorldQuery for SubnormalPushWorld {
+        fn height(&self, _x: f32, _z: f32) -> f32 {
+            0.0
+        }
+
+        fn blocked(&self, _p: Vec3, _r: f32) -> bool {
+            false
+        }
+
+        fn push_out(&self, _p: Vec3, _r: f32) -> Vec2 {
+            self.push
+        }
+
+        fn surface(&self, _x: f32, _z: f32) -> Surface {
+            Surface::Asphalt
+        }
+
+        fn water(&self, _x: f32, _z: f32, _t: f32) -> Option<WaterSample> {
+            None
+        }
+    }
+
+    #[test]
+    fn collide_terrain_and_props_use_single_pass_world_queries() {
+        let mut world = TestWorld::flat();
+        world.boxes.push(SolidBox {
+            min: Vec3::new(-4.0, 0.0, 1.8),
+            max: Vec3::new(4.0, 3.0, 4.0),
+        });
+        let cw = CountingWorld::new(&world);
+
+        // Road car (14 hull points): push into terrain and into wall simultaneously.
+        let mut road = Vehicle::new(VehicleArchetype::ApexGT, Vec3::ZERO, 0.0, &world);
+        road.pos = Vec3::new(0.0, 0.15, 0.0);
+        road.vel = Vec3::new(0.0, -4.0, 0.0);
+        cw.reset();
+        road.collide_terrain(&cw);
+        assert_eq!(
+            cw.ground_below_calls.get(),
+            14,
+            "collide_terrain must query ground_below once per hull point (14, not 28)"
+        );
+        assert!(road.pos.y > 0.15, "terrain contact must lift bottomed-out car");
+
+        // Off-roader (18 hull points).
+        let mut crawler = Vehicle::new(VehicleArchetype::Outlander4x4, Vec3::ZERO, 0.0, &world);
+        crawler.pos = Vec3::new(0.0, 0.15, 0.0);
+        crawler.vel = Vec3::new(0.0, -4.0, 0.0);
+        cw.reset();
+        crawler.collide_terrain(&cw);
+        assert_eq!(
+            cw.ground_below_calls.get(),
+            18,
+            "crawl-capable collide_terrain must query ground_below once per hull point (18, not 36)"
+        );
+
+        // Wall contact: nose overlaps box at z=1.8 -> collide_props must make 32 push_out_span calls (not 64).
+        road.pos = Vec3::new(0.0, 0.65, 0.0);
+        road.vel = Vec3::new(0.0, 0.0, 10.0);
+        cw.reset();
+        road.collide_props(&cw);
+        assert_eq!(
+            cw.push_out_span_calls.get(),
+            32,
+            "collide_props must query push_out_span once per probe point (32, not 64)"
+        );
+        assert!(road.vel.z < 10.0, "wall contact must decelerate car");
+    }
+
+    #[test]
+    fn collide_props_subnormal_push_out_produces_zero_nans() {
+        let flat = TestWorld::flat();
+        for subnormal in [
+            Vec2::new(1e-30, 0.0),
+            Vec2::new(0.0, f32::MIN_POSITIVE * 1e-4),
+            Vec2::new(-1e-38, 1e-38),
+            Vec2::new(f32::NAN, 0.0),
+        ] {
+            let mut car = Vehicle::new(VehicleArchetype::ApexGT, Vec3::ZERO, 0.0, &flat);
+            car.vel = Vec3::new(0.0, 0.0, 12.0);
+            let w = SubnormalPushWorld { push: subnormal };
+            car.collide_props(&w);
+            assert!(car.pos.is_finite(), "pos NaN on subnormal push {subnormal:?}");
+            assert!(car.vel.is_finite(), "vel NaN on subnormal push {subnormal:?}");
+            assert!(car.ang.is_finite(), "ang NaN on subnormal push {subnormal:?}");
+            assert!(car.rot.is_finite() && car.rot.is_normalized());
+        }
+    }
+
+    #[test]
+    fn collision_parity_terrain_wall_and_car_to_car() {
+        let mut world = TestWorld::flat();
+        world.boxes.push(SolidBox {
+            min: Vec3::new(-5.0, 0.0, 2.0),
+            max: Vec3::new(5.0, 3.0, 5.0),
+        });
+
+        // 1. Flat-ground slam: car should resolve to ground level without over-ejecting upward.
+        let mut slam = Vehicle::new(VehicleArchetype::ApexGT, Vec3::ZERO, 0.0, &world);
+        slam.pos = Vec3::new(0.0, 0.25, -10.0);
+        slam.vel = Vec3::new(0.0, -5.0, 0.0);
+        slam.collide_terrain(&world);
+        assert!(slam.pos.is_finite() && slam.vel.is_finite());
+        assert!(slam.pos.y > 0.25 && slam.pos.y < 0.85, "no multi-point over-ejection: y={}", slam.pos.y);
+        assert!(slam.vel.y > -1.0, "downward velocity arrested: vy={}", slam.vel.y);
+
+        // 2. Wall impact: car moving +Z into wall at z=2.0 rebounds cleanly with finite state.
+        let mut wall_car = Vehicle::new(VehicleArchetype::VanguardMuscle, Vec3::ZERO, 0.0, &world);
+        wall_car.pos = Vec3::new(0.0, 0.65, 0.2);
+        wall_car.vel = Vec3::new(0.0, 0.0, 14.0);
+        wall_car.collide_props(&world);
+        assert!(wall_car.pos.is_finite() && wall_car.vel.is_finite());
+        assert!(wall_car.pos.z < 0.2, "wall must push car back along -Z");
+        assert!(wall_car.vel.z < 0.0, "head-on wall hit must reverse forward speed: vz={}", wall_car.vel.z);
+
+        // 3. Car-to-car head-on collision: symmetric separation & momentum conservation.
+        let mut a = Vehicle::new(VehicleArchetype::ApexGT, Vec3::ZERO, 0.0, &world);
+        let mut b = Vehicle::new(VehicleArchetype::ApexGT, Vec3::ZERO, std::f32::consts::PI, &world);
+        a.pos = Vec3::new(0.0, 0.65, -1.9);
+        b.pos = Vec3::new(0.0, 0.65, 1.9);
+        a.vel = Vec3::new(0.0, 0.0, 8.0);
+        b.vel = Vec3::new(0.0, 0.0, -8.0);
+        let p_before = a.vel * a.spec.mass_kg + b.vel * b.spec.mass_kg;
+        collide_cars(&mut a, &mut b);
+        let p_after = a.vel * a.spec.mass_kg + b.vel * b.spec.mass_kg;
+        assert!(a.pos.is_finite() && b.pos.is_finite());
+        assert!(a.pos.z < -1.9 && b.pos.z > 1.9, "cars must separate");
+        assert!(a.vel.z < 0.0 && b.vel.z > 0.0, "head-on impact must reverse both cars");
+        assert!(
+            (p_after - p_before).length() < 1e-1,
+            "linear momentum must be conserved: before={p_before:?} after={p_after:?}"
+        );
+    }
+
+    #[test]
+    fn collide_props_revalidates_corner_contacts_after_lateral_push() {
+        let mut world = TestWorld::flat();
+        world.boxes.push(SolidBox {
+            min: Vec3::new(0.0, 0.0, 0.0),
+            max: Vec3::new(4.0, 3.0, 4.0),
+        });
+
+        // 1. Stationary unrotated ApexGT at (-0.9, 0.65, 0) beside box (0,0,0)..(4,3,4).
+        let mut car = Vehicle::new(VehicleArchetype::ApexGT, Vec3::ZERO, 0.0, &world);
+        car.pos = Vec3::new(-0.9, 0.65, 0.0);
+        car.vel = Vec3::ZERO;
+        car.events.clear();
+        car.collide_props(&world);
+        assert!(car.pos.x < -0.9, "must push clear along -X, got x={}", car.pos.x);
+        assert!(
+            car.pos.z.abs() < 1e-5,
+            "stale cached -Z contact must not push car backwards: z={}",
+            car.pos.z
+        );
+
+        // 2. Same corner geometry with incoming +Z velocity: no spurious -Z impulse or damage.
+        let mut moving = Vehicle::new(VehicleArchetype::ApexGT, Vec3::ZERO, 0.0, &world);
+        moving.pos = Vec3::new(-0.9, 0.65, 0.0);
+        moving.vel = Vec3::new(0.0, 0.0, 6.0);
+        moving.events.clear();
+        moving.collide_props(&world);
+        assert!(moving.pos.x < -0.9, "must push clear along -X, got x={}", moving.pos.x);
+        assert!(
+            moving.pos.z.abs() < 1e-5,
+            "stale cached -Z contact must not push moving car backwards: z={}",
+            moving.pos.z
+        );
+        assert!(
+            (moving.vel.z - 6.0).abs() < 1e-4,
+            "stale cached -Z contact must not apply Z impulse: vz={}",
+            moving.vel.z
+        );
+        assert!(
+            !moving
+                .events
+                .iter()
+                .any(|e| matches!(e, VehicleEvent::Impact { .. })),
+            "stale cached -Z contact must not emit impact damage: {:?}",
+            moving.events
+        );
+
+        // 3. Exact parity against legacy re-querying pass on this corner scenario.
+        let mut legacy = Vehicle::new(VehicleArchetype::ApexGT, Vec3::ZERO, 0.0, &world);
+        legacy.pos = Vec3::new(-0.9, 0.65, 0.0);
+        legacy.vel = Vec3::new(0.0, 0.0, 6.0);
+        legacy.events.clear();
+        legacy_collide_props(&mut legacy, &world);
+        assert!(
+            (moving.pos - legacy.pos).length() < 1e-5,
+            "pos mismatch vs legacy re-querying pass: got {:?} expected {:?}",
+            moving.pos,
+            legacy.pos
+        );
+        assert!(
+            (moving.vel - legacy.vel).length() < 1e-4,
+            "vel mismatch vs legacy re-querying pass: got {:?} expected {:?}",
+            moving.vel,
+            legacy.vel
+        );
+    }
+
+    #[test]
+    fn contact_pass_revalidates_finite_box_bounds_at_corner() {
+        let world = TestWorld::flat();
+        let mut a = Vehicle::new(VehicleArchetype::ApexGT, Vec3::ZERO, 0.0, &world);
+        let mut b = Vehicle::new(VehicleArchetype::ApexGT, Vec3::ZERO, 0.0, &world);
+        let (blo, bhi) = b.hull_box();
+        a.spec.half_extents[2] = 1.6;
+        let (_alo, ahi) = a.hull_box();
+        // Tilt `a` so its earlier side probes (kx=1, kz=0.0) penetrate deeper into `b`'s -X face
+        // (dx ~ 0.40 m) while its later front-right corner probe (kx=1, kz=1.0) sits barely inside
+        // both -X and +Z (dx ~ 0.07 m, dz ~ 0.02 m -> +Z). After the -X separation moves rel_x by
+        // ~ -0.20 m, the corner probe is completely outside `b`'s finite box.
+        a.rot = Quat::from_rotation_y(-0.15);
+        a.spec.mass_kg = 1000.0;
+        b.spec.mass_kg = 1000.0;
+        let corner_local = Vec3::new(ahi.x, 0.0, ahi.z);
+        let corner_rot = a.rot * corner_local;
+        a.pos = Vec3::new(blo.x - ahi.x + 0.40, 0.65, bhi.z - corner_rot.z - 0.02);
+        b.pos = Vec3::new(0.0, 0.65, 0.0);
+        a.vel = Vec3::new(0.0, 0.0, -6.0);
+        b.vel = Vec3::ZERO;
+        // Sanity-check initial overlap geometry: front-right corner starts inside `b` with +Z exit,
+        // and rear-right corner is far from `blo.z` (exits along -X, not -Z).
+        let q0 = b.rot.inverse() * (a.pos + corner_rot - b.pos);
+        assert!(
+            q0.x > blo.x && q0.x < bhi.x && q0.z > blo.z && q0.z < bhi.z,
+            "corner must initially be inside b: q0={q0:?} blo={blo:?} bhi={bhi:?}"
+        );
+        assert!(
+            (bhi.z - q0.z) < (q0.x - blo.x),
+            "corner's initial shallowest exit must be +Z: dx={} dz={}",
+            q0.x - blo.x,
+            bhi.z - q0.z
+        );
+        let rear_corner = b.rot.inverse() * (a.pos + a.rot * Vec3::new(ahi.x, 0.0, -ahi.z) - b.pos);
+        assert!(
+            (rear_corner.z - blo.z) > (rear_corner.x - blo.x),
+            "rear corner must exit along -X, not -Z: {rear_corner:?} blo={blo:?}"
+        );
+        let z0 = a.pos.z;
+        let vz0 = a.vel.z;
+        contact_pass(&mut a, &mut b);
+        assert!(a.pos.is_finite() && b.pos.is_finite());
+        assert_eq!(
+            a.pos.z, z0,
+            "stale +Z corner probe must not shift a.pos.z: {z0} -> {}",
+            a.pos.z
+        );
+        assert_eq!(
+            a.vel.z, vz0,
+            "stale +Z corner probe must not alter a.vel.z: {vz0} -> {}",
+            a.vel.z
+        );
+    }
+
+    #[test]
+    fn collide_terrain_revalidates_after_horizontal_shift_off_deck() {
+        struct SlopedDeckWorld {
+            base: TestWorld,
+        }
+        impl WorldQuery for SlopedDeckWorld {
+            fn height(&self, x: f32, z: f32) -> f32 {
+                if x >= 0.0 && z >= 0.0 {
+                    // Steep slope facing -X so first hit shifts car along -X off the x=0 deck edge.
+                    0.5 + x * 0.5
+                } else {
+                    0.0
+                }
+            }
+            fn normal(&self, x: f32, z: f32) -> Vec3 {
+                if x >= 0.0 && z >= 0.0 {
+                    Vec3::new(-0.5, 1.0, 0.0).normalize()
+                } else {
+                    Vec3::Y
+                }
+            }
+            fn blocked(&self, p: Vec3, r: f32) -> bool {
+                self.base.blocked(p, r)
+            }
+            fn push_out(&self, p: Vec3, r: f32) -> Vec2 {
+                self.base.push_out(p, r)
+            }
+            fn surface(&self, x: f32, z: f32) -> Surface {
+                self.base.surface(x, z)
+            }
+            fn water(&self, x: f32, z: f32, t: f32) -> Option<WaterSample> {
+                self.base.water(x, z, t)
+            }
+            fn ground_below(&self, p: Vec3) -> f32 {
+                self.height(p.x, p.z)
+            }
+        }
+        let world = SlopedDeckWorld {
+            base: TestWorld::flat(),
+        };
+        let mut car = Vehicle::new(VehicleArchetype::ApexGT, Vec3::ZERO, 0.0, &world);
+        car.pos = Vec3::new(0.02, 0.4, 1.0);
+        car.vel = Vec3::new(0.0, -3.0, 0.0);
+        let mut legacy = car.clone();
+        car.collide_terrain(&world);
+        legacy_collide_terrain(&mut legacy, &world);
+        assert!(
+            (car.pos - legacy.pos).length() < 1e-4,
+            "collide_terrain must match re-querying pass after horizontal shift across cliff edge: got {:?} expected {:?}",
+            car.pos,
+            legacy.pos
+        );
+    }
+
+    // Legacy 2-pass Vec-allocating collision helpers used strictly by bench_w14b_vehicle_collision_120hz
+    // to measure exact BEFORE vs AFTER release timings and WorldQuery call reduction.
+    fn legacy_hull_points(car: &Vehicle) -> Vec<Vec3> {
+        let [_, hy, hz] = car.spec.half_extents;
+        let (lo, hi) = car.hull_box();
+        let (hx, zs) = (
+            |s: f32| if s < 0.0 { -lo.x } else { hi.x },
+            |s: f32| if s < 0.0 { -lo.z } else { hi.z },
+        );
+        let yb = -hy * 0.78;
+        let roof = hy * 0.9 + car.spec.cabin_height_m;
+        let yb_end = if car.crawl.capable {
+            let overhang = (hz * 0.95 - car.spec.wheelbase_half_z).max(0.0);
+            yb + (overhang * 0.75).min(hy * 0.9)
+        } else {
+            yb
+        };
+        let mut v = Vec::with_capacity(30);
+        for sx in [-1.0f32, 1.0] {
+            for sz in [-1.0f32, 1.0] {
+                v.push(Vec3::new(sx * hx(sx) * 0.9, yb_end, sz * zs(sz) * 0.95));
+                if car.crawl.capable {
+                    v.push(Vec3::new(sx * hx(sx) * 0.9, yb, sz * car.spec.wheelbase_half_z));
+                }
+                v.push(Vec3::new(sx * hx(sx) * 0.68, roof, sz * zs(sz) * 0.25));
+                v.push(Vec3::new(sx * hx(sx), hy * 0.6, sz * zs(sz) * 0.9));
+            }
+        }
+        v.push(Vec3::new(0.0, yb_end, hi.z));
+        v.push(Vec3::new(0.0, yb_end, lo.z));
+        v
+    }
+
+    fn legacy_collide_terrain(car: &mut Vehicle, world: &dyn WorldQuery) {
+        let pts = legacy_hull_points(car);
+        let mut sum = HitSum::default();
+        let probe = |car: &Vehicle, lp: Vec3| {
+            let p = car.pos + car.rot * lp;
+            let g = world.ground_below(Vec3::new(p.x, p.y + 0.6, p.z));
+            (p.y < g).then(|| {
+                let n = if (g - world.height(p.x, p.z)).abs() < 0.05 {
+                    world.normal(p.x, p.z)
+                } else {
+                    Vec3::Y
+                };
+                (p, n, g - p.y)
+            })
+        };
+        let inv = car.rot.inverse();
+        for &lp in &pts {
+            if let Some((p, n, d)) = probe(car, lp) {
+                sum.touch(d, p, n, lp, inv * n);
+            }
+        }
+        if sum.w == 0.0 || car.crash_starts(&sum, shell::SLAM_SPEED, world) {
+            return;
+        }
+        for lp in pts {
+            let Some((p, n, d)) = probe(car, lp) else {
+                continue;
+            };
+            let j = car.apply_contact(p, n, d, 0.12, 0.55);
+            if j > 0.0 {
+                sum.j += j;
+            }
+        }
+        sum.apply(car, 0.7);
+    }
+
+    fn legacy_collide_props(car: &mut Vehicle, world: &dyn WorldQuery) {
+        let hy = car.spec.half_extents[1];
+        let (lo, hi) = car.hull_box();
+        let (hx, hz) = (
+            |s: f32| if s < 0.0 { -lo.x } else { hi.x },
+            |s: f32| if s < 0.0 { -lo.z } else { hi.z },
+        );
+        let mut pts = Vec::with_capacity(20);
+        let end_low = if car.crawl.capable {
+            (-hy * 0.35).max(hy * 0.1)
+        } else {
+            -hy * 0.35
+        };
+        for y in [-hy * 0.35, hy * 0.4] {
+            let ye = if y < 0.0 { end_low } else { y };
+            for k in [-1.0f32, -0.5, 0.0, 0.5, 1.0] {
+                pts.push(Vec3::new(k * hx(k), ye, hi.z + 0.08));
+                pts.push(Vec3::new(k * hx(k), ye, lo.z - 0.08));
+            }
+            for k in [-0.6f32, 0.0, 0.6] {
+                pts.push(Vec3::new(hi.x, y, k * hz(k)));
+                pts.push(Vec3::new(lo.x, y, k * hz(k)));
+            }
+        }
+        let mut sum = HitSum::default();
+        let probe = |car: &Vehicle, lp: Vec3| {
+            let p = car.pos + car.rot * lp;
+            let push = world.push_out_span(Vec3::new(p.x, p.y - 0.02, p.z), 0.12, 0.04);
+            (push != Vec2::ZERO).then(|| {
+                let depth = push.length();
+                (p, Vec3::new(push.x, 0.0, push.y) / depth, depth)
+            })
+        };
+        let inv = car.rot.inverse();
+        for &lp in &pts {
+            if let Some((p, n, d)) = probe(car, lp) {
+                sum.touch(d, p, n, lp, inv * n);
+            }
+        }
+        if sum.w == 0.0 || car.crash_starts(&sum, shell::CRASH_SPEED, world) {
+            return;
+        }
+        for lp in pts {
+            let Some((p, n, depth)) = probe(car, lp) else {
+                continue;
+            };
+            let j = car.apply_contact(p, n, depth, 0.2, 0.35);
+            if j > 0.0 {
+                sum.j += j;
+            }
+        }
+        sum.apply(car, 1.0);
+    }
+
+    #[test]
+    #[ignore]
+    fn bench_w14b_vehicle_collision_120hz() {
+        use std::hint::black_box;
+        use std::time::Instant;
+
+        const VEHICLES: usize = 50;
+        const TICKS: usize = 480;
+
+        let mut world = TestWorld::flat();
+        for i in 0..VEHICLES {
+            let x = (i as f32) * 8.0;
+            world.boxes.push(SolidBox {
+                min: Vec3::new(x - 2.0, 0.0, 1.8),
+                max: Vec3::new(x + 2.0, 3.0, 4.0),
+            });
+        }
+        let archetypes = [
+            VehicleArchetype::ApexGT,
+            VehicleArchetype::VanguardMuscle,
+            VehicleArchetype::Outlander4x4,
+        ];
+        let seed_fleet = || -> Vec<Vehicle> {
+            (0..VEHICLES)
+                .map(|i| {
+                    let x = (i as f32) * 8.0;
+                    Vehicle::new(archetypes[i % archetypes.len()], Vec3::new(x, 0.0, 0.0), 0.0, &world)
+                })
+                .collect()
+        };
+
+        // BEFORE: legacy Vec allocations + 2-pass WorldQuery sweeps.
+        let cw_before = CountingWorld::new(&world);
+        let mut fleet_before = seed_fleet();
+        let t_before = Instant::now();
+        for tick in 0..TICKS {
+            for (i, car) in fleet_before.iter_mut().enumerate() {
+                // Alternate active terrain+wall contact and free-driving frames.
+                if (tick + i) % 2 == 0 {
+                    car.pos = Vec3::new((i as f32) * 8.0, 0.20, 0.15);
+                    car.vel = Vec3::new(0.0, -2.5, 4.0);
+                } else {
+                    car.pos = Vec3::new((i as f32) * 8.0, 0.65, -2.0);
+                    car.vel = Vec3::new(0.0, 0.0, 8.0);
+                }
+                car.events.clear();
+                legacy_collide_terrain(car, black_box(&cw_before));
+                legacy_collide_props(car, black_box(&cw_before));
+                black_box((car.pos, car.vel));
+            }
+        }
+        let d_before = t_before.elapsed();
+        let queries_before = cw_before.total_calls();
+
+        // AFTER: zero-alloc stack arrays + cached single-pass WorldQuery sweeps.
+        let cw_after = CountingWorld::new(&world);
+        let mut fleet_after = seed_fleet();
+        let t_after = Instant::now();
+        for tick in 0..TICKS {
+            for (i, car) in fleet_after.iter_mut().enumerate() {
+                if (tick + i) % 2 == 0 {
+                    car.pos = Vec3::new((i as f32) * 8.0, 0.20, 0.15);
+                    car.vel = Vec3::new(0.0, -2.5, 4.0);
+                } else {
+                    car.pos = Vec3::new((i as f32) * 8.0, 0.65, -2.0);
+                    car.vel = Vec3::new(0.0, 0.0, 8.0);
+                }
+                car.events.clear();
+                car.collide_terrain(black_box(&cw_after));
+                car.collide_props(black_box(&cw_after));
+                black_box((car.pos, car.vel));
+            }
+        }
+        let d_after = t_after.elapsed();
+        let queries_after = cw_after.total_calls();
+
+        let total_steps = (VEHICLES * TICKS) as f64;
+        let before_ns = d_before.as_secs_f64() * 1e9 / total_steps;
+        let after_ns = d_after.as_secs_f64() * 1e9 / total_steps;
+        let query_reduction_pct = (1.0 - (queries_after as f64) / (queries_before as f64)) * 100.0;
+        assert!(queries_after < queries_before, "AFTER must issue strictly fewer WorldQuery calls");
+        println!(
+            "BENCH_W14B_VEHICLE_50V_120HZ: BEFORE={before_ns:.1} ns/veh ({:.2} us/50v) queries={queries_before} -> AFTER={after_ns:.1} ns/veh ({:.2} us/50v) queries={queries_after} (-{query_reduction_pct:.1}%) speedup={:.2}x",
+            before_ns * (VEHICLES as f64) / 1e3,
+            after_ns * (VEHICLES as f64) / 1e3,
+            before_ns / after_ns.max(1e-9),
+        );
+    }
+}
