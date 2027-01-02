@@ -362,6 +362,9 @@ fn main() {
                 debug_ipc_addr = Some(args[i + 1].clone());
                 i += 2;
             }
+            "--debug-ipc-token-file" if i + 1 < args.len() => {
+                i += 2;
+            }
             "--ticks" if i + 1 < args.len() => {
                 ticks = args[i + 1].parse().ok();
                 i += 2;
@@ -400,6 +403,11 @@ fn main() {
         PlayerBootMode::Headless { ticks: 60 }
     };
 
+    let debug_ipc_token_file = parse_debug_ipc_token_file_arg(&args).unwrap_or_else(|err| {
+        eprintln!("{err}");
+        std::process::exit(2);
+    });
+
     if windowed {
         run_windowed_with_personas(scene, debug_ipc_addr.as_deref(), &args, None, personas);
     } else {
@@ -407,16 +415,68 @@ fn main() {
             scene,
             ticks.unwrap_or(60),
             debug_ipc_addr.as_deref(),
+            debug_ipc_token_file.as_deref(),
             mode,
             personas,
         );
     }
 }
 
+fn parse_debug_ipc_token_file_arg(args: &[String]) -> Result<Option<std::path::PathBuf>, String> {
+    let mut found = None;
+    let mut i = 1;
+    while i < args.len() {
+        if args[i] == "--debug-ipc-token-file" {
+            let Some(val) = args.get(i + 1).filter(|s| !s.starts_with("--")) else {
+                return Err("--debug-ipc-token-file requires a file path".into());
+            };
+            found = Some(std::path::PathBuf::from(val));
+            i += 2;
+        } else {
+            i += 1;
+        }
+    }
+    Ok(found.or_else(|| {
+        std::env::var_os(foreplay_player::debug_ipc::DEBUG_IPC_TOKEN_FILE_ENV)
+            .filter(|v| !v.is_empty())
+            .map(std::path::PathBuf::from)
+    }))
+}
+
+fn bind_debug_server_for_launch(
+    runtime: &mut PlayerRuntime,
+    addr: &str,
+    token_file: Option<&std::path::Path>,
+) -> Result<std::net::SocketAddr, foreplay_player::DebugIpcError> {
+    let bound = runtime.bind_debug_server(addr)?;
+    if let Some(path) = token_file {
+        if let Err(err) = runtime.write_debug_session_token_file(path) {
+            runtime.clear_debug_server();
+            return Err(err);
+        }
+        println!(
+            "Debug IPC server listening on {bound} (token file: {})",
+            path.display()
+        );
+    } else if std::env::var_os(foreplay_player::debug_ipc::DEBUG_IPC_TOKEN_ENV).is_some() {
+        println!(
+            "Debug IPC server listening on {bound} (auth: {})",
+            foreplay_player::debug_ipc::DEBUG_IPC_TOKEN_ENV
+        );
+    } else {
+        println!(
+            "Debug IPC server listening on {bound} (auth: generated session token; pass --debug-ipc-token-file <path> or set {} for out-of-process clients)",
+            foreplay_player::debug_ipc::DEBUG_IPC_TOKEN_ENV
+        );
+    }
+    Ok(bound)
+}
+
 fn boot_runtime_with_ipc(
     scene: IrScene,
     ticks: u32,
     debug_ipc_addr: Option<&str>,
+    debug_ipc_token_file: Option<&std::path::Path>,
     mode: PlayerBootMode,
     personas: PortablePersonaScene,
 ) {
@@ -437,11 +497,10 @@ fn boot_runtime_with_ipc(
     }
     runtime.set_portable_personas(personas);
 
-    if let Some(addr) = debug_ipc_addr {
-        match runtime.bind_debug_server(addr) {
-            Ok(bound) => println!("Debug IPC server listening on {bound}"),
-            Err(e) => eprintln!("Failed to bind debug IPC server on {addr}: {e}"),
-        }
+    if let Some(addr) = debug_ipc_addr
+        && let Err(e) = bind_debug_server_for_launch(&mut runtime, addr, debug_ipc_token_file)
+    {
+        eprintln!("Failed to bind debug IPC server on {addr}: {e}");
     }
 
     let summary = runtime.run_headless_ticks(ticks, 1.0 / 60.0);
@@ -465,6 +524,11 @@ fn boot_runtime(scene: IrScene, args: &[String], mode: PlayerBootMode) {
         .and_then(|pos| args.get(pos + 1))
         .map(|s| s.as_str());
 
+    let debug_ipc_token_file = parse_debug_ipc_token_file_arg(args).unwrap_or_else(|err| {
+        eprintln!("{err}");
+        std::process::exit(2);
+    });
+
     if args.iter().any(|a| a == "--windowed") {
         run_windowed(scene, debug_ipc, args, None);
     } else {
@@ -472,6 +536,7 @@ fn boot_runtime(scene: IrScene, args: &[String], mode: PlayerBootMode) {
             scene,
             ticks,
             debug_ipc,
+            debug_ipc_token_file.as_deref(),
             mode,
             PortablePersonaScene::default(),
         );
@@ -832,6 +897,7 @@ struct PlayerApp {
     scene: IrScene,
     personas: PortablePersonaScene,
     debug_ipc_addr: Option<String>,
+    debug_ipc_token_file: Option<std::path::PathBuf>,
     runtime: Option<PlayerRuntime>,
     window: Option<Arc<Window>>,
     presenter: Option<SurfaceSwapchainPresenter<'static>>,
@@ -927,8 +993,14 @@ impl ApplicationHandler for PlayerApp {
                 }
                 runtime.set_portable_personas(std::mem::take(&mut self.personas));
                 let has_personas = !runtime.portable_personas().instances().is_empty();
-                if let Some(ref addr) = self.debug_ipc_addr {
-                    let _ = runtime.bind_debug_server(addr);
+                if let Some(ref addr) = self.debug_ipc_addr
+                    && let Err(e) = bind_debug_server_for_launch(
+                        &mut runtime,
+                        addr,
+                        self.debug_ipc_token_file.as_deref(),
+                    )
+                {
+                    eprintln!("Failed to start debug IPC server on {addr}: {e}");
                 }
 
                 if let (Some(adapter), Some(device)) = (
@@ -1419,10 +1491,15 @@ fn run_windowed_with_personas(
     let event_loop = EventLoop::new().expect("event loop creates");
     event_loop.set_control_flow(ControlFlow::Wait);
 
+    let debug_ipc_token_file = parse_debug_ipc_token_file_arg(args).unwrap_or_else(|err| {
+        eprintln!("{err}");
+        std::process::exit(2);
+    });
     let mut app = PlayerApp {
         scene,
         personas,
         debug_ipc_addr: debug_ipc_addr.map(|s| s.to_string()),
+        debug_ipc_token_file,
         runtime: None,
         window: None,
         presenter: None,
