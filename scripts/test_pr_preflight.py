@@ -3,6 +3,8 @@
 
 from __future__ import annotations
 
+import ast
+from collections import defaultdict, deque
 import contextlib
 import io
 import json
@@ -15,6 +17,7 @@ import subprocess
 import sys
 import tempfile
 import time
+import tomllib
 import unittest
 
 SCRIPT_DIR = Path(__file__).resolve().parent
@@ -980,7 +983,60 @@ class TestCliInterface(unittest.TestCase):
 
 
 class TestPrCiWorkflowContract(unittest.TestCase):
-    def test_pr_ci_workflow_yaml_valid_and_wires_gates(self) -> None:
+    @staticmethod
+    def _load_workflow_yaml(wf_path: Path) -> dict[str, object] | None:
+        raw = wf_path.read_text(encoding="utf-8")
+        try:
+            import yaml  # type: ignore[import-not-found]
+
+            return yaml.safe_load(raw)
+        except ModuleNotFoundError:
+            ruby = shutil.which("ruby")
+            if not ruby:
+                return None
+            proc = subprocess.run(
+                [
+                    ruby,
+                    "-ryaml",
+                    "-rjson",
+                    "-e",
+                    "puts JSON.generate(YAML.load_file(ARGV[0]))",
+                    str(wf_path),
+                ],
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            if proc.returncode != 0:
+                raise AssertionError(f"Ruby YAML parse failed: {proc.stderr}")
+            return json.loads(proc.stdout)
+
+    @staticmethod
+    def _extract_py_blocks(raw: str) -> list[str]:
+        blocks: list[str] = []
+        for body, indent in re.findall(r"<<'PY'\n(.*?)\n([ ]*)PY\b", raw, flags=re.DOTALL):
+            dedented = [ln[len(indent) :] if ln.startswith(indent) else ln for ln in body.splitlines()]
+            blocks.append("\n".join(dedented))
+        return blocks
+
+    @classmethod
+    def _exec_ast_defs(cls, source: str, wanted_names: set[str], extra_globals: dict[str, object]) -> dict[str, object]:
+        tree = ast.parse(source)
+        selected_nodes: list[ast.stmt] = []
+        for node in tree.body:
+            if isinstance(node, ast.FunctionDef) and node.name in wanted_names:
+                selected_nodes.append(node)
+            elif isinstance(node, ast.Assign):
+                targets = {t.id for t in node.targets if isinstance(t, ast.Name)}
+                if targets & wanted_names:
+                    selected_nodes.append(node)
+        mod = ast.Module(body=selected_nodes, type_ignores=[])
+        ast.fix_missing_locations(mod)
+        ns: dict[str, object] = dict(extra_globals)
+        exec(compile(mod, "pr-ci.yml:extracted", "exec"), ns)
+        return ns
+
+    def test_pr_ci_workflow_yaml_and_shell_syntax(self) -> None:
         wf_path = REPO_ROOT / ".github" / "workflows" / "pr-ci.yml"
         self.assertTrue(wf_path.is_file(), msg=f"missing workflow: {wf_path}")
         raw = wf_path.read_text(encoding="utf-8")
@@ -993,39 +1049,13 @@ class TestPrCiWorkflowContract(unittest.TestCase):
             )
 
         # Verify every embedded `python3 ... <<'PY'` heredoc compiles cleanly.
-        py_blocks = re.findall(r"<<'PY'\n(.*?)\n([ ]*)PY\b", raw, flags=re.DOTALL)
-        self.assertGreaterEqual(len(py_blocks), 1, msg="expected embedded Python blocks in pr-ci.yml")
-        for block_idx, (body, indent) in enumerate(py_blocks):
-            dedented_lines = [
-                ln[len(indent) :] if ln.startswith(indent) else ln for ln in body.splitlines()
-            ]
-            compile("\n".join(dedented_lines), f"pr-ci.yml:py_block_{block_idx}", "exec")
+        py_blocks = self._extract_py_blocks(raw)
+        self.assertGreaterEqual(len(py_blocks), 2, msg="expected embedded Python blocks in pr-ci.yml")
+        for block_idx, code in enumerate(py_blocks):
+            compile(code, f"pr-ci.yml:py_block_{block_idx}", "exec")
 
-        # 2. Full YAML parsing via PyYAML when installed, or Ruby's stdlib Psych parser.
-        doc: dict[str, object] | None = None
-        try:
-            import yaml  # type: ignore[import-not-found]
-
-            doc = yaml.safe_load(raw)
-        except ModuleNotFoundError:
-            ruby = shutil.which("ruby")
-            if ruby:
-                proc = subprocess.run(
-                    [
-                        ruby,
-                        "-ryaml",
-                        "-rjson",
-                        "-e",
-                        "puts JSON.generate(YAML.load_file(ARGV[0]))",
-                        str(wf_path),
-                    ],
-                    capture_output=True,
-                    text=True,
-                    check=False,
-                )
-                self.assertEqual(proc.returncode, 0, msg=f"Ruby YAML parse failed: {proc.stderr}")
-                doc = json.loads(proc.stdout)
-
+        # 2. Full YAML parsing + bash -n check on every shell run: step.
+        doc = self._load_workflow_yaml(wf_path)
         if doc is not None:
             self.assertIsInstance(doc, dict)
             jobs = doc.get("jobs")
@@ -1038,20 +1068,209 @@ class TestPrCiWorkflowContract(unittest.TestCase):
             self.assertIn("scripts-tests", summary_needs)
             self.assertIn("check", summary_needs)
 
-        # 3. Verify pr_preflight.py and all 4 scripts unittest targets are wired and exist.
+            bash = shutil.which("bash")
+            if bash:
+                checked_steps = 0
+                for job_id, job in jobs.items():
+                    for step in job.get("steps", []):
+                        run_script = step.get("run")
+                        if not isinstance(run_script, str):
+                            continue
+                        sanitized = re.sub(r"\$\{\{.*?\}\}", "gh_expr", run_script)
+                        proc = subprocess.run(
+                            [bash, "-n"],
+                            input=sanitized,
+                            capture_output=True,
+                            text=True,
+                            check=False,
+                        )
+                        self.assertEqual(
+                            proc.returncode,
+                            0,
+                            msg=f"bash -n failed for job={job_id} step={step.get('name')!r}: {proc.stderr}",
+                        )
+                        checked_steps += 1
+                self.assertGreaterEqual(checked_steps, 6)
+
+        # 3. Verify pr_preflight.py gate is wired.
         self.assertIn(
             "python3 scripts/pr_preflight.py --zero-ai --license-firewall --check-diff --base \"$PR_BASE\"",
             raw,
         )
-        expected_tests = (
+
+    def test_pr_ci_dev_dependencies_propagation_and_cycle_safety(self) -> None:
+        wf_path = REPO_ROOT / ".github" / "workflows" / "pr-ci.yml"
+        py_blocks = self._extract_py_blocks(wf_path.read_text(encoding="utf-8"))
+        plan_src = next(
+            (b for b in py_blocks if "def collect_crate_deps(" in b and "def plan_affected_crates(" in b),
+            None,
+        )
+        self.assertIsNotNone(plan_src, msg="missing collect_crate_deps / plan_affected_crates in pr-ci.yml")
+        assert plan_src is not None
+
+        ns = self._exec_ast_defs(
+            plan_src,
+            {"collect_dep_names", "collect_crate_deps", "plan_affected_crates"},
+            {"defaultdict": defaultdict, "deque": deque},
+        )
+        collect_crate_deps = ns["collect_crate_deps"]
+        plan_affected_crates = ns["plan_affected_crates"]
+
+        # Synthetic graph covering:
+        # - normal dep chain: core <- mid <- app
+        # - direct dev-dep: verifier dev-depends on core (renamed package)
+        # - target-scoped dev-dep + workspace alias: target_consumer dev-depends on mid
+        # - cycle via dev-dep: core dev-depends on app (must not drag unrelated consumers or loop)
+        # - self-dev-dep: core lists itself in dev-dependencies (must be discarded)
+        pkg_to_dir = {
+            "core": "crates/core",
+            "mid": "crates/mid",
+            "app": "crates/app",
+            "verifier": "crates/verifier",
+            "target-consumer": "crates/target-consumer",
+            "downstream-of-verifier": "crates/downstream-of-verifier",
+        }
+        ws_aliases = {"mid_ws": "mid"}
+        manifests = {
+            "core": {
+                "dev-dependencies": {
+                    "app": {"path": "../app"},
+                    "core": {"path": ".", "features": ["test-helpers"]},
+                },
+            },
+            "mid": {"dependencies": {"core": {"path": "../core"}}},
+            "app": {"dependencies": {"mid": {"path": "../mid"}}},
+            "verifier": {
+                "dev-dependencies": {"core_renamed": {"package": "core", "path": "../core"}},
+            },
+            "target-consumer": {
+                "target": {
+                    'cfg(target_os = "linux")': {
+                        "dev-dependencies": {"mid_ws": {"workspace": True}},
+                    }
+                }
+            },
+            "downstream-of-verifier": {
+                "dependencies": {"verifier": {"path": "../verifier"}},
+            },
+        }
+        pkg_deps: dict[str, set[str]] = {}
+        pkg_dev_deps: dict[str, set[str]] = {}
+        for pkg, data in manifests.items():
+            norm, dev = collect_crate_deps(data, pkg, pkg_to_dir, ws_aliases)
+            pkg_deps[pkg] = norm
+            pkg_dev_deps[pkg] = dev
+
+        self.assertNotIn("core", pkg_dev_deps["core"])
+        self.assertEqual(pkg_dev_deps["verifier"], {"core"})
+        self.assertEqual(pkg_dev_deps["target-consumer"], {"mid"})
+
+        # Editing core must select normal reverse deps (core, mid, app) + 1-hop dev-dep consumers
+        # (verifier, target-consumer), while NOT propagating transitively through verifier's dev-dep
+        # into downstream-of-verifier.
+        selected, lib_aff, dev_only = plan_affected_crates({"core"}, pkg_deps, pkg_dev_deps)
+        self.assertEqual(lib_aff, {"core", "mid", "app"})
+        self.assertEqual(dev_only, ["target-consumer", "verifier"])
+        self.assertEqual(selected, ["app", "core", "mid", "target-consumer", "verifier"])
+
+        # Editing app triggers core's dev-dep (1-hop), without cycling back into mid or verifier.
+        selected_app, lib_app, dev_app = plan_affected_crates({"app"}, pkg_deps, pkg_dev_deps)
+        self.assertEqual(lib_app, {"app"})
+        self.assertEqual(dev_app, ["core"])
+        self.assertEqual(selected_app, ["app", "core"])
+
+        # Live workspace sanity check (read-only TOML parse, zero Cargo):
+        with (REPO_ROOT / "Cargo.toml").open("rb") as f:
+            ws = tomllib.load(f)
+        live_pkg_to_dir: dict[str, str] = {}
+        live_manifests: dict[str, dict[str, object]] = {}
+        for rel in ws["workspace"]["members"]:
+            with (REPO_ROOT / rel / "Cargo.toml").open("rb") as f:
+                data = tomllib.load(f)
+            name = data["package"]["name"]
+            live_pkg_to_dir[name] = rel
+            live_manifests[name] = data
+        live_aliases = {
+            k: v["package"]
+            for k, v in (ws.get("workspace", {}).get("dependencies") or {}).items()
+            if isinstance(v, dict) and isinstance(v.get("package"), str)
+        }
+        live_norm: dict[str, set[str]] = {}
+        live_dev: dict[str, set[str]] = {}
+        for name, data in live_manifests.items():
+            n_set, d_set = collect_crate_deps(data, name, live_pkg_to_dir, live_aliases)
+            live_norm[name] = n_set
+            live_dev[name] = d_set
+
+        # Known dev-dependency edges in the live workspace must propagate cleanly without cycle blowup.
+        if "foreplay-powder" in live_pkg_to_dir and "foreplay-showcase" in live_pkg_to_dir:
+            sel_pow, _, dev_pow = plan_affected_crates({"foreplay-powder"}, live_norm, live_dev)
+            self.assertIn("foreplay-showcase", sel_pow)
+            self.assertIn("foreplay-showcase", dev_pow)
+            self.assertNotIn("foreplay-editor", sel_pow)
+        if "foreplay-porthost" in live_pkg_to_dir and "foreplay-export" in live_pkg_to_dir:
+            sel_ph, _, _ = plan_affected_crates({"foreplay-porthost"}, live_norm, live_dev)
+            self.assertIn("foreplay-export", sel_ph)
+
+    def test_pr_ci_hermetic_scripts_tests_discovery_and_classification(self) -> None:
+        wf_path = REPO_ROOT / ".github" / "workflows" / "pr-ci.yml"
+        py_blocks = self._extract_py_blocks(wf_path.read_text(encoding="utf-8"))
+        scripts_src = next(
+            (b for b in py_blocks if "NON_HERMETIC_TESTS" in b and "def discover_hermetic_tests(" in b),
+            None,
+        )
+        self.assertIsNotNone(scripts_src, msg="missing NON_HERMETIC_TESTS / discover_hermetic_tests in pr-ci.yml")
+        assert scripts_src is not None
+
+        ns = self._exec_ast_defs(
+            scripts_src,
+            {"NON_HERMETIC_TESTS", "discover_hermetic_tests"},
+            {},
+        )
+        non_hermetic = ns["NON_HERMETIC_TESTS"]
+        discover_hermetic_tests = ns["discover_hermetic_tests"]
+        self.assertIsInstance(non_hermetic, dict)
+        assert isinstance(non_hermetic, dict)
+
+        for rel, reason in non_hermetic.items():
+            self.assertIsInstance(reason, str)
+            self.assertTrue(reason.strip(), msg=f"empty exclusion reason for {rel}")
+
+        suites, stale, discovered = discover_hermetic_tests(REPO_ROOT)
+        self.assertEqual(stale, [], msg=f"stale NON_HERMETIC_TESTS entries in pr-ci.yml: {stale}")
+        self.assertEqual(
+            set(suites) | set(non_hermetic),
+            set(discovered),
+            msg="every scripts/**/test_*.py and tests/**/test_*.py must be either covered or classified",
+        )
+        self.assertEqual(set(suites) & set(non_hermetic), set())
+
+        # Baseline critical suites and broad hermetic coverage must stay wired.
+        for required in (
             "scripts/test_pr_preflight.py",
             "scripts/test_merge_gate.py",
             "scripts/tests/test_handover.py",
             "tests/test_colab_cargo.py",
-        )
-        for rel in expected_tests:
-            self.assertIn(rel, raw, msg=f"{rel} not wired into pr-ci.yml scripts-tests")
-            self.assertTrue((REPO_ROOT / rel).is_file(), msg=f"wired test file missing: {rel}")
+        ):
+            self.assertIn(required, suites, msg=f"{required} must be covered by scripts-tests")
+        self.assertGreaterEqual(len(suites), 40, msg=f"expected >=40 hermetic suites, got {len(suites)}")
+
+        # Guard against accidentally wiring a non-stdlib ML/image dependency suite into hermetic CI.
+        forbidden_top_level = {"numpy", "PIL", "cv2", "torch", "mlx", "scipy", "matplotlib", "pytest"}
+        for rel in suites:
+            tree = ast.parse((REPO_ROOT / rel).read_text(encoding="utf-8"), filename=rel)
+            top_imports: set[str] = set()
+            for node in tree.body:
+                if isinstance(node, ast.Import):
+                    top_imports.update(a.name.split(".")[0] for a in node.names)
+                elif isinstance(node, ast.ImportFrom) and node.module and node.level == 0:
+                    top_imports.add(node.module.split(".")[0])
+            leaked = sorted(top_imports & forbidden_top_level)
+            self.assertEqual(
+                leaked,
+                [],
+                msg=f"hermetic suite {rel} imports non-stdlib package(s) {leaked}; classify in NON_HERMETIC_TESTS",
+            )
 
 
 if __name__ == "__main__":
