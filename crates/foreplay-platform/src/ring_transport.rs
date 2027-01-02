@@ -370,44 +370,57 @@ impl PreallocatedPacketRing {
     /// [`TransportExecutionMode::LiveHardware`] mode instead of silently discarding packets.
     ///
     /// In [`TransportExecutionMode::DeterministicHostModel`] mode, drains queued TX packets into
-    /// the inspectable loopback/sink ring so callers and tests can verify 100% byte delivery.
+    /// the inspectable loopback/sink ring until either the TX ring is empty or the sink is full.
+    /// When the sink is full, draining stops (backpressure), remaining packets stay pending in
+    /// the TX ring, `backpressure_events` is incremented, and no undelivered sink packet is
+    /// overwritten. Returns the exact number of packets moved into the sink.
     pub fn flush_tx_checked(&mut self) -> Result<usize, TransportError> {
         if self.mode == TransportExecutionMode::LiveHardware {
             return Err(TransportError::UnboundHardwareDriver);
         }
-        let count = self.pending_tx();
-        if count == 0 {
+        if self.pending_tx() == 0 {
             return Ok(0);
         }
         let cap = self.tx_sink_ring.len();
+        let mut flushed = 0usize;
         while self.tx_head != self.tx_tail {
-            let src_idx = self.tx_head & self.mask;
             if self.pending_tx_sink() >= cap {
-                self.tx_sink_head = self.tx_sink_head.wrapping_add(1);
+                self.stats.backpressure_events += 1;
+                break;
             }
+            let src_idx = self.tx_head & self.mask;
             let dst_idx = self.tx_sink_tail & self.mask;
             self.tx_sink_ring[dst_idx].copy_active_from(&self.tx_ring[src_idx]);
             self.tx_sink_tail = self.tx_sink_tail.wrapping_add(1);
             self.tx_head = self.tx_head.wrapping_add(1);
+            flushed += 1;
         }
-        if !self.host.is_sexos() {
+        if flushed > 0 && !self.host.is_sexos() {
             self.stats.syscalls_invoked += 1;
         }
-        Ok(count)
+        Ok(flushed)
     }
 
     /// Flush queued TX packets and loop them back into the RX ring in deterministic host-model
     /// mode (failing closed in live hardware mode). Returns the number of packets delivered to RX.
+    /// Leaves undelivered sink packets untouched when the RX ring is full.
     pub fn loopback_tx_to_rx(&mut self) -> Result<usize, TransportError> {
         let _ = self.flush_tx_checked()?;
         let mut delivered = 0usize;
         let mut slot = PacketSlot::default();
-        while self.pop_flushed_tx(&mut slot) {
+        while self.pending_rx() < self.rx_ring.len() && self.pop_flushed_tx(&mut slot) {
             if self.push_rx_loopback(slot.peer_id, slot.as_slice()) {
                 delivered += 1;
             }
         }
         Ok(delivered)
+    }
+
+    /// Whether the host-model TX sink ring is currently full (backpressured).
+    #[inline]
+    #[must_use]
+    pub fn is_tx_sink_backpressured(&self) -> bool {
+        self.pending_tx_sink() >= self.tx_sink_ring.len()
     }
 
     /// Number of pending RX packets awaiting consumption.
@@ -979,5 +992,73 @@ mod tests {
         );
         assert_eq!(live_doorbell.total_submits(), 0);
         assert_eq!(live_doorbell.shadow_entry(0), Some(0));
+    }
+
+    #[test]
+    fn ring_transport_applies_backpressure_instead_of_overwriting_undelivered_tx() {
+        let mut ring = PreallocatedPacketRing::new(HostTarget::SexOsSilkUserspace, 8);
+        assert_eq!(ring.capacity(), 8);
+
+        for peer in 0u16..8 {
+            let payload = [peer as u8; 4];
+            assert!(ring.enqueue_tx(peer, &payload));
+        }
+        assert_eq!(ring.flush_tx_checked(), Ok(8));
+        assert_eq!(ring.pending_tx(), 0);
+        assert_eq!(ring.pending_tx_sink(), 8);
+        assert!(ring.is_tx_sink_backpressured());
+
+        // Flush peer 8 before draining the sink: must apply backpressure with zero overwrite.
+        assert!(ring.enqueue_tx(8, &[8u8; 4]));
+        assert_eq!(ring.flush_tx_checked(), Ok(0));
+        assert_eq!(
+            ring.pending_tx(),
+            1,
+            "peer 8 must stay pending when the sink is full"
+        );
+        assert_eq!(ring.pending_tx_sink(), 8);
+        assert_eq!(ring.stats().backpressure_events, 1);
+
+        // Drain the sink: peers 0..8 must arrive intact in FIFO order.
+        let mut out = PacketSlot::default();
+        for expected_peer in 0u16..8 {
+            assert!(ring.pop_flushed_tx(&mut out));
+            assert_eq!(out.peer_id, expected_peer);
+            assert_eq!(out.as_slice(), &[expected_peer as u8; 4]);
+        }
+        assert!(!ring.pop_flushed_tx(&mut out));
+        assert!(!ring.is_tx_sink_backpressured());
+
+        // Now flushing succeeds and delivers peer 8 without loss.
+        assert_eq!(ring.flush_tx_checked(), Ok(1));
+        assert_eq!(ring.pending_tx(), 0);
+        assert!(ring.pop_flushed_tx(&mut out));
+        assert_eq!(out.peer_id, 8);
+        assert_eq!(out.as_slice(), &[8u8; 4]);
+
+        // Partial flush: sink holds 6, TX holds 4 -> drains exactly 2, leaves 2 pending.
+        for peer in 10u16..16 {
+            assert!(ring.enqueue_tx(peer, &[peer as u8]));
+        }
+        assert_eq!(ring.flush_tx_checked(), Ok(6));
+        for peer in 16u16..20 {
+            assert!(ring.enqueue_tx(peer, &[peer as u8]));
+        }
+        assert_eq!(ring.flush_tx_checked(), Ok(2));
+        assert_eq!(ring.pending_tx(), 2);
+        assert_eq!(ring.pending_tx_sink(), 8);
+        assert_eq!(ring.stats().backpressure_events, 2);
+
+        for expected_peer in 10u16..18 {
+            assert!(ring.pop_flushed_tx(&mut out));
+            assert_eq!(out.peer_id, expected_peer);
+            assert_eq!(out.as_slice(), &[expected_peer as u8]);
+        }
+        assert_eq!(ring.flush_tx_checked(), Ok(2));
+        for expected_peer in 18u16..20 {
+            assert!(ring.pop_flushed_tx(&mut out));
+            assert_eq!(out.peer_id, expected_peer);
+            assert_eq!(out.as_slice(), &[expected_peer as u8]);
+        }
     }
 }

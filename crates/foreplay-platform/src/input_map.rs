@@ -710,17 +710,25 @@ struct CompiledAction {
     trigger_len: usize,
 }
 
+impl CompiledAction {
+    const TOMBSTONE: Self = Self {
+        deadzone: 1.0,
+        trigger_start: 0,
+        trigger_len: 0,
+    };
+}
+
 /// Central frame-stateful input server managing action transitions and vector computation (Godot 4 `Input`).
 ///
-/// Internally interns action names into dense [`ActionId`] slots with a flat reverse trigger index
-/// and dirty-action bitset so steady-state `feed_event` and batched XR sync run with zero heap
-/// allocations and O(affected actions) work.
+/// Internally interns action names into stable append-only [`ActionId`] slots (with tombstones
+/// for removed actions) and a flat reverse trigger index + dirty-action bitset so steady-state
+/// `feed_event` and batched XR sync run with zero heap allocations and O(affected actions) work.
 #[derive(Clone, Debug)]
 pub struct InputServer {
     map: InputMap,
     synced_map_revision: u64,
+    index_dirty: bool,
     action_ids: HashMap<String, ActionId>,
-    action_names: Vec<String>,
     action_states: Vec<ActionRuntimeState>,
     compiled_actions: Vec<CompiledAction>,
     compiled_triggers: Vec<InputTrigger>,
@@ -763,8 +771,8 @@ impl InputServer {
         let mut server = Self {
             map,
             synced_map_revision: initial_rev,
+            index_dirty: true,
             action_ids: HashMap::new(),
-            action_names: Vec::new(),
             action_states: Vec::new(),
             compiled_actions: Vec::new(),
             compiled_triggers: Vec::new(),
@@ -803,7 +811,12 @@ impl InputServer {
     }
 
     /// Mutable access to input map.
+    ///
+    /// Marks the compiled binding index dirty so mutations and whole-map replacements rebuild on
+    /// the next [`Self::begin_frame`], [`Self::feed_event`], [`Self::feed_event_batched`], or
+    /// [`Self::flush_batched_events`] call.
     pub fn map_mut(&mut self) -> &mut InputMap {
+        self.index_dirty = true;
         &mut self.map
     }
 
@@ -818,7 +831,7 @@ impl InputServer {
     ///
     /// Clears single-frame transition flags (`just_pressed` and `just_released`).
     pub fn begin_frame(&mut self) {
-        if self.synced_map_revision != self.map.revision {
+        if self.index_dirty || self.synced_map_revision != self.map.revision {
             self.rebuild_index();
         }
         for state in &mut self.action_states {
@@ -843,7 +856,7 @@ impl InputServer {
     /// cache-friendly pass with zero heap allocations.
     #[inline]
     pub fn flush_batched_events(&mut self) {
-        if self.synced_map_revision != self.map.revision {
+        if self.index_dirty || self.synced_map_revision != self.map.revision {
             self.rebuild_index();
         }
         if self.any_dirty {
@@ -852,19 +865,11 @@ impl InputServer {
     }
 
     fn rebuild_index(&mut self) {
-        let mut prev_states: HashMap<String, ActionRuntimeState> =
-            HashMap::with_capacity(self.action_names.len());
-        for (name, state) in self.action_names.drain(..).zip(self.action_states.drain(..)) {
-            prev_states.insert(name, state);
+        let mut prev_ids = std::mem::take(&mut self.action_ids);
+        self.action_ids.reserve(self.map.actions.len());
+        for compiled in &mut self.compiled_actions {
+            *compiled = CompiledAction::TOMBSTONE;
         }
-
-        let count = self.map.actions.len().min(u16::MAX as usize);
-        self.action_ids.clear();
-        self.action_ids.reserve(count);
-        self.action_names.reserve(count);
-        self.action_states.reserve(count);
-        self.compiled_actions.clear();
-        self.compiled_actions.reserve(count);
         self.compiled_triggers.clear();
 
         let mut key_buckets: [Vec<ActionId>; KEY_CODE_COUNT] = std::array::from_fn(|_| Vec::new());
@@ -878,12 +883,21 @@ impl InputServer {
             std::array::from_fn(|_| Vec::new());
         let mut pad_axis_unknown_buckets: HashMap<u32, Vec<ActionId>> = HashMap::new();
 
-        for (idx, (action_name, config)) in self.map.actions.iter().take(count).enumerate() {
-            let id = ActionId(idx as u16);
+        for (action_name, config) in &self.map.actions {
+            // Preserve existing ActionId slots for surviving actions; append fresh slots for new
+            // actions so cached IDs are never silently redirected to unrelated actions.
+            let id = if let Some(existing_id) = prev_ids.remove(action_name) {
+                existing_id
+            } else {
+                let next_idx = self.action_states.len();
+                if next_idx >= u16::MAX as usize {
+                    continue;
+                }
+                self.action_states.push(ActionRuntimeState::default());
+                self.compiled_actions.push(CompiledAction::TOMBSTONE);
+                ActionId(next_idx as u16)
+            };
             self.action_ids.insert(action_name.clone(), id);
-            self.action_names.push(action_name.clone());
-            self.action_states
-                .push(prev_states.remove(action_name).unwrap_or_default());
 
             let trigger_start = self.compiled_triggers.len();
             for trigger in &config.triggers {
@@ -925,11 +939,16 @@ impl InputServer {
                 }
             }
             let trigger_len = self.compiled_triggers.len() - trigger_start;
-            self.compiled_actions.push(CompiledAction {
+            self.compiled_actions[id.index()] = CompiledAction {
                 deadzone: config.deadzone,
                 trigger_start,
                 trigger_len,
-            });
+            };
+        }
+
+        // Tombstone removed actions: clear their runtime state and leave their slot unallocated.
+        for dead_id in prev_ids.into_values() {
+            self.action_states[dead_id.index()] = ActionRuntimeState::default();
         }
 
         self.reverse_pool.clear();
@@ -979,10 +998,14 @@ impl InputServer {
         let words = self.action_states.len().div_ceil(64);
         self.dirty_words.clear();
         self.dirty_words.resize(words, 0);
-        for idx in 0..self.action_states.len() {
+        let mut any_live = false;
+        for &id in self.action_ids.values() {
+            let idx = id.index();
             self.dirty_words[idx >> 6] |= 1u64 << (idx & 63);
+            any_live = true;
         }
-        self.any_dirty = !self.action_states.is_empty();
+        self.any_dirty = any_live;
+        self.index_dirty = false;
         self.synced_map_revision = self.map.revision;
     }
 
@@ -1033,7 +1056,7 @@ impl InputServer {
         if matches!(event, InputEvent::MouseMotion { .. }) {
             return;
         }
-        if self.synced_map_revision != self.map.revision {
+        if self.index_dirty || self.synced_map_revision != self.map.revision {
             self.rebuild_index();
         }
 
@@ -1773,5 +1796,107 @@ mod tests {
             "raised deadzone must drop boost below threshold"
         );
         assert!(server.is_action_just_released("boost"));
+    }
+
+    #[test]
+    fn test_action_ids_preserved_across_map_rebuilds() {
+        let mut map = InputMap::new();
+        map.add_action("jump", 0.5);
+        map.action_add_trigger("jump", InputTrigger::key(KeyCode::Space));
+        let mut server = InputServer::new(map);
+
+        let jump_id = server.resolve_action("jump").expect("jump id");
+
+        // Adding a lexicographically earlier action ("crouch") must not redirect jump's ID.
+        server.map_mut().add_action("crouch", 0.5);
+        server
+            .map_mut()
+            .action_add_trigger("crouch", InputTrigger::key(KeyCode::KeyC));
+        server.feed_event(InputEvent::Key {
+            key: KeyCode::Space,
+            pressed: true,
+            ctrl: false,
+            shift: false,
+            alt: false,
+            meta: false,
+        });
+
+        assert_eq!(server.resolve_action("jump"), Some(jump_id));
+        let crouch_id = server.resolve_action("crouch").expect("crouch id");
+        assert_ne!(crouch_id, jump_id);
+        assert!(
+            server.is_action_id_pressed(jump_id),
+            "cached jump_id must still respond to Space"
+        );
+        assert!(
+            !server.is_action_id_pressed(crouch_id),
+            "Space must never activate crouch"
+        );
+        assert!(server.is_action_pressed("jump"));
+        assert!(!server.is_action_pressed("crouch"));
+
+        // Removing "jump" tombstones its slot so adding a new action never aliases it.
+        assert!(server.map_mut().erase_action("jump"));
+        server.map_mut().add_action("attack", 0.5);
+        server
+            .map_mut()
+            .action_add_trigger("attack", InputTrigger::key(KeyCode::KeyF));
+        server.feed_event(InputEvent::Key {
+            key: KeyCode::KeyF,
+            pressed: true,
+            ctrl: false,
+            shift: false,
+            alt: false,
+            meta: false,
+        });
+        assert_eq!(server.resolve_action("jump"), None);
+        let attack_id = server.resolve_action("attack").expect("attack id");
+        assert_ne!(attack_id, jump_id);
+        assert!(
+            !server.is_action_id_pressed(jump_id),
+            "tombstoned jump_id must never alias newly added attack"
+        );
+        assert!(server.is_action_id_pressed(attack_id));
+    }
+
+    #[test]
+    fn test_whole_map_replacement_with_equal_revision_rebuilds_index() {
+        let mut jump_map = InputMap::new();
+        jump_map.add_action("jump", 0.5);
+        jump_map.action_add_trigger("jump", InputTrigger::key(KeyCode::Space));
+
+        let mut fire_map = InputMap::new();
+        fire_map.add_action("fire", 0.5);
+        fire_map.action_add_trigger("fire", InputTrigger::key(KeyCode::KeyF));
+        assert_eq!(
+            jump_map.revision, fire_map.revision,
+            "precondition: both freshly built maps share the same revision counter"
+        );
+
+        let mut server = InputServer::new(jump_map);
+        let old_jump_id = server.resolve_action("jump").expect("jump id");
+
+        *server.map_mut() = fire_map;
+        server.feed_event(InputEvent::Key {
+            key: KeyCode::KeyF,
+            pressed: true,
+            ctrl: false,
+            shift: false,
+            alt: false,
+            meta: false,
+        });
+
+        assert!(server.map().has_action("fire"));
+        assert_eq!(server.resolve_action("jump"), None);
+        let fire_id = server
+            .resolve_action("fire")
+            .expect("replacement map action must be indexed despite equal revision");
+        assert_ne!(
+            fire_id, old_jump_id,
+            "stale jump handle must not alias replacement fire action"
+        );
+        assert!(server.is_action_pressed("fire"));
+        assert!(server.is_action_id_pressed(fire_id));
+        assert!(!server.is_action_id_pressed(old_jump_id));
     }
 }
