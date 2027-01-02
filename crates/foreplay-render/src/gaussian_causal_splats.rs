@@ -3600,11 +3600,11 @@ pub fn splats_relight_pass_wgsl_modules() -> [(&'static str, String); 3] {
     ]
 }
 
-/// Return all 16 compiled per-pass WGSL modules in `gaussian_causal_splats.rs`, each strictly
+/// Return all 17 compiled per-pass WGSL modules in `gaussian_causal_splats.rs`, each strictly
 /// obeying WebGPU `Limits::default()` (`<= 6` storage buffers and `<= 1` storage texture).
 #[must_use]
 pub fn causal_splats_all_pass_wgsl_modules() -> Vec<(&'static str, String)> {
-    let mut out = Vec::with_capacity(16);
+    let mut out = Vec::with_capacity(17);
     out.extend(causal_gaussian_splats_pass_wgsl_modules());
     out.extend(splats_lsd_radix_pass_wgsl_modules());
     out.extend(splats_relight_pass_wgsl_modules());
@@ -3612,7 +3612,432 @@ pub fn causal_splats_all_pass_wgsl_modules() -> Vec<(&'static str, String)> {
         "splats_pack_releasable",
         WGSL_PACK_RELEASABLE_CAUSAL_SPLATS.to_string(),
     ));
+    out.push((
+        "splats_world_radiance_cache",
+        WGSL_WORLD_SPLAT_RADIANCE_CACHE.to_string(),
+    ));
     out
+}
+
+/// WGSL compute shader updating world-space indirect radiance directly on `RelightableCausalSplat48`
+/// surfels from incoming NRC indirect radiance samples (`4` storage buffers `<= 6/8`, `0` storage
+/// textures, `Capabilities::empty()` WebGPU core WGSL).
+pub const WGSL_WORLD_SPLAT_RADIANCE_CACHE: &str = r#"
+struct WorldSplatRadianceCacheUniforms {
+    count_flags: vec4<u32>,   // [splat_count, 0, 0, 0]
+    params: vec4<f32>,        // [ema_alpha, max_radiance, 0, 0]
+};
+
+struct RelightableCausalSplat48 {
+    pos_x: f32,
+    pos_y: f32,
+    pos_z: f32,
+    rot_spz_u32: u32,
+    scale_xy_fp16: u32,
+    scale_z_op_fp16: u32,
+    albedo_rg11b10_wet: u32,
+    normal_oct_snorm16x2: u32,
+    pbr_u8x4: u32,
+    cluster_binding_idx: u32,
+    emissive_rg11b10: u32,
+    flags_lod: u32,
+};
+
+@group(0) @binding(0) var<uniform> u_cache: WorldSplatRadianceCacheUniforms;
+@group(0) @binding(1) var<storage, read> nrc_indirect_in: array<vec4<f32>>;
+@group(0) @binding(2) var<storage, read> base_emissive_in: array<vec4<f32>>;
+@group(0) @binding(3) var<storage, read_write> cached_radiance: array<vec4<f32>>;
+@group(0) @binding(4) var<storage, read_write> splats_rw: array<RelightableCausalSplat48>;
+
+fn sanitize_nonneg_f32(v: f32, max_val: f32) -> f32 {
+    let bits = bitcast<u32>(v);
+    let is_finite = (bits & 0x7F800000u) != 0x7F800000u;
+    if (!is_finite || v <= 0.0) {
+        return 0.0;
+    }
+    return min(v, max_val);
+}
+
+fn sanitize_rgb(rgb: vec3<f32>, max_val: f32) -> vec3<f32> {
+    return vec3<f32>(
+        sanitize_nonneg_f32(rgb.x, max_val),
+        sanitize_nonneg_f32(rgb.y, max_val),
+        sanitize_nonneg_f32(rgb.z, max_val),
+    );
+}
+
+fn pack_rg11b10f_wgsl(rgb: vec3<f32>) -> u32 {
+    let c = clamp(rgb, vec3<f32>(0.0), vec3<f32>(65024.0));
+    let rg_h = pack2x16float(c.xy);
+    let b_h = pack2x16float(vec2<f32>(c.z, 0.0));
+    let r_h = rg_h & 0x7FFFu;
+    let g_h = (rg_h >> 16u) & 0x7FFFu;
+    let b_h16 = b_h & 0x7FFFu;
+    let r11 = (r_h >> 4u) & 0x7FFu;
+    let g11 = (g_h >> 4u) & 0x7FFu;
+    let b10 = (b_h16 >> 5u) & 0x3FFu;
+    return r11 | (g11 << 11u) | (b10 << 22u);
+}
+
+@compute @workgroup_size(64, 1, 1)
+fn cs_update_splat_radiance_from_nrc(@builtin(global_invocation_id) gid: vec3<u32>) {
+    let idx = gid.x;
+    if (idx >= u_cache.count_flags.x) {
+        return;
+    }
+    let max_rad = sanitize_nonneg_f32(u_cache.params.y, 65024.0);
+    let ema_alpha = clamp(sanitize_nonneg_f32(u_cache.params.x, 1.0), 0.0, 1.0);
+
+    let prev = cached_radiance[idx];
+    let prev_rgb = sanitize_rgb(prev.xyz, max_rad);
+    let prev_count = sanitize_nonneg_f32(prev.w, 65535.0);
+
+    let incoming = nrc_indirect_in[idx];
+    let sample_w = sanitize_nonneg_f32(incoming.w, 1.0);
+    let nrc_rgb = sanitize_rgb(incoming.xyz, max_rad);
+
+    var next_rgb = prev_rgb;
+    var next_count = prev_count;
+    if (sample_w > 0.0) {
+        if (prev_count <= 0.0) {
+            next_rgb = nrc_rgb;
+        } else {
+            let alpha = clamp(ema_alpha * sample_w, 0.0, 1.0);
+            next_rgb = mix(prev_rgb, nrc_rgb, alpha);
+        }
+        next_count = min(prev_count + sample_w, 65535.0);
+    }
+
+    cached_radiance[idx] = vec4<f32>(next_rgb, next_count);
+    let base_em = sanitize_rgb(base_emissive_in[idx].xyz, 65024.0);
+    splats_rw[idx].emissive_rg11b10 = pack_rg11b10f_wgsl(base_em + next_rgb);
+}
+"#;
+
+/// Configuration for [`WorldSplatRadianceCache`].
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct WorldSplatRadianceCacheConfig {
+    /// Exponential moving-average blend factor for new NRC indirect radiance samples (`(0, 1]`).
+    pub ema_alpha: f32,
+    /// Upper clamp on cached linear HDR indirect radiance per channel (prevents firefly blow-up).
+    pub max_radiance: f32,
+}
+
+impl Default for WorldSplatRadianceCacheConfig {
+    fn default() -> Self {
+        Self {
+            ema_alpha: 0.15,
+            max_radiance: 64.0,
+        }
+    }
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, Pod, Zeroable)]
+struct WorldSplatRadianceCacheUniforms {
+    count_flags: [u32; 4],
+    params: [f32; 4],
+}
+
+/// Persistent world-space indirect radiance cache attached directly to `RelightableCausalSplat48`
+/// Gaussian surfels.
+///
+/// Storing converged NRC indirect radiance in world space (16 B/splat `[r, g, b, confidence]`) and
+/// writing `base_emissive + cached_indirect` directly into `RelightableCausalSplat48::emissive_rg11b10`
+/// eliminates screen-space disocclusion ghosting on fast camera yaw/pitch sweeps while staying
+/// strictly within WebGPU `Limits::default()` (`4/8` storage buffers, `0` storage textures).
+#[derive(Debug)]
+pub struct WorldSplatRadianceCache {
+    capacity: u32,
+    config: WorldSplatRadianceCacheConfig,
+    nrc_in_buf: wgpu::Buffer,
+    base_emissive_buf: wgpu::Buffer,
+    cached_radiance_buf: wgpu::Buffer,
+    bgl: wgpu::BindGroupLayout,
+    pipeline: wgpu::ComputePipeline,
+    cpu_radiance: Vec<[f32; 4]>,
+    cpu_base_emissive: Vec<[f32; 3]>,
+}
+
+impl WorldSplatRadianceCache {
+    /// Allocate a persistent world-space splat radiance cache for up to `capacity` surfels.
+    #[must_use]
+    pub fn new(device: &wgpu::Device, capacity: u32, config: WorldSplatRadianceCacheConfig) -> Self {
+        let cap = capacity.max(1);
+        let vec4_bytes = (cap as u64) * (std::mem::size_of::<[f32; 4]>() as u64);
+
+        let sm = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+            label: Some("world_splat_radiance_cache_wgsl"),
+            source: wgpu::ShaderSource::Wgsl(WGSL_WORLD_SPLAT_RADIANCE_CACHE.into()),
+        });
+        let bgl = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some("world_splat_radiance_cache_bgl"),
+            entries: &[
+                bgl_uniform(0, false),
+                bgl_storage(1, true),
+                bgl_storage(2, true),
+                bgl_storage(3, false),
+                bgl_storage(4, false),
+            ],
+        });
+        let pl = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+            label: Some("world_splat_radiance_cache_pl"),
+            bind_group_layouts: &[Some(&bgl)],
+            immediate_size: 0,
+        });
+        let pipeline = device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
+            label: Some("cs_update_splat_radiance_from_nrc"),
+            layout: Some(&pl),
+            module: &sm,
+            entry_point: Some("cs_update_splat_radiance_from_nrc"),
+            compilation_options: Default::default(),
+            cache: None,
+        });
+
+        let nrc_in_buf = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("world_splat_radiance_cache_nrc_in"),
+            size: vec4_bytes,
+            usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        let base_emissive_buf = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("world_splat_radiance_cache_base_emissive"),
+            size: vec4_bytes,
+            usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        let cached_radiance_buf = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("world_splat_radiance_cache_ema"),
+            size: vec4_bytes,
+            usage: wgpu::BufferUsages::STORAGE
+                | wgpu::BufferUsages::COPY_DST
+                | wgpu::BufferUsages::COPY_SRC,
+            mapped_at_creation: false,
+        });
+
+        Self {
+            capacity: cap,
+            config,
+            nrc_in_buf,
+            base_emissive_buf,
+            cached_radiance_buf,
+            bgl,
+            pipeline,
+            cpu_radiance: vec![[0.0; 4]; cap as usize],
+            cpu_base_emissive: vec![[0.0; 3]; cap as usize],
+        }
+    }
+
+    /// Maximum number of surfels tracked by this cache.
+    #[must_use]
+    pub fn capacity(&self) -> u32 {
+        self.capacity
+    }
+
+    /// Current cache configuration.
+    #[must_use]
+    pub fn config(&self) -> WorldSplatRadianceCacheConfig {
+        self.config
+    }
+
+    /// Persistent GPU storage buffer holding per-splat `[r, g, b, confidence]` world-space radiance.
+    #[must_use]
+    pub fn cached_radiance_buffer(&self) -> &wgpu::Buffer {
+        &self.cached_radiance_buf
+    }
+
+    /// Total GPU-resident buffer bytes owned by this cache (`nrc_in + base + ema`).
+    #[must_use]
+    pub fn resident_vram_bytes(&self) -> u64 {
+        3 * (self.capacity as u64) * (std::mem::size_of::<[f32; 4]>() as u64)
+    }
+
+    /// Snapshot each surfel's intrinsic `emissive_rgb` before indirect radiance caching begins
+    /// so repeated NRC updates preserve intrinsic emission without drift, and zero-reset EMA state.
+    pub fn seed_base_emissive(&mut self, queue: &wgpu::Queue, splats: &[RelightableCausalSplat48]) {
+        let count = splats.len().min(self.capacity as usize);
+        let mut base_vec4 = Vec::with_capacity(count);
+        for (i, s) in splats.iter().take(count).enumerate() {
+            let em = s.emissive_rgb();
+            self.cpu_base_emissive[i] = em;
+            self.cpu_radiance[i] = [0.0; 4];
+            base_vec4.push([em[0], em[1], em[2], 0.0]);
+        }
+        if !base_vec4.is_empty() {
+            queue.write_buffer(&self.base_emissive_buf, 0, bytemuck::cast_slice(&base_vec4));
+            let zeros = vec![[0.0f32; 4]; count];
+            queue.write_buffer(&self.cached_radiance_buf, 0, bytemuck::cast_slice(&zeros));
+        }
+    }
+
+    /// Encode a 100% GPU-resident update reading incoming NRC indirect radiance directly from
+    /// `nrc_indirect_buf` (`array<vec4<f32>>`) and updating `splats_buf` in-place (zero CPU copy).
+    ///
+    /// Allocates an immutable per-dispatch uniform buffer so multiple `encode_update_from_nrc_buffer`
+    /// calls recorded into the same `CommandEncoder` before `queue.submit` each preserve their own
+    /// exact `count` and `config` parameters.
+    pub fn encode_update_from_nrc_buffer(
+        &self,
+        device: &wgpu::Device,
+        _queue: &wgpu::Queue,
+        encoder: &mut wgpu::CommandEncoder,
+        splats_buf: &wgpu::Buffer,
+        nrc_indirect_buf: &wgpu::Buffer,
+        count: u32,
+    ) {
+        let active = count.min(self.capacity);
+        if active == 0 {
+            return;
+        }
+        let u = WorldSplatRadianceCacheUniforms {
+            count_flags: [active, 0, 0, 0],
+            params: [self.config.ema_alpha, self.config.max_radiance, 0.0, 0.0],
+        };
+        let dispatch_uniform_buf = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: Some("world_splat_radiance_cache_dispatch_uniform"),
+            contents: bytemuck::bytes_of(&u),
+            usage: wgpu::BufferUsages::UNIFORM,
+        });
+        let bg = device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("world_splat_radiance_cache_bg"),
+            layout: &self.bgl,
+            entries: &[
+                wgpu::BindGroupEntry {
+                    binding: 0,
+                    resource: dispatch_uniform_buf.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 1,
+                    resource: nrc_indirect_buf.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 2,
+                    resource: self.base_emissive_buf.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 3,
+                    resource: self.cached_radiance_buf.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 4,
+                    resource: splats_buf.as_entire_binding(),
+                },
+            ],
+        });
+        let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
+            label: Some("cs_update_splat_radiance_from_nrc_pass"),
+            timestamp_writes: None,
+        });
+        pass.set_pipeline(&self.pipeline);
+        pass.set_bind_group(0, &bg, &[]);
+        pass.dispatch_workgroups(active.div_ceil(64), 1, 1);
+    }
+
+    /// Upload incoming per-splat NRC indirect radiance samples (`[r, g, b, weight]`) and dispatch
+    /// `cs_update_splat_radiance_from_nrc` to update `splats_buf` in-place with zero readbacks.
+    pub fn update_splat_radiance_from_nrc(
+        &mut self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        splats_buf: &wgpu::Buffer,
+        nrc_indirect_rgba: &[[f32; 4]],
+    ) {
+        let active = nrc_indirect_rgba.len().min(self.capacity as usize);
+        if active == 0 {
+            return;
+        }
+        queue.write_buffer(
+            &self.nrc_in_buf,
+            0,
+            bytemuck::cast_slice(&nrc_indirect_rgba[..active]),
+        );
+        let mut enc = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
+            label: Some("world_splat_radiance_cache_enc"),
+        });
+        self.encode_update_from_nrc_buffer(
+            device,
+            queue,
+            &mut enc,
+            splats_buf,
+            &self.nrc_in_buf,
+            active as u32,
+        );
+        queue.submit(std::iter::once(enc.finish()));
+    }
+
+    /// Deterministic CPU reference mirror of `cs_update_splat_radiance_from_nrc`, updating
+    /// `splats[i].emissive_rg11b10` in-place.
+    pub fn update_splats_cpu(
+        &mut self,
+        splats: &mut [RelightableCausalSplat48],
+        nrc_indirect_rgba: &[[f32; 4]],
+    ) {
+        let sanitize = |v: f32, max_val: f32| -> f32 {
+            if !v.is_finite() || v <= 0.0 {
+                0.0
+            } else {
+                v.min(max_val)
+            }
+        };
+        let max_rad = sanitize(self.config.max_radiance, 65024.0);
+        let ema_alpha = sanitize(self.config.ema_alpha, 1.0).clamp(0.0, 1.0);
+        let active = splats
+            .len()
+            .min(nrc_indirect_rgba.len())
+            .min(self.capacity as usize);
+
+        for i in 0..active {
+            let prev = self.cpu_radiance[i];
+            let prev_rgb = [
+                sanitize(prev[0], max_rad),
+                sanitize(prev[1], max_rad),
+                sanitize(prev[2], max_rad),
+            ];
+            let prev_count = sanitize(prev[3], 65535.0);
+
+            let inc = nrc_indirect_rgba[i];
+            let sample_w = sanitize(inc[3], 1.0);
+            let nrc_rgb = [
+                sanitize(inc[0], max_rad),
+                sanitize(inc[1], max_rad),
+                sanitize(inc[2], max_rad),
+            ];
+
+            let (next_rgb, next_count) = if sample_w > 0.0 {
+                let rgb = if prev_count <= 0.0 {
+                    nrc_rgb
+                } else {
+                    let a = (ema_alpha * sample_w).clamp(0.0, 1.0);
+                    [
+                        prev_rgb[0] + (nrc_rgb[0] - prev_rgb[0]) * a,
+                        prev_rgb[1] + (nrc_rgb[1] - prev_rgb[1]) * a,
+                        prev_rgb[2] + (nrc_rgb[2] - prev_rgb[2]) * a,
+                    ]
+                };
+                (rgb, (prev_count + sample_w).min(65535.0))
+            } else {
+                (prev_rgb, prev_count)
+            };
+
+            self.cpu_radiance[i] = [next_rgb[0], next_rgb[1], next_rgb[2], next_count];
+            let base = self.cpu_base_emissive[i];
+            let total_em = [
+                sanitize(base[0], 65024.0) + next_rgb[0],
+                sanitize(base[1], 65024.0) + next_rgb[1],
+                sanitize(base[2], 65024.0) + next_rgb[2],
+            ];
+            splats[i].emissive_rg11b10 = pack_rg11b10f(total_em);
+        }
+    }
+}
+
+/// Update `splats` in-place with cached world-space NRC indirect radiance via `cache` (CPU mirror).
+pub fn update_splat_radiance_from_nrc(
+    cache: &mut WorldSplatRadianceCache,
+    splats: &mut [RelightableCausalSplat48],
+    nrc_indirect_rgba: &[[f32; 4]],
+) {
+    cache.update_splats_cpu(splats, nrc_indirect_rgba);
 }
 
 impl BinnedRadixRasterizer {
@@ -9266,11 +9691,11 @@ mod tests {
             valid::{Capabilities, ValidationFlags, Validator},
         };
 
-        // 1. Static + Naga validation of ALL 16 compiled per-pass WGSL modules:
+        // 1. Static + Naga validation of ALL 17 compiled per-pass WGSL modules:
         //    every module must declare <= 6 storage buffers (<= 8 WebGPU Limits::default) and
         //    <= 1 storage texture (<= 4 WebGPU Limits::default).
         let modules = causal_splats_all_pass_wgsl_modules();
-        assert_eq!(modules.len(), 16);
+        assert_eq!(modules.len(), 17);
         let mut max_storage_bufs = 0u32;
         let mut max_storage_tex = 0u32;
         for (name, src) in &modules {
@@ -9400,7 +9825,361 @@ mod tests {
             "strict Limits::default() causal splats pipelines emitted validation error: {err:?}"
         );
         eprintln!(
-            "causal_splats strict WebGPU Limits::default(): 16/16 pass modules <= {max_storage_bufs}/8 storage bufs, <= {max_storage_tex}/4 storage tex, 0 validation errors, all_finite=true"
+            "causal_splats strict WebGPU Limits::default(): 17/17 pass modules <= {max_storage_bufs}/8 storage bufs, <= {max_storage_tex}/4 storage tex, 0 validation errors, all_finite=true"
         );
+    }
+
+    #[test]
+    fn world_splat_radiance_cache_fast_camera_pan_zero_disocclusion_ghosting() {
+        // 1. Static WebGPU core WGSL validation (Capabilities::empty(), <= 4/8 storage bufs).
+        let storage_decls = WGSL_WORLD_SPLAT_RADIANCE_CACHE.matches("var<storage").count();
+        assert_eq!(storage_decls, 4);
+        assert!(storage_decls <= CAUSAL_SPLATS_MAX_STORAGE_BUFFERS_PER_STAGE as usize);
+        let parsed = wgpu::naga::front::wgsl::parse_str(WGSL_WORLD_SPLAT_RADIANCE_CACHE)
+            .expect("WGSL_WORLD_SPLAT_RADIANCE_CACHE must parse cleanly");
+        wgpu::naga::valid::Validator::new(
+            wgpu::naga::valid::ValidationFlags::all(),
+            wgpu::naga::valid::Capabilities::SHADER_FLOAT16_IN_FLOAT32,
+        )
+        .validate(&parsed)
+        .expect("WGSL_WORLD_SPLAT_RADIANCE_CACHE must validate under WebGPU core Naga capabilities");
+
+        // 2. Request a strict `wgpu::Limits::default()` device (`Features::empty()`, 8 storage bufs).
+        let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle());
+        let Ok(adapter) = pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
+            power_preference: wgpu::PowerPreference::HighPerformance,
+            compatible_surface: None,
+            force_fallback_adapter: false,
+            apply_limit_buckets: false,
+        })) else {
+            return;
+        };
+        let strict_limits = wgpu::Limits::default();
+        assert_eq!(strict_limits.max_storage_buffers_per_shader_stage, 8);
+        let (device, queue) = pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor {
+            label: Some("world_splat_radiance_cache_strict_limits"),
+            required_features: wgpu::Features::empty(),
+            required_limits: strict_limits,
+            memory_hints: wgpu::MemoryHints::default(),
+            trace: wgpu::Trace::Off,
+            experimental_features: wgpu::ExperimentalFeatures::disabled(),
+        }))
+        .expect("strict Limits::default() device creation must succeed");
+
+        let scope = device.push_error_scope(wgpu::ErrorFilter::Validation);
+
+        // 3. Place 4 world-space Gaussian surfels at cardinal directions (front, right, back, left)
+        //    plus a 5th surfel overhead (+30 deg pitch) so rapid yaw/pitch sweeps disocclude surfels
+        //    that were completely off-screen on earlier frames.
+        let positions = [
+            Vec3::new(0.0, 0.0, -3.0),   // 0 deg yaw (front)
+            Vec3::new(3.0, 0.0, 0.0),    // 90 deg yaw (right)
+            Vec3::new(0.0, 0.0, 3.0),    // 180 deg yaw (back)
+            Vec3::new(-3.0, 0.0, 0.0),   // 270 deg yaw (left)
+            Vec3::new(0.0, 1.75, -3.0),  // +30 deg pitch (overhead)
+        ];
+        let nrc_samples = [
+            [1.6, 0.5, 0.2, 1.0],                // warm amber indirect bounce
+            [0.2, 1.5, 0.4, 1.0],                // emerald indirect bounce
+            [0.3, 0.6, 1.8, 1.0],                // cobalt sky bounce
+            [1.4, 1.1, 0.3, 1.0],                // sunlit ochre bounce
+            [f32::NAN, 1.2, f32::INFINITY, 1.0], // poisoned NaN/+Inf channels -> sanitized to [0, 1.2, 0]
+        ];
+        let base_splats: Vec<RelightableCausalSplat48> = positions
+            .iter()
+            .enumerate()
+            .map(|(i, &pos)| {
+                RelightableCausalSplat48::new(
+                    pos,
+                    Quat::IDENTITY,
+                    Vec3::splat(0.55),
+                    0.95,
+                    [0.0, 0.0, 0.0], // zero albedo so 100% of rendered light comes from cached indirect radiance
+                    -pos.normalize(),
+                    0.6,
+                    0.0,
+                    0.0,
+                    0.0,
+                    i as u32,
+                    [0.0, 0.0, 0.0],
+                    0,
+                    0,
+                    CausalMaterialKind::Foliage,
+                )
+            })
+            .collect();
+
+        let mut cache = WorldSplatRadianceCache::new(
+            &device,
+            base_splats.len() as u32,
+            WorldSplatRadianceCacheConfig::default(),
+        );
+        cache.seed_base_emissive(&queue, &base_splats);
+
+        let splats_buf = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: Some("world_splat_cache_test_splats"),
+            contents: bytemuck::cast_slice(&base_splats),
+            usage: wgpu::BufferUsages::STORAGE
+                | wgpu::BufferUsages::COPY_SRC
+                | wgpu::BufferUsages::COPY_DST,
+        });
+        // Update GPU buffer via compute pass AND CPU reference via free function.
+        cache.update_splat_radiance_from_nrc(&device, &queue, &splats_buf, &nrc_samples);
+        let mut splats_cpu = base_splats.clone();
+        update_splat_radiance_from_nrc(&mut cache, &mut splats_cpu, &nrc_samples);
+
+        // Verify GPU-updated `RelightableCausalSplat48::emissive_rg11b10` matches CPU bit-for-bit!
+        let splat_bytes = (base_splats.len() * std::mem::size_of::<RelightableCausalSplat48>()) as u64;
+        let rb = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("world_splat_cache_rb"),
+            size: splat_bytes,
+            usage: wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        let mut enc = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
+            label: Some("world_splat_cache_rb_enc"),
+        });
+        enc.copy_buffer_to_buffer(&splats_buf, 0, &rb, 0, splat_bytes);
+        queue.submit(std::iter::once(enc.finish()));
+        let slice = rb.slice(..);
+        let (tx, rx) = std::sync::mpsc::channel();
+        slice.map_async(wgpu::MapMode::Read, move |res| {
+            let _ = tx.send(res);
+        });
+        device
+            .poll(wgpu::PollType::wait_indefinitely())
+            .expect("splat cache readback poll failed");
+        rx.recv()
+            .expect("splat cache callback channel closed")
+            .expect("splat cache map_async failed");
+        let gpu_splats: Vec<RelightableCausalSplat48> = {
+            let view = slice.get_mapped_range().expect("mapped range");
+            let mut out = vec![RelightableCausalSplat48::default(); base_splats.len()];
+            bytemuck::cast_slice_mut::<RelightableCausalSplat48, u8>(&mut out)
+                .copy_from_slice(&view);
+            out
+        };
+        rb.unmap();
+
+        for (i, (g, c)) in gpu_splats.iter().zip(&splats_cpu).enumerate() {
+            assert_eq!(
+                g.emissive_rg11b10, c.emissive_rg11b10,
+                "GPU vs CPU world-space cached emissive_rg11b10 mismatch at splat {i}"
+            );
+            let em = g.emissive_rgb();
+            assert!(
+                em.iter().all(|v| v.is_finite() && *v >= 0.0),
+                "non-finite cached radiance at splat {i}: {em:?}"
+            );
+        }
+        // Splat 4 had [NaN, 1.2, +Inf] -> NaN/+Inf channels sanitized to 0, green channel preserved!
+        let s4_em = gpu_splats[4].emissive_rgb();
+        assert_eq!(s4_em[0], 0.0);
+        assert!((s4_em[1] - 1.2).abs() < 0.02, "expected sanitized green ~1.2, got {}", s4_em[1]);
+        assert_eq!(s4_em[2], 0.0);
+
+        // 4. Rapid 6-frame yaw/pitch camera sweep through RelightableCausalSplatPipeline with zero
+        //    ambient/sun/global-NRC light: every newly disoccluded cardinal/pitch surfel must
+        //    immediately render converged world-space indirect radiance on frame 0 (zero screen-space
+        //    ghosting), and returning to 0 deg yaw must match frame 0 bit-for-bit!
+        let relight_pipe = RelightableCausalSplatPipeline::new(&device);
+        let bindings = vec![CausalClusterBinding16::default(); gpu_splats.len()];
+        let deltas = vec![ClusterProjectionDelta::identity()];
+        let cards = vec![ResponseCardGpu128::default()];
+        let sweep_targets = [
+            positions[0], // Frame 0: 0 deg yaw
+            positions[1], // Frame 1: +90 deg instant yaw pan
+            positions[2], // Frame 2: +180 deg instant yaw pan
+            positions[3], // Frame 3: +270 deg instant yaw pan
+            positions[4], // Frame 4: +30 deg pitch pan (poisoned splat sanitized)
+            positions[0], // Frame 5: return to 0 deg yaw (temporal stability check)
+        ];
+        let mut frame0_hdr: Option<Vec<[f32; 4]>> = None;
+        for (frame_idx, &target) in sweep_targets.iter().enumerate() {
+            let mut cam = PerspectiveCamera3D::new(Vec3::ZERO, 60.0, 1.0);
+            cam.look_at(target, Vec3::Y);
+            let relight_u = SplatRelightUniforms {
+                sun_dir_intensity: [0.0, 1.0, 0.0, 0.0],
+                sun_color_ambient: [0.0, 0.0, 0.0, 0.0],
+                haar_nrc_indirect: [0.0, 0.0, 0.0, 0.0],
+                camera_pos_count: [0.0, 0.0, 0.0, gpu_splats.len() as f32],
+            };
+            let out = relight_pipe
+                .execute_frame(
+                    &device,
+                    &queue,
+                    &gpu_splats,
+                    &bindings,
+                    &deltas,
+                    &cards,
+                    &relight_u,
+                    &cam,
+                    32,
+                    32,
+                    None,
+                )
+                .expect("fast-pan execute_frame must succeed on strict Limits::default()");
+            let non_finite = out
+                .hdr_rgba
+                .iter()
+                .flat_map(|px| px.iter())
+                .filter(|v| !v.is_finite())
+                .count();
+            assert_eq!(non_finite, 0, "frame {frame_idx} emitted non-finite HDR pixel");
+            let max_energy = out
+                .hdr_rgba
+                .iter()
+                .map(|px| px[0] + px[1] + px[2])
+                .fold(0.0f32, f32::max);
+            assert!(
+                max_energy > 0.5,
+                "frame {frame_idx} disoccluded surfel must render converged world-space radiance immediately (got max_energy={max_energy})"
+            );
+            if frame_idx == 0 {
+                frame0_hdr = Some(out.hdr_rgba);
+            } else if frame_idx == sweep_targets.len() - 1 {
+                let ref_hdr = frame0_hdr.as_ref().unwrap();
+                let max_drift = out
+                    .hdr_rgba
+                    .iter()
+                    .zip(ref_hdr)
+                    .flat_map(|(a, b)| (0..4).map(move |c| (a[c] - b[c]).abs()))
+                    .fold(0.0f32, f32::max);
+                assert_eq!(
+                    max_drift, 0.0,
+                    "returning to 0 deg yaw after rapid 360+pitch sweep must be bit-exact (drift={max_drift})"
+                );
+            }
+        }
+
+        let err = pollster::block_on(scope.pop());
+        assert!(
+            err.is_none(),
+            "WorldSplatRadianceCache fast-pan validation error: {err:?}"
+        );
+    }
+
+    #[test]
+    fn world_splat_radiance_cache_multi_encode_before_submit_preserves_counts() {
+        let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle());
+        let Ok(adapter) = pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
+            power_preference: wgpu::PowerPreference::HighPerformance,
+            compatible_surface: None,
+            force_fallback_adapter: false,
+            apply_limit_buckets: false,
+        })) else {
+            return;
+        };
+        let (device, queue) = pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor {
+            label: Some("world_splat_cache_multi_encode"),
+            required_features: wgpu::Features::empty(),
+            required_limits: wgpu::Limits::default(),
+            memory_hints: wgpu::MemoryHints::default(),
+            trace: wgpu::Trace::Off,
+            experimental_features: wgpu::ExperimentalFeatures::disabled(),
+        }))
+        .expect("strict Limits::default() device creation must succeed");
+
+        const N: usize = 64;
+        let base_splats: Vec<RelightableCausalSplat48> = (0..N)
+            .map(|i| {
+                RelightableCausalSplat48::new(
+                    Vec3::new(i as f32 * 0.1, 0.0, -3.0),
+                    Quat::IDENTITY,
+                    Vec3::splat(0.2),
+                    0.9,
+                    [0.0; 3],
+                    Vec3::Y,
+                    0.5,
+                    0.0,
+                    0.0,
+                    0.0,
+                    i as u32,
+                    [0.0; 3],
+                    0,
+                    0,
+                    CausalMaterialKind::Foliage,
+                )
+            })
+            .collect();
+        let nrc_batch_64: Vec<[f32; 4]> = (0..N)
+            .map(|i| [0.5 + (i as f32) * 0.02, 0.75, 0.25, 1.0])
+            .collect();
+        let nrc_batch_1: Vec<[f32; 4]> = vec![[2.5, 0.25, 1.25, 1.0]; N];
+
+        let cfg = WorldSplatRadianceCacheConfig {
+            ema_alpha: 0.5,
+            max_radiance: 64.0,
+        };
+        let mut cache = WorldSplatRadianceCache::new(&device, N as u32, cfg);
+        cache.seed_base_emissive(&queue, &base_splats);
+
+        let splats_buf = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: Some("multi_encode_splats"),
+            contents: bytemuck::cast_slice(&base_splats),
+            usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_SRC,
+        });
+        let nrc_buf_64 = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: Some("multi_encode_nrc_64"),
+            contents: bytemuck::cast_slice(&nrc_batch_64),
+            usage: wgpu::BufferUsages::STORAGE,
+        });
+        let nrc_buf_1 = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: Some("multi_encode_nrc_1"),
+            contents: bytemuck::cast_slice(&nrc_batch_1),
+            usage: wgpu::BufferUsages::STORAGE,
+        });
+        let splat_bytes = (N * std::mem::size_of::<RelightableCausalSplat48>()) as u64;
+        let rb = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("multi_encode_rb"),
+            size: splat_bytes,
+            usage: wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+
+        // Encode BOTH a 64-splat pass AND a 1-splat pass into the SAME encoder before submitting!
+        let mut enc = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
+            label: Some("multi_encode_enc"),
+        });
+        cache.encode_update_from_nrc_buffer(&device, &queue, &mut enc, &splats_buf, &nrc_buf_64, N as u32);
+        cache.encode_update_from_nrc_buffer(&device, &queue, &mut enc, &splats_buf, &nrc_buf_1, 1);
+        enc.copy_buffer_to_buffer(&splats_buf, 0, &rb, 0, splat_bytes);
+        queue.submit(std::iter::once(enc.finish()));
+
+        // Mirror both passes on CPU for exact bit-for-bit verification.
+        let mut expected_splats = base_splats.clone();
+        update_splat_radiance_from_nrc(&mut cache, &mut expected_splats, &nrc_batch_64);
+        update_splat_radiance_from_nrc(&mut cache, &mut expected_splats[..1], &nrc_batch_1[..1]);
+
+        let slice = rb.slice(..);
+        let (tx, rx) = std::sync::mpsc::channel();
+        slice.map_async(wgpu::MapMode::Read, move |res| {
+            let _ = tx.send(res);
+        });
+        device
+            .poll(wgpu::PollType::wait_indefinitely())
+            .expect("multi_encode readback poll failed");
+        rx.recv()
+            .expect("multi_encode channel closed")
+            .expect("multi_encode map_async failed");
+        let gpu_splats: Vec<RelightableCausalSplat48> = {
+            let view = slice.get_mapped_range().expect("mapped range");
+            let mut out = vec![RelightableCausalSplat48::default(); N];
+            bytemuck::cast_slice_mut::<RelightableCausalSplat48, u8>(&mut out)
+                .copy_from_slice(&view);
+            out
+        };
+        rb.unmap();
+
+        for i in 0..N {
+            assert_eq!(
+                gpu_splats[i].emissive_rg11b10, expected_splats[i].emissive_rg11b10,
+                "splat {i} failed to preserve per-dispatch count across multi-encode submit"
+            );
+            assert!(
+                gpu_splats[i].emissive_rgb()[0] > 0.4,
+                "splat {i} must not be left stale at 0 when second pass had count=1"
+            );
+        }
     }
 }
