@@ -686,6 +686,8 @@ struct Kit {
     hand_adj2_local: Vec<[u32; 3]>,
     hand_v1_in_v2: Vec<usize>,
     hand_padded: Vec<f32>,
+    /// How far inside the glove each of its points lies, from the edge of the cuff on, metres.
+    hand_deep: Vec<f32>,
     hand_adj1_local: Vec<[u32; 3]>,
     hand_tris_local: Vec<[u32; 3]>,
     /// Points of the drawn skin that clothes and gloves cover.
@@ -739,11 +741,13 @@ impl Kit {
         let mut v1_to_local = vec![u32::MAX; n_body];
         let mut hand_v1: Vec<u32> = Vec::new();
         let mut hand_padded: Vec<f32> = Vec::new();
+        let mut hand_deep: Vec<f32> = Vec::new();
         for i in 0..n_body {
             if in_v1[i] {
                 v1_to_local[i] = hand_v1.len() as u32;
                 hand_v1.push(i as u32);
                 hand_padded.push(padded[i]);
+                hand_deep.push(body.rest_positions[i][0].abs() - (wrist - 0.075));
             }
         }
         let mut in_v2 = vec![false; n_body];
@@ -793,6 +797,7 @@ impl Kit {
             hand_adj2_local,
             hand_v1_in_v2,
             hand_padded,
+            hand_deep,
             hand_adj1_local,
             hand_tris_local,
             under,
@@ -3637,7 +3642,7 @@ fn person(s: &mut Set, run: &Run, rider: &Rider, who: &mut Who, fine: bool, lens
     let mut skin = who.last_skin.clone().unwrap_or_else(|| who.one.person.pose(&who.pose).unwrap());
     // Gloves: exact hand-only 2-ring normals and padding (bit-identical to full-body pass).
     let clear = off_the_lens(who, &skin, now, lens);
-    let cuffs: Vec<(Vec3, Vec3)> = {
+    let (cuffs, deep): (Vec<(Vec3, Vec3)>, Vec<(Vec3, f32)>) = {
         let kit = &who.kit;
         let rest = &who.one.person.body.rest_positions;
         let at2: Vec<Vec3> = kit.hand_v2.iter().map(|&i| Vec3::from(skin[i as usize]) + clear[usize::from(rest[i as usize][0] < 0.0)].1).collect();
@@ -3646,7 +3651,8 @@ fn person(s: &mut Set, run: &Run, rider: &Rider, who: &mut Who, fine: bool, lens
         let glove_n = foreplay_drape::trim::normals(&glove, &kit.hand_adj1_local);
         let dye: Vec<Vec3> = glove.iter().map(|p| v(0.030, 0.031, 0.036) * (0.8 + 0.4 * noise(*p * 260.0))).collect();
         s.scene.add(&glove, &glove_n, &dye, kit.hand_tris_local.iter().copied(), |_| Stuff::Solid { rough: 0.6, coat: 0.6 });
-        glove.iter().zip(&glove_n).zip(&kit.hand_padded).filter(|(_, by)| **by > 0.0075).map(|((p, n), _)| (*p, *n)).collect()
+        let cuffs = glove.iter().zip(&glove_n).zip(&kit.hand_padded).filter(|(_, by)| **by > 0.0075).map(|((p, n), _)| (*p, *n)).collect();
+        (cuffs, glove.iter().copied().zip(kit.hand_deep.iter().copied()).collect())
     };
     let t_gloves = t_p0.elapsed().as_secs_f64() * 1e3;
     let tri_gloves = s.scene_len() - tri_start;
@@ -3672,6 +3678,17 @@ fn person(s: &mut Set, run: &Run, rider: &Rider, who: &mut Who, fine: bool, lens
                 }
                 tuck_in(p, &cuffs);
             });
+        }
+        // What is well inside a glove can't be seen, but its folds would come out through the bend of the wrist.
+        let low = clothes.forearms("ski jacket");
+        if let Some(c) = worn.iter_mut().find(|c| c.at.len() == low.len()) {
+            let inside: Vec<bool> = c.at.par_iter().zip(&low).map(|(p, low)| *low && deep.iter().min_by(|a, b| a.0.distance_squared(*p).total_cmp(&b.0.distance_squared(*p))).is_some_and(|(at, far)| *far > 0.025 && at.distance(*p) < 0.07)).collect();
+            c.tris.retain(|t| !t.iter().all(|i| inside[*i as usize]));
+            let gone: Vec<Vec3> = c.at.iter().zip(&inside).filter(|(_, i)| **i).map(|(p, _)| *p).collect();
+            for c in worn.iter_mut().filter(|c| c.at.len() != low.len()) {
+                let hidden: Vec<bool> = c.at.par_iter().map(|p| gone.iter().any(|g| g.distance_squared(*p) < 0.02 * 0.02)).collect();
+                c.tris.retain(|t| !t.iter().all(|i| hidden[*i as usize]));
+            }
         }
         skin = near.iter().map(|p| put.outside(Vec3::from(*p)).to_array()).collect();
     }

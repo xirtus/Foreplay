@@ -146,6 +146,12 @@ impl Clothes {
         self.fine
     }
 
+    /// Which points of this garment are forearm.
+    #[allow(dead_code)]
+    pub fn forearms(&self, name: &str) -> Vec<bool> {
+        self.set.iter().position(|g| g.name == name).map_or(vec![], |i| self.dressed.forearms(i))
+    }
+
     /// Smaller folds, once they are where they are. Idempotent across frames.
     #[allow(dead_code)]
     pub fn finer(&mut self, skin: &[[f32; 3]]) {
