@@ -648,14 +648,9 @@ impl WizardJobFiles {
         let wizard_folder = parent(wizard_path).canonicalize()?;
         let wizard_path =
             wizard_folder.join(wizard_path.file_name().ok_or(WizardError::SnapshotPath)?);
-        let ledger =
-            wizard_folder.join(wizard_path.with_extension("jobs.json").file_name().unwrap());
-        let capabilities = wizard_folder.join(
-            wizard_path
-                .with_extension("capabilities.json")
-                .file_name()
-                .unwrap(),
-        );
+        let ledger = sibling_with_extension(&wizard_folder, &wizard_path, "jobs.json")?;
+        let capabilities =
+            sibling_with_extension(&wizard_folder, &wizard_path, "capabilities.json")?;
         Ok(Self {
             wizard_path,
             wizard_folder,
@@ -666,7 +661,7 @@ impl WizardJobFiles {
     }
 
     fn lock(&self) -> Result<LockedLedger<'_>, ProviderHttpError> {
-        let lock_path = self.ledger.with_extension("lock");
+        let lock_path = sibling_with_extension(&self.wizard_folder, &self.ledger, "lock")?;
         let lock = OpenOptions::new()
             .create(true)
             .truncate(false)
@@ -1072,6 +1067,19 @@ fn parent(path: &Path) -> &Path {
         .unwrap_or(Path::new("."))
 }
 
+fn sibling_with_extension(
+    folder: &Path,
+    path: &Path,
+    extension: &str,
+) -> Result<PathBuf, ProviderHttpError> {
+    if extension.is_empty() || extension.contains('/') || extension.contains('\\') {
+        return Err(WizardError::SnapshotPath.into());
+    }
+    let sibling = path.with_extension(extension);
+    let file_name = sibling.file_name().ok_or(WizardError::SnapshotPath)?;
+    Ok(folder.join(file_name))
+}
+
 fn sync_folder(_folder: &Path) -> Result<(), ProviderHttpError> {
     #[cfg(unix)]
     File::open(_folder)?.sync_all()?;
@@ -1087,6 +1095,47 @@ fn file_matches(path: &Path, sha256: &str, len: u64) -> Result<bool, ProviderHtt
         Ok(_) => Ok(false),
         Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(false),
         Err(error) => Err(error.into()),
+    }
+}
+
+#[cfg(test)]
+mod w14a_path_tests {
+    use super::*;
+
+    #[test]
+    fn sibling_with_extension_returns_typed_error_for_paths_without_filename() {
+        let folder = Path::new("/tmp");
+        for invalid in [Path::new(""), Path::new("/"), Path::new("."), Path::new("..")] {
+            let err = sibling_with_extension(folder, invalid, "jobs.json").unwrap_err();
+            assert!(
+                matches!(err, ProviderHttpError::Wizard(WizardError::SnapshotPath)),
+                "unexpected error for {invalid:?}: {err:?}"
+            );
+        }
+        let bad_ext = sibling_with_extension(folder, Path::new("/tmp/cast.wizard.json"), "a/b")
+            .unwrap_err();
+        assert!(matches!(
+            bad_ext,
+            ProviderHttpError::Wizard(WizardError::SnapshotPath)
+        ));
+
+        let valid =
+            sibling_with_extension(folder, Path::new("/tmp/Cast.wizard.json"), "jobs.json")
+                .unwrap();
+        assert_eq!(valid, Path::new("/tmp/Cast.wizard.jobs.json"));
+        let caps = sibling_with_extension(
+            folder,
+            Path::new("/tmp/Cast.wizard.json"),
+            "capabilities.json",
+        )
+        .unwrap();
+        assert_eq!(caps, Path::new("/tmp/Cast.wizard.capabilities.json"));
+    }
+
+    #[test]
+    fn provider_jobs_open_rejects_root_or_empty_path_without_panicking() {
+        assert!(ProviderJobs::open(Path::new("/"), Generator::Meshy).is_err());
+        assert!(ProviderJobs::open(Path::new(""), Generator::Tripo).is_err());
     }
 }
 

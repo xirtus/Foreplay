@@ -13,7 +13,7 @@
 //! Licensed under `MPL-2.0` as part of the Foreplay runtime substrate.
 
 use std::cmp::Ordering;
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::fmt;
 
 use bevy_ecs::prelude::Component;
@@ -1252,22 +1252,29 @@ impl<'a> RtfmTxContext<'a> {
     }
 
     fn log_dependent_attributes(&mut self, attribute: &str) {
-        self.log_attribute_write(attribute);
-        let dependents: Vec<String> = self
-            .asc
-            .attributes
-            .attributes
-            .iter()
-            .filter_map(|(k, v)| {
-                if v.max_attribute.as_deref() == Some(attribute) {
-                    Some(k.clone())
-                } else {
-                    None
+        let mut visited: BTreeSet<&str> = BTreeSet::new();
+        let mut frontier: VecDeque<&str> = VecDeque::new();
+        visited.insert(attribute);
+        frontier.push_back(attribute);
+
+        let frame = self
+            .frames
+            .last_mut()
+            .expect("RtfmTxContext always retains at least one active frame");
+
+        while let Some(curr) = frontier.pop_front() {
+            let prev = self.asc.attributes.attributes.get(curr).cloned();
+            frame.record_once(HitKey::Attribute(curr.to_string()), || {
+                RtfmWriteRecord::AttributeEntry {
+                    name: curr.to_string(),
+                    previous: prev,
                 }
-            })
-            .collect();
-        for dep in dependents {
-            self.log_attribute_write(&dep);
+            });
+            for (name, val) in &self.asc.attributes.attributes {
+                if val.max_attribute.as_deref() == Some(curr) && visited.insert(name.as_str()) {
+                    frontier.push_back(name.as_str());
+                }
+            }
         }
     }
 
@@ -1323,12 +1330,24 @@ impl<'a> RtfmTxContext<'a> {
                 .attributes
                 .get_mut(attribute)
                 .expect("checked contains_key");
-            match op {
-                ModifierOp::Add => attr.base += magnitude,
-                ModifierOp::Multiply => attr.base *= magnitude,
-                ModifierOp::Override => attr.base = magnitude,
+            let lo = if attr.min.is_finite() {
+                attr.min
+            } else {
+                f64::NEG_INFINITY
+            };
+            let hi = if eff_max.is_finite() {
+                eff_max.max(lo)
+            } else {
+                f64::INFINITY
+            };
+            let next = match op {
+                ModifierOp::Add => attr.base + magnitude,
+                ModifierOp::Multiply => attr.base * magnitude,
+                ModifierOp::Override => magnitude,
+            };
+            if next.is_finite() {
+                attr.base = next.clamp(lo, hi);
             }
-            attr.base = attr.base.clamp(attr.min, eff_max);
             attr.base
         };
         self.asc.recalculate_attributes();
@@ -2417,5 +2436,125 @@ mod tests {
             r2.events
                 .contains(&InteractionEvent::Completed { target_id: 700 })
         );
+    }
+
+    #[test]
+    fn autortfm_abort_restores_transitive_max_attribute_chain() {
+        let mut attrs = AttributeSet::new();
+        attrs.define("Limit", 200.0, 0.0, 500.0);
+        attrs.define("MaxHealth", 100.0, 0.0, 500.0);
+        attrs.define("Health", 80.0, 0.0, 500.0);
+        attrs.bind_max_attribute_with_scaling("MaxHealth", "Limit", true);
+        attrs.bind_max_attribute_with_scaling("Health", "MaxHealth", true);
+
+        // Also test non-scaling clamp chain: Cap -> ShieldMax -> Shield.
+        attrs.define("Cap", 100.0, 0.0, 500.0);
+        attrs.define("ShieldMax", 90.0, 0.0, 500.0);
+        attrs.define("Shield", 85.0, 0.0, 500.0);
+        attrs.bind_max_attribute_with_scaling("ShieldMax", "Cap", false);
+        attrs.bind_max_attribute_with_scaling("Shield", "ShieldMax", false);
+
+        let mut asc = AbilitySystemComponent::new(attrs);
+        asc.recalculate_attributes();
+        let pre_snapshot = asc.clone();
+
+        // Outer abort on 3-hop proportional-scaling chain Limit -> MaxHealth -> Health.
+        let report: TransactionReport<(), &'static str> =
+            transact_ability_mutation(&mut asc, |tx| {
+                tx.modify_attribute("Limit", ModifierOp::Override, 50.0)
+                    .unwrap();
+                // Verify mutation actually propagated 2 hops down into Health during the tx.
+                assert!((tx.asc().attributes.current("MaxHealth").unwrap() - 25.0).abs() < 1e-9);
+                assert!((tx.asc().attributes.current("Health").unwrap() - 20.0).abs() < 1e-9);
+                assert!((tx.asc().attributes.base("Health").unwrap() - 20.0).abs() < 1e-9);
+                TransactionOutcome::Abort("rollback_3_hop")
+            });
+
+        assert_eq!(report.status, TransactionStatus::AbortedByRequest);
+        assert_eq!(report.undo_records_logged, 3);
+        assert_eq!(report.undo_records_reverted, 3);
+        assert_eq!(asc, pre_snapshot);
+        assert!((asc.attributes.base("Health").unwrap() - 80.0).abs() < 1e-9);
+        assert!((asc.attributes.current("Health").unwrap() - 80.0).abs() < 1e-9);
+
+        // Outer abort on 3-hop clamping chain Cap -> ShieldMax -> Shield (dropped to 0 then reverted).
+        let report_clamp: TransactionReport<(), &'static str> =
+            transact_ability_mutation(&mut asc, |tx| {
+                tx.modify_attribute("Cap", ModifierOp::Override, 0.0)
+                    .unwrap();
+                assert!(tx.asc().attributes.current("Shield").unwrap().abs() < 1e-9);
+                assert!(tx.asc().attributes.base("Shield").unwrap().abs() < 1e-9);
+                TransactionOutcome::Abort("rollback_clamp_3_hop")
+            });
+
+        assert_eq!(report_clamp.undo_records_logged, 3);
+        assert_eq!(asc, pre_snapshot);
+        assert!((asc.attributes.base("Shield").unwrap() - 85.0).abs() < 1e-9);
+
+        // Nested abort on 3-hop chain keeps outer changes and restores inner pre-state.
+        let nested_report: TransactionReport<(), &'static str> =
+            transact_ability_mutation(&mut asc, |tx| {
+                tx.modify_attribute("Limit", ModifierOp::Override, 100.0)
+                    .unwrap();
+                assert!((tx.asc().attributes.current("Health").unwrap() - 40.0).abs() < 1e-9);
+                let inner = tx.nested(|sub| {
+                    sub.modify_attribute("Limit", ModifierOp::Override, 0.0)
+                        .unwrap();
+                    assert!(sub.asc().attributes.current("Health").unwrap().abs() < 1e-9);
+                    TransactionOutcome::<(), &'static str>::Abort("inner_abort")
+                });
+                assert_eq!(inner.status, TransactionStatus::AbortedByRequest);
+                assert_eq!(inner.undo_records_logged, 3);
+                assert!((tx.asc().attributes.current("Health").unwrap() - 40.0).abs() < 1e-9);
+                TransactionOutcome::Commit(())
+            });
+        assert_eq!(nested_report.status, TransactionStatus::Committed);
+        assert!((asc.attributes.current("Health").unwrap() - 40.0).abs() < 1e-9);
+    }
+
+    #[test]
+    fn autortfm_abort_handles_cyclic_max_attribute_graph_without_looping() {
+        let mut attrs = AttributeSet::new();
+        attrs.define("A", 100.0, 0.0, 200.0);
+        attrs.define("B", 80.0, 0.0, 200.0);
+        attrs.bind_max_attribute_with_scaling("A", "B", false);
+        attrs.bind_max_attribute_with_scaling("B", "A", false);
+
+        // Also test a 3-node cycle X -> Y -> Z -> X.
+        attrs.define("X", 90.0, 0.0, 200.0);
+        attrs.define("Y", 70.0, 0.0, 200.0);
+        attrs.define("Z", 60.0, 0.0, 200.0);
+        attrs.bind_max_attribute_with_scaling("Y", "X", false);
+        attrs.bind_max_attribute_with_scaling("Z", "Y", false);
+        attrs.bind_max_attribute_with_scaling("X", "Z", false);
+
+        let mut asc = AbilitySystemComponent::new(attrs);
+        asc.recalculate_attributes();
+        let pre_snapshot = asc.clone();
+
+        let report_2: TransactionReport<(), &'static str> =
+            transact_ability_mutation(&mut asc, |tx| {
+                tx.modify_attribute("A", ModifierOp::Override, 20.0)
+                    .unwrap();
+                assert!((tx.asc().attributes.current("B").unwrap() - 20.0).abs() < 1e-9);
+                TransactionOutcome::Abort("abort_2_cycle")
+            });
+        assert_eq!(report_2.status, TransactionStatus::AbortedByRequest);
+        assert_eq!(report_2.undo_records_logged, 2);
+        assert_eq!(report_2.undo_records_reverted, 2);
+        assert_eq!(asc, pre_snapshot);
+
+        let report_3: TransactionReport<(), &'static str> =
+            transact_ability_mutation(&mut asc, |tx| {
+                tx.modify_attribute("X", ModifierOp::Override, 10.0)
+                    .unwrap();
+                assert!((tx.asc().attributes.current("Y").unwrap() - 10.0).abs() < 1e-9);
+                assert!((tx.asc().attributes.current("Z").unwrap() - 10.0).abs() < 1e-9);
+                TransactionOutcome::Abort("abort_3_cycle")
+            });
+        assert_eq!(report_3.status, TransactionStatus::AbortedByRequest);
+        assert_eq!(report_3.undo_records_logged, 3);
+        assert_eq!(report_3.undo_records_reverted, 3);
+        assert_eq!(asc, pre_snapshot);
     }
 }
