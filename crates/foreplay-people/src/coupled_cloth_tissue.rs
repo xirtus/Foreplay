@@ -32,6 +32,9 @@ const MAX_CLOTH_OFFSET_M: f32 = 0.25;
 /// Safety clamp for garment patch speed magnitude (m/s).
 const MAX_CLOTH_SPEED_MPS: f32 = 15.0;
 
+/// Rest clearance below which a snug garment develops circumferential wrap compression (m).
+const WRAP_MAX_CLEARANCE_M: f32 = 0.012;
+
 /// Physical specification of an outer garment layer covering the soft-tissue dome.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct GarmentLayerSpec {
@@ -273,6 +276,10 @@ impl CoupledClothTissueSolver {
         let micro_dt_limit = (0.35 / omega_max.max(1.0)).min(0.40 / damp_rate.max(1.0));
         let micro_steps = ((sub_dt / micro_dt_limit).ceil() as usize).clamp(4, 64);
         let micro_dt = sub_dt / micro_steps as f32;
+        let tightness = ((WRAP_MAX_CLEARANCE_M - self.garment.rest_clearance_m)
+            / WRAP_MAX_CLEARANCE_M)
+            .clamp(0.0, 1.0);
+        let wrap_engage = tightness * tightness;
 
         let mut step_max_contact_n = 0.0f32;
 
@@ -308,6 +315,24 @@ impl CoupledClothTissueSolver {
                 let mut f_contact_cloth = Vec3::ZERO;
                 let mut f_contact_mag = 0.0f32;
 
+                // Circumferential hoop/wrap-compression shear for snug garments
+                // (strictly zero for loose silk/wool presets and zero at rest).
+                if wrap_engage > 0.0 {
+                    let d_rel = tip_pos_est - self.cloth_pos;
+                    let d_t = d_rel - d_rel.dot(self.normal) * self.normal;
+                    let v_rel = tip_vel_est - vel_half;
+                    let v_t = v_rel - v_rel.dot(self.normal) * self.normal;
+                    if d_t.length_squared() > 1.0e-12 || v_t.length_squared() > 1.0e-12 {
+                        let k_wrap = wrap_engage
+                            * (0.25 + 0.50 * self.garment.friction_mu)
+                            * self.garment.membrane_stiffness;
+                        let c_wrap = wrap_engage
+                            * (0.35 + 0.50 * self.garment.friction_mu)
+                            * self.garment.membrane_damping;
+                        f_contact_cloth += k_wrap * d_t + c_wrap * v_t;
+                    }
+                }
+
                 if clearance < 0.0 {
                     let penetration = -clearance;
                     let rel_vel = tip_vel_est - vel_half;
@@ -326,7 +351,9 @@ impl CoupledClothTissueSolver {
                         Vec3::ZERO
                     };
 
-                    f_contact_cloth = f_n * self.normal + f_t;
+                    f_contact_cloth += f_n * self.normal + f_t;
+                    f_contact_mag = f_contact_cloth.length();
+                } else if wrap_engage > 0.0 {
                     f_contact_mag = f_contact_cloth.length();
                 }
 
