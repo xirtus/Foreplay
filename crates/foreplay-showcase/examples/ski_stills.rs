@@ -3277,9 +3277,40 @@ fn forest(s: &mut Set, run: &Run, views: &[View], film: &[View]) {
         // A long lens brings far trees close: what counts is how many metres of them fill the picture.
         let near = if min_far < 13.0 || shown < 6.0 { 0 } else if min_far < 45.0 || shown < 32.0 { 1 } else { 2 };
         let of = made.entry((kind, near)).or_insert_with(|| Arc::new(firs::tree(&kinds[kind], &grown[kind], near))).clone();
-        s.scene.stands.push(Stand { of, at: t.at, turn: Quat::from_rotation_y(t.kind as f32 * 0.37), size: t.size });
+        let (at, turn) = aside(run, t, film, &grown[kind]);
+        s.scene.stands.push(Stand { of, at, turn: Quat::from_rotation_y(turn), size: t.size });
     }
     eprintln!("{} trees, {:?} leaves, {:?} triangles", s.scene.stands.len(), grown.iter().map(|m| m.leaves.len()).collect::<Vec<_>>(), made.iter().map(|(k, m)| (*k, m.len())).collect::<Vec<_>>());
+}
+
+/// Where a tree stands and how it is turned so that a camera that is towed through the forest has `NEAR` metres of air
+/// round it on its whole way: inside a loaded bough a picture is black. Turned first, then set further off the trail.
+fn aside(run: &Run, t: &Tree, film: &[View], grown: &grow::TreeModel) -> (Vec3, f32) {
+    static REACH: [std::sync::OnceLock<firs::Reach>; 4] = [const { std::sync::OnceLock::new() }; 4];
+    static DONE: std::sync::Mutex<std::collections::BTreeMap<[u32; 3], (Vec3, f32)>> = std::sync::Mutex::new(std::collections::BTreeMap::new());
+    let (own, room) = (t.kind as f32 * 0.37, num("NEAR", 0.0) / t.size);
+    let close: Vec<Vec3> = film.iter().map(|c| c.0).filter(|e| (*e - t.at).with_y(0.0).length() < 7.0).collect();
+    let Some(next) = close.iter().min_by(|a, b| (**a - t.at).with_y(0.0).length().total_cmp(&(**b - t.at).with_y(0.0).length())).filter(|_| room > 0.0) else { return (t.at, own) };
+    *DONE.lock().expect("trees aside").entry(t.at.to_array().map(f32::to_bits)).or_insert_with(|| {
+        let reach = REACH[t.kind as usize % 4].get_or_init(|| firs::Reach::of(grown));
+        let off = (t.at - *next).with_y(0.0).normalize_or(Vec3::X);
+        for step in 0..=20 {
+            let mut at = t.at + off * (0.1 * step as f32);
+            at.y += run.slope.column(at.x, at.z).bed - run.slope.column(t.at.x, t.at.z).bed;
+            for k in 0..16 {
+                let turn = own + k as f32 * std::f32::consts::TAU / 16.0;
+                let back = Quat::from_rotation_y(-turn);
+                if close.iter().all(|e| reach.free(back * (*e - at) / t.size, room)) {
+                    if step + k > 0 {
+                        eprintln!("a tree makes way for the camera: {:.1} m, {:.0} degrees", 0.1 * step as f32, (turn - own).to_degrees());
+                    }
+                    return (at, turn);
+                }
+            }
+        }
+        eprintln!("a tree stays in the camera's way, {:.1} m from it", (t.at - *next).with_y(0.0).length());
+        (t.at, own)
+    })
 }
 
 /// Granite of RockForge along the edge of a rock band, with the snow that holds on it.
@@ -4206,7 +4237,7 @@ fn picture(run: &Run, crew: &mut [Who], (camera, up): (&Camera, Vec3), (w, h, ra
         eprintln!("sky {} of 20000, towards {mean:.2}, {:.0} degrees about it; the camera at {:.2} looks {:.2}", out.len(), off.to_degrees(), camera.eye, (camera.target - camera.eye).normalize());
     }
     // A camera on a helmet sees to its light by itself, as far as it can.
-    let light = if std::env::var("VIEW").is_ok_and(|v| v != "out") { settle(s.scene.meters(camera, num("GREY", 0.4)).clamp(num("LIGHT", 0.42), num("MOST", 8.0))) } else { num("LIGHT", 0.42) };
+    let light = if std::env::var("METER").is_ok() || std::env::var("VIEW").is_ok_and(|v| v != "out") { settle(s.scene.meters(camera, num("GREY", 0.4)).clamp(num("LIGHT", 0.42), num("MOST", 8.0))) } else { num("LIGHT", 0.42) };
     eprintln!("light {light:.2}");
     let _ = photo::take_stats();
     // Beside the picture, what a denoiser wants to know: colours and ways out.

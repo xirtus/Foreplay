@@ -176,6 +176,48 @@ impl Pads {
         (at, n, tris)
     }
 }
+/// How far the boughs of a tree reach with their snow, for every height and every way out from its trunk.
+pub struct Reach(Vec<[f32; Reach::WAYS]>);
+
+impl Reach {
+    const WAYS: usize = 48;
+    /// Metres from one height to the next; the lowest one is as far under the foot as boughs can hang.
+    const STEP: f32 = 0.1;
+    const LOW: f32 = -1.0;
+
+    pub fn of(m: &grow::TreeModel) -> Self {
+        let mut far = vec![];
+        for l in &m.leaves {
+            // A shoot and the snow on it, whichever way it points.
+            let (p, r) = (Vec3::from(l.pos), 0.6 * l.size);
+            let k = ((p.y - Self::LOW) / Self::STEP).max(0.0) as usize;
+            if k >= far.len() {
+                far.resize(k + 1, [0.0f32; Self::WAYS]);
+            }
+            let way = &mut far[k][Self::way(p)];
+            *way = way.max(p.with_y(0.0).length() + r);
+        }
+        Self(far)
+    }
+
+    fn way(p: Vec3) -> usize {
+        ((p.x.atan2(p.z) / std::f32::consts::TAU).rem_euclid(1.0) * Self::WAYS as f32) as usize % Self::WAYS
+    }
+
+    /// Whether there is `room` metres of air round `eye`, seen from the foot of the tree.
+    pub fn free(&self, eye: Vec3, room: f32) -> bool {
+        self.0.iter().enumerate().all(|(k, ways)| {
+            let up = Self::LOW + (k as f32 + 0.5) * Self::STEP - eye.y;
+            let left = room * room - up * up;
+            left <= 0.0 || ways.iter().enumerate().all(|(w, far)| {
+                let (sin, cos) = ((w as f32 + 0.5) / Self::WAYS as f32 * std::f32::consts::TAU).sin_cos();
+                let out = v(sin, 0.0, cos);
+                (eye.with_y(0.0) - out * eye.dot(out).clamp(0.0, *far)).length_squared() >= left
+            })
+        })
+    }
+}
+
 /// One tree of the forest crate with a winter's snow on it; near ones have every needle, far ones the
 /// outlines of their shoots.
 pub fn tree(sp: &foreplay_flora::species::Species, m: &grow::TreeModel, near: usize) -> Scene {
@@ -262,6 +304,9 @@ mod tests {
         assert!(edges.iter().all(|((a, b), many)| *many == 1 && edges.contains_key(&(*b, *a))));
         assert_eq!(at.len() as i64 - edges.len() as i64 / 2 + tris.len() as i64, 2, "one pad");
         let fir = grow::grow(&species::FIR, 32);
+        // No air within its boughs, enough of it some metres away.
+        let reach = Reach::of(&fir);
+        assert!(!reach.free(v(0.8, 2.0, 0.0), 0.5) && reach.free(v(9.0, 2.0, 0.0), 0.5));
         assert!(tree(&species::FIR, &fir, 2).len() > 10_000);
     }
 }
